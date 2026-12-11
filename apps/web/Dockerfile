@@ -8,8 +8,9 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 COPY apps/web apps/web
 
 ARG VITE_API_BASE_URL
+ARG AEGIS_REQUIRE_PUBLIC_API=0
 ENV VITE_API_BASE_URL=${VITE_API_BASE_URL} \
-    AEGIS_REQUIRE_PUBLIC_API=1
+    AEGIS_REQUIRE_PUBLIC_API=${AEGIS_REQUIRE_PUBLIC_API}
 
 RUN pnpm install --frozen-lockfile \
     && pnpm --filter @aegisbridge/web build
