@@ -1,6 +1,6 @@
 # AegisBridge Project Status
 
-**Last updated:** October 24, 2026  
+**Last updated:** December 11, 2026  
 **Current phase:** Phase 2 — auth + domain GET RBAC + CSRF-protected writes, including evidence objects and policy lifecycle/versioning/acknowledgement  
 **Next:** Remaining mutations (integrations, reports). MFA, SSO, password reset, rate limiting, and Cyber Range remote control remain out of scope. Documented catalog relationship create, update, and delete are implemented.
 
@@ -22,13 +22,13 @@
 | Local admin credential | `AEGIS_DEV_ADMIN_PASSWORD` is the only development password source. Seed rewrites the `USR-0001` Argon2id hash in local/dev; production skips it. Pytest does not touch that row |
 | Backend tests | Dedicated PostgreSQL database via `TEST_DATABASE_URL` (default `aegis_test`). Alembic `upgrade head` once per session. Same database as `DATABASE_URL` is refused. The previous Administrator hash snapshot/restore workaround is removed |
 | Frontend API connection | Reads + CSRF client + preferences, risk treatment, risk↔control mapping UI (paginated control selector; relationship-only, no score/effectiveness changes), incident update, incident response tasks (`TASK-NNNN` on the incident Tasks section; completion does not close the incident; cancellation preserves history; no delete; assignee picker uses `GET /directory/users` when `incident.manage` and `directory.read` are both present), vulnerability (detail shows NVD, CISA KEV, and FIRST EPSS separately, including persisted provenance and KEV catalog metadata from `intelligence`; CISA due date stays separate from remediation due date; `vulnerability.manage` can refresh one CVE and does not change remediation or `action_decision`), administration, governance/evidence objects + Policy Management UI (lifecycle + policy↔control mapping + server-side control/policy catalog search/pagination); Threat Intelligence indicators show source, data origin (external feed or simulated), and selected-row provenance for ThreatFox and URLhaus. Malicious URL values stay plain text. Source confidence stays separate from the AegisBridge confidence label. The list is server-paged at 25 rows. There is no blocking and no compromise inference. The MITRE ATT&CK tab (`threat_intel.read`) browses the pinned Enterprise 20.0 catalog with server-side search, tactic filter, and pagination; Cyber Range catalog relationship create/update/delete is available with `cyber_range.manage` (Administrator and Security Engineer; SOC Analyst, CISO, and Read Only stay read-only; GRC Analyst and Auditor have no Cyber Range access). Integration and report writes and Cyber Range remote control stay disabled |
-| Object storage | S3-compatible abstraction; SeaweedFS locally; Cloudflare R2 for hosted; optional health check |
+| Object storage | S3-compatible abstraction; SeaweedFS is the local/self-hosted default; Cloudflare R2 remains optional for hosted deployments |
 | Package installs | API via uv; web via pnpm (`apps/web`) |
 | Cyber range | Not deployed. Lenovo runbook is `docs/lab/LENOVO_WAZUH_SETUP.md` (official single-node Wazuh 4.14.9, loopback only, one host agent). The Mac session cannot reach the Lenovo, so nothing was installed |
 | Background sync | Celery worker and Beat on the host. Valkey is the broker. Daily 06:00 UTC refresh of tracked CVEs: NVD per CVE, CISA KEV once, FIRST EPSS in batches of 100. ThreatFox and URLhaus recent indicators run at 00:15, 06:15, 12:15, and 18:15 UTC, at most 500 records per source. Wazuh indexer alerts poll every 5 minutes on the `integrations` queue when `WAZUH_ENABLED=true`, with a 15-minute lookback and a 500-row cap. Disabled Wazuh polling makes no indexer call. Run status is stored in PostgreSQL. Manual vulnerability refresh remains. Remediation and `action_decision` are unchanged. ATT&CK Enterprise 20.0 is a manual STIX import, not a Beat job |
 | ATT&CK catalog | Pinned Enterprise STIX 2.1 release 20.0. Tactics, techniques, and sub-techniques. Read APIs under `/api/v1/attack` use `threat_intel.read`. The Threat Intelligence page shows that catalog when the session has `threat_intel.read`. Detection string ids stay on `attack_techniques` |
 | Research datasets | Manual ingest for approved catalog ids. PhreshPhish (`DS-0006`, `phreshphish/phreshphish`) is the first source. The full artifact is about 36.6 GB and is refused by the 512 MiB cap, so no full copy is stored. Profile `phreshphish-url-baseline-v1` derives a private `url`/`label` sample (1,000 train, 200 balanced test) from pinned revision `eca603e0ecd4f698f8d4d226c088659e72681239`, fingerprint `de5b492458c1173d4f267ec8c8ea301d224ba4dd4fd03a41859c66d8819a75f2`. The catalog status stays `not_downloaded`. Profile `phreshphish-url-ffn-v1` trains a CPU URL 4-gram FFN on that ready version only. One completed run is `RSCH-0005`: accuracy 0.825, phishing caught 75/100, benign false positives 10/100. Reports → Research reads that result: provenance, corrected feature pipeline, NumPy CPU model settings, metrics, confusion matrix, and SHA-256 integrity hashes. The historical comparison is descriptive. There is no training control, model download, raw URL preview, training HTTP route, or dataset/experiment Beat schedule |
-| Hosting | Not deployed. The launch runbook is `docs/deployment/FIRST_PRODUCTION_LAUNCH.md`. Runtime pins, the Render blueprint, and `python -m app.production_check --deployment` are in the repo. No production account, secret, or migration has been applied |
+| Hosting | Primary deployment is local/self-hosted via `compose.selfhosted.yaml`; optional Coolify/Render cloud deployment remains supported. Self-hosted guide: `docs/deployment/SELF_HOSTED.md` |
 
 ---
 
@@ -64,7 +64,7 @@
 
 - Complete Phase 0 before Phase 1 (**Option A**)
 - Tooling: **pnpm**, **uv**, **Pyright**, **Prettier**
-- Early dev: Compose for Postgres/Redis/Valkey/SeaweedFS; **host-run** React + FastAPI
+- Primary deployment: full self-hosted Docker stack for web, API, Postgres, Valkey, SeaweedFS, worker, and Beat; host-run React/FastAPI remains available for development
 - Celery: Phase 0 started from a minimal foundation. Current code schedules the daily vulnerability-intelligence job and a 6-hour ThreatFox/URLhaus IOC job. UI schedules, autoscaling, and a production managed queue remain future work
 - Routes: `/signin`, `/account/workspace`
 - Post-bootstrap UI: real Figma Sign-in + Overview
