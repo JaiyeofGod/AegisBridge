@@ -11,7 +11,12 @@ from app.api.errors import register_exception_handlers
 from app.api.v1.router import api_router
 from app.core.config import get_settings
 from app.core.http_security import SecurityHeadersMiddleware
-from app.core.production import is_production, is_self_hosted, require_production, require_self_hosted
+from app.core.production import (
+    is_production,
+    is_self_hosted,
+    require_production,
+    require_self_hosted,
+)
 
 # Paths that remain callable without a session cookie.
 _PUBLIC_API_PATHS = frozenset(
