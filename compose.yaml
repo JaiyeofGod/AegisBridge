@@ -1,7 +1,7 @@
 # AegisBridge local data plane (Phase 1)
 # Host-run React/FastAPI connect via localhost. No application services here.
 # Celery worker and Beat also run on the host and use the Valkey service as the broker.
-# Local object storage: SeaweedFS S3-compatible weed mini (production remains Cloudflare R2).
+# Development object storage: SeaweedFS S3-compatible weed mini. R2 is optional for hosted deployments.
 
 name: aegisbridge
 
@@ -19,7 +19,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aegis}
       POSTGRES_DB: ${POSTGRES_DB:-aegis}
     ports:
-      # Local host development only (Mac host-run API)
+      # Local host development only (host-run API)
       - "127.0.0.1:5432:5432"
     volumes:
       # Postgres 18 image persists under /var/lib/postgresql (PGDATA defaults to .../18/docker)
@@ -64,7 +64,7 @@ services:
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-aegislocalchangeme}
       S3_BUCKET: ${S3_BUCKET:-aegis-dev-evidence}
     ports:
-      # S3-compatible API only (bound to loopback on the Mac host)
+      # S3-compatible API only (bound to host loopback)
       - "127.0.0.1:8333:8333"
     volumes:
       - aegis_seaweedfs_data:/data
