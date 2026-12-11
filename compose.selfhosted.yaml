@@ -1,0 +1,240 @@
+# AegisBridge self-hosted stack.
+# Runs the application and its persistence layer on one machine with no cloud dependency.
+# Only the web UI is published to the host; Postgres, Valkey, SeaweedFS, and the API remain
+# on the private Compose network.
+
+name: aegisbridge-selfhosted
+
+x-backend-environment: &backend-environment
+  APP_ENV: selfhosted
+  PYTHONPATH: /app/apps/api
+  DATABASE_URL: postgresql+psycopg://aegis:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.selfhosted}@postgres:5432/aegis
+  REDIS_URL: redis://valkey:6379/0
+  CELERY_BROKER_URL: redis://valkey:6379/0
+  SESSION_SECRET: ${SESSION_SECRET:?Set SESSION_SECRET in .env.selfhosted}
+  SESSION_COOKIE_SECURE: "false"
+  SESSION_COOKIE_SAMESITE: lax
+  CORS_ORIGINS: http://localhost:${AEGIS_WEB_PORT:-8080},http://127.0.0.1:${AEGIS_WEB_PORT:-8080}
+  TRUSTED_HOSTS: localhost,127.0.0.1
+  FORWARDED_ALLOW_IPS: ""
+  OBJECT_STORAGE_PROVIDER: seaweedfs
+  S3_ENDPOINT_URL: http://seaweedfs:8333
+  S3_REGION: us-east-1
+  S3_BUCKET: ${S3_BUCKET:-aegis-local-evidence}
+  AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY:?Set S3_ACCESS_KEY in .env.selfhosted}
+  AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:?Set S3_SECRET_KEY in .env.selfhosted}
+  DB_POOL_SIZE: "2"
+  DB_MAX_OVERFLOW: "1"
+  THREAT_INTEL_SYNC_ENABLED: ${THREAT_INTEL_SYNC_ENABLED:-false}
+  VULNERABILITY_SYNC_ENABLED: ${VULNERABILITY_SYNC_ENABLED:-false}
+  WAZUH_ENABLED: ${WAZUH_ENABLED:-false}
+  WAZUH_INDEXER_URL: ${WAZUH_INDEXER_URL:-}
+  WAZUH_USERNAME: ${WAZUH_USERNAME:-}
+  WAZUH_PASSWORD: ${WAZUH_PASSWORD:-}
+  WAZUH_VERIFY_TLS: ${WAZUH_VERIFY_TLS:-true}
+
+services:
+  postgres:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: aegis
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.selfhosted}
+      POSTGRES_DB: aegis
+    volumes:
+      - aegis_postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aegis -d aegis"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  valkey:
+    image: valkey/valkey:8
+    restart: unless-stopped
+    command: ["valkey-server", "--appendonly", "yes"]
+    volumes:
+      - aegis_valkey_data:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.48
+    restart: unless-stopped
+    command: ["mini", "-dir=/data", "-s3.port=8333"]
+    environment:
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY:?Set S3_ACCESS_KEY in .env.selfhosted}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:?Set S3_SECRET_KEY in .env.selfhosted}
+      S3_BUCKET: ${S3_BUCKET:-aegis-local-evidence}
+    volumes:
+      - aegis_seaweedfs_data:/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "wget -q --spider http://127.0.0.1:9333/cluster/status || wget -q --spider http://127.0.0.1:9333/ || exit 1",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  migrate:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    image: aegisbridge-api:selfhosted
+    command:
+      ["uv", "run", "--project", "apps/api", "alembic", "upgrade", "head"]
+    environment:
+      <<: *backend-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    image: aegisbridge-api:selfhosted
+    command:
+      [
+        "uv",
+        "run",
+        "--project",
+        "apps/api",
+        "uvicorn",
+        "app.main:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000",
+      ]
+    environment:
+      <<: *backend-environment
+    expose:
+      - "8000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      seaweedfs:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/live', timeout=5)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 30s
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    image: aegisbridge-api:selfhosted
+    command:
+      [
+        "uv",
+        "run",
+        "--project",
+        "apps/api",
+        "celery",
+        "-A",
+        "app.workers.celery_app:celery_app",
+        "worker",
+        "--loglevel=info",
+        "--pool=solo",
+        "-Q",
+        "intelligence,integrations",
+      ]
+    environment:
+      <<: *backend-environment
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      seaweedfs:
+        condition: service_healthy
+    restart: unless-stopped
+
+  beat:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    image: aegisbridge-api:selfhosted
+    command:
+      [
+        "uv",
+        "run",
+        "--project",
+        "apps/api",
+        "celery",
+        "-A",
+        "app.workers.celery_app:celery_app",
+        "beat",
+        "--loglevel=info",
+        "--schedule",
+        "/tmp/celerybeat-schedule",
+      ]
+    environment:
+      <<: *backend-environment
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        VITE_API_BASE_URL: ""
+        AEGIS_REQUIRE_PUBLIC_API: "0"
+    image: aegisbridge-web:selfhosted
+    environment:
+      AEGIS_API_UPSTREAM: http://api:8000
+      AEGIS_WEB_HSTS: "0"
+    ports:
+      - "127.0.0.1:${AEGIS_WEB_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+volumes:
+  aegis_postgres_data:
+  aegis_valkey_data:
+  aegis_seaweedfs_data:
