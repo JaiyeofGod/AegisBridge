@@ -10,6 +10,7 @@ from sqlalchemy.engine import make_url
 from app.core.config import Settings
 
 _PRODUCTION_ENVS = frozenset({"production", "prod"})
+_SELF_HOSTED_ENVS = frozenset({"selfhosted", "self-hosted", "onprem", "on-prem"})
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})
 _WEAK_SECRETS = frozenset(
     {
@@ -44,6 +45,10 @@ class ProductionReview:
 
 def is_production(settings: Settings) -> bool:
     return settings.app_env.lower() in _PRODUCTION_ENVS
+
+
+def is_self_hosted(settings: Settings) -> bool:
+    return settings.app_env.lower() in _SELF_HOSTED_ENVS
 
 
 def review_production(settings: Settings) -> ProductionReview:
