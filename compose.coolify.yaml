@@ -192,6 +192,7 @@ services:
       args:
         VITE_API_BASE_URL: ${VITE_API_BASE_URL:?Set VITE_API_BASE_URL in Coolify}
         AEGIS_REQUIRE_PUBLIC_API: "1"
+        AEGIS_OFFLINE_BUILD: "0"
     image: aegisbridge-web:production
     environment:
       AEGIS_WEB_HSTS: "1"
