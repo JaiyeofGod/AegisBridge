@@ -11,7 +11,7 @@ from app.api.errors import register_exception_handlers
 from app.api.v1.router import api_router
 from app.core.config import get_settings
 from app.core.http_security import SecurityHeadersMiddleware
-from app.core.production import is_production, is_self_hosted, require_production
+from app.core.production import is_production, is_self_hosted, require_production, require_self_hosted
 
 # Paths that remain callable without a session cookie.
 _PUBLIC_API_PATHS = frozenset(
@@ -29,6 +29,8 @@ def create_app() -> FastAPI:
     settings = get_settings()
     if is_production(settings):
         require_production(settings)
+    elif is_self_hosted(settings):
+        require_self_hosted(settings)
     origins = settings.cors_origin_list()
     if "*" in origins:
         raise RuntimeError("CORS_ORIGINS must not use wildcard when credentials are enabled.")
