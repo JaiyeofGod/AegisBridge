@@ -9,15 +9,15 @@ const FONT_FILE_ORIGIN = "https://fonts.gstatic.com";
 const DRACO_DECODER_ORIGIN = "https://www.gstatic.com";
 
 export function frontendContentSecurityPolicy(apiBaseUrl: string): string {
-  const origin = publicHttpsOrigin(apiBaseUrl);
+  const origin = apiConnectOrigin(apiBaseUrl);
   const policy = [
     "default-src 'self'",
     "script-src 'self' 'wasm-unsafe-eval'",
     "style-src 'self' 'unsafe-inline' " + FONT_STYLESHEET_ORIGIN,
     "img-src 'self' data: blob:",
     "font-src 'self' data: " + FONT_FILE_ORIGIN,
-    "connect-src 'self' " +
-      origin +
+    "connect-src 'self'" +
+      (origin ? " " + origin : "") +
       " " +
       FONT_STYLESHEET_ORIGIN +
       " " +
@@ -37,12 +37,14 @@ export function frontendContentSecurityPolicy(apiBaseUrl: string): string {
   return policy;
 }
 
-function publicHttpsOrigin(apiBaseUrl: string): string {
+function apiConnectOrigin(apiBaseUrl: string): string {
+  if (!apiBaseUrl.trim()) return "";
+
   let url: URL;
   try {
     url = new URL(apiBaseUrl);
   } catch {
-    throw new Error("VITE_API_BASE_URL must be an https origin.");
+    throw new Error("VITE_API_BASE_URL must be an https origin or empty for same-origin mode.");
   }
   if (url.username || url.password) {
     throw new Error("VITE_API_BASE_URL must not include credentials.");
