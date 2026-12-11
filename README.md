@@ -47,7 +47,7 @@ Windows quick start:
 Linux/macOS quick start:
 
 ```bash
-./scripts/setup-selfhosted.sh
+sh scripts/setup-selfhosted.sh
 ```
 
 The setup scripts generate a private `.env.selfhosted` when one does not already exist,
