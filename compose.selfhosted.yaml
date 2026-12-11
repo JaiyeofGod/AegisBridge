@@ -217,6 +217,7 @@ services:
       args:
         VITE_API_BASE_URL: ""
         AEGIS_REQUIRE_PUBLIC_API: "0"
+        AEGIS_OFFLINE_BUILD: "1"
     image: aegisbridge-web:selfhosted
     environment:
       AEGIS_API_UPSTREAM: http://api:8000
