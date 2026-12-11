@@ -12,7 +12,8 @@
 | [ADR-008](ADR-008-dataset-storage-policy.md) | Dataset storage policy | Accepted |
 | [ADR-009](ADR-009-use-render-for-hosting.md) | Render hosting | Accepted |
 | [ADR-010](ADR-010-use-cloudflare-r2.md) | Cloudflare R2 (hosted objects) | Accepted |
-| [ADR-021](ADR-021-local-seaweedfs-s3.md) | Local SeaweedFS S3 stand-in | Accepted |
+| [ADR-021](ADR-021-local-seaweedfs-s3.md) | SeaweedFS S3 storage | Accepted, amended by ADR-022 |
+| [ADR-022](ADR-022-local-first-self-hosted.md) | Local-first self-hosted deployment | Accepted |
 | [ADR-011](ADR-011-mac-dev-lenovo-lab.md) | Mac dev / Lenovo lab | Accepted |
 | [ADR-012](ADR-012-outbound-lab-bridge.md) | Outbound lab bridge | Accepted |
 | [ADR-013](ADR-013-python-314-baseline.md) | Python 3.14.x baseline | Accepted |
