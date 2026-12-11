@@ -17,17 +17,31 @@ or any other hosting provider.
 Only the web UI is published to the host by default. PostgreSQL, Valkey, SeaweedFS,
 and the API remain on the private Compose network.
 
-## First start
+## Quick start
 
-1. Copy `.env.selfhosted.example` to `.env.selfhosted`.
-2. Replace every `CHANGE_ME` value with a strong random value.
-3. Start the stack:
+Windows PowerShell:
+
+```powershell
+.\scripts\setup-selfhosted.ps1
+```
+
+Linux/macOS:
+
+```bash
+sh scripts/setup-selfhosted.sh
+```
+
+The setup script creates `.env.selfhosted` with generated local secrets when the file
+does not already exist, then builds and starts the stack.
+
+Open `http://localhost:8080` (or the configured `AEGIS_WEB_PORT`).
+
+For manual setup instead, copy `.env.selfhosted.example` to `.env.selfhosted`, replace
+every `CHANGE_ME` value with a strong random value, then run:
 
 ```bash
 docker compose --env-file .env.selfhosted -f compose.selfhosted.yaml up -d --build
 ```
-
-4. Open `http://localhost:8080` (or the configured `AEGIS_WEB_PORT`).
 
 The web container proxies `/api` to the private API container, so the browser uses a
 same-origin path. No public API domain is required.
@@ -91,6 +105,11 @@ vulnerability feeds are disabled by default in `.env.selfhosted.example`. Wazuh 
 also disabled until configured.
 
 When those flags remain off, normal AegisBridge application operation stays local.
+The self-hosted frontend build removes Google Fonts and blocks third-party runtime asset
+origins in its Content Security Policy. The first build still needs access to package
+registries and container registries unless all required images and packages are already
+cached locally.
+
 Manual features that explicitly fetch NVD, CISA KEV, EPSS, MITRE ATT&CK, abuse.ch,
 Hugging Face, or other Internet sources still require network access when invoked.
 
