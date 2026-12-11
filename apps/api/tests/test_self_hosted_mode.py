@@ -1,7 +1,7 @@
 """Self-hosted runtime security behavior."""
 
 from app.core.config import Settings
-from app.core.production import is_production, is_self_hosted
+from app.core.production import SelfHostedConfigError, is_production, is_self_hosted, require_self_hosted
 from app.security.sessions import cookie_secure
 
 
@@ -39,3 +39,16 @@ def test_self_hosted_http_cookie_is_allowed_for_loopback_install() -> None:
 def test_self_hosted_keeps_login_throttling_enabled() -> None:
     settings = _self_hosted()
     assert settings.login_rate_limit_active() is True
+
+
+def test_valid_self_hosted_settings_are_accepted() -> None:
+    require_self_hosted(_self_hosted())
+
+
+def test_self_hosted_rejects_placeholder_secrets() -> None:
+    try:
+        require_self_hosted(_self_hosted(SESSION_SECRET="CHANGE_ME_RANDOM_64_CHARACTER_SESSION_SECRET"))
+    except SelfHostedConfigError as exc:
+        assert any("SESSION_SECRET" in issue for issue in exc.issues)
+    else:
+        raise AssertionError("placeholder session secret was accepted")
