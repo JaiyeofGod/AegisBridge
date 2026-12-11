@@ -33,17 +33,29 @@ function assertPublicApiUrl(): void {
 assertPublicApiUrl();
 
 function productionCspPlugin(): Plugin {
-  const enabled = process.env.AEGIS_REQUIRE_PUBLIC_API === "1";
-  const policy = enabled ? frontendContentSecurityPolicy(process.env.VITE_API_BASE_URL ?? "") : "";
+  const offline = process.env.AEGIS_OFFLINE_BUILD === "1";
+  const policy = frontendContentSecurityPolicy(process.env.VITE_API_BASE_URL ?? "", {
+    allowExternalAssets: !offline,
+  });
   return {
     name: "aegis-production-csp",
     transformIndexHtml(html) {
-      if (!policy) return html;
+      const source = offline
+        ? html
+            .replace(/\s*<link rel="preconnect" href="https:\/\/fonts\.googleapis\.com" \/>/, "")
+            .replace(
+              /\s*<link rel="preconnect" href="https:\/\/fonts\.gstatic\.com" crossorigin \/>/,
+              "",
+            )
+            .replace(
+              /\s*<link\s+href="https:\/\/fonts\.googleapis\.com\/css2[^"]+"\s+rel="stylesheet"\s*\/>/,
+              "",
+            )
+        : html;
       const meta = `<meta http-equiv="Content-Security-Policy" content="${policy}" />`;
-      return html.replace("<head>", `<head>\n    ${meta}`);
+      return source.replace("<head>", `<head>\n    ${meta}`);
     },
     closeBundle() {
-      if (!policy) return;
       writeFileSync(path.resolve(rootDir, "dist/content-security-policy.txt"), `${policy}\n`);
     },
   };

@@ -32,4 +32,13 @@ def session_expiry(settings: Settings, *, now: datetime | None = None) -> dateti
 def cookie_secure(settings: Settings) -> bool:
     if settings.session_cookie_secure is not None:
         return settings.session_cookie_secure
-    return settings.app_env.lower() not in {"local", "development", "dev", "test"}
+    return settings.app_env.lower() not in {
+        "local",
+        "development",
+        "dev",
+        "test",
+        "selfhosted",
+        "self-hosted",
+        "onprem",
+        "on-prem",
+    }

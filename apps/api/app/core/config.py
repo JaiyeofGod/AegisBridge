@@ -206,7 +206,14 @@ class Settings(BaseSettings):
         return [host.strip().lower() for host in self.trusted_hosts.split(",") if host.strip()]
 
     def login_rate_limit_active(self) -> bool:
-        return self.app_env.lower() in {"production", "prod"}
+        return self.app_env.lower() in {
+            "production",
+            "prod",
+            "selfhosted",
+            "self-hosted",
+            "onprem",
+            "on-prem",
+        }
 
 
 @lru_cache

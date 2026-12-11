@@ -14,23 +14,54 @@ This repository is in **Phase 1 — Repository Bootstrap**. Application scaffold
 | `PHASE_1_IMPLEMENTATION_PLAN.md` | Phase 1 bootstrap plan |
 | `docs/decisions/` | Architecture Decision Records |
 
-## Local development topology (approved)
+## Self-hosted deployment (primary)
+
+AegisBridge can run entirely on one workstation with Docker. No GCP, Coolify,
+Cloudflare R2, public domain, or paid hosting account is required.
 
 ```text
-Mac (primary development machine)
-  ├── Cursor IDE, Git, React (Vite), FastAPI (host processes)
-  └── Docker Compose → PostgreSQL 18, Redis/Valkey, SeaweedFS (S3)
+Browser → http://localhost:8080
+  ↓
+Nginx + React
+  ↓ same-origin /api proxy
+FastAPI
+  ├── PostgreSQL 18
+  ├── Valkey
+  ├── SeaweedFS S3
+  ├── Celery worker
+  └── Celery Beat
 
-Lenovo (later)
-  └── Cyber range VMs (Wazuh, Windows, Linux, gateway/Suricata, Kali)
+Separate cyber range
+  ├── Wazuh
+  ├── Kali
+  ├── Windows + Sysmon
+  └── Linux endpoint
 ```
 
-- **Mac** is the primary coding workstation.
-- During early development, **React** and **FastAPI** run **on the Mac host** for hot reload.
-- **PostgreSQL**, **Redis/Valkey**, and **SeaweedFS** (`weed mini` S3 mode) run through **Docker Compose** (`compose.yaml`).
-- Production object storage remains **Cloudflare R2**. The API uses an **S3-compatible** storage abstraction (`apps/api/app/storage`) for private evidence objects (not SeaweedFS-specific APIs).
-- Apps stay container-ready for later full Docker / Render deployment.
-- The **Lenovo** hosts the heavier cyber range later; it is not required for Phase 1 bootstrap.
+Windows quick start:
+
+```powershell
+.\scripts\setup-selfhosted.ps1
+```
+
+Linux/macOS quick start:
+
+```bash
+sh scripts/setup-selfhosted.sh
+```
+
+The setup scripts generate a private `.env.selfhosted` when one does not already exist,
+then build and start `compose.selfhosted.yaml`. See
+`docs/deployment/SELF_HOSTED.md` and ADR-022.
+
+Cloudflare R2, Coolify, and Render remain optional deployment targets. The application
+does not depend on them.
+
+## Development topology
+
+For hot reload, developers may still run React and FastAPI on the host while using
+`compose.yaml` for PostgreSQL, Valkey, and SeaweedFS. This development workflow is
+separate from the complete self-hosted stack.
 
 ## Local infrastructure (Docker Compose)
 
@@ -80,7 +111,7 @@ SeaweedFS image: `chrislusf/seaweedfs:4.48` (`weed mini`, creates `S3_BUCKET` fr
 | Python | 3.14.x |
 | PostgreSQL | 18 |
 | Local object storage | SeaweedFS 4.48 (S3) |
-| Hosted object storage | Cloudflare R2 |
+| Optional hosted object storage | Cloudflare R2 |
 
 See `VERSIONS.md` and ADRs in `docs/decisions/`.
 
@@ -135,7 +166,7 @@ The web app reads development API data through the Vite `/api` proxy (`VITE_API_
 
 Domain read routes, including threat intelligence, administration, reports, datasets, dataset experiments, and cyber-range, are documented in `docs/api/API_CONTRACTS.md`. Auth and Account APIs are documented there and in `docs/security/AUTHENTICATION_AND_RBAC.md`.
 
-**Auth status:** Argon2id passwords + HttpOnly sessions + synchronizer CSRF; domain GET RBAC enforced; preferences, risk treatment, risk↔control mapping, incident, vulnerability, administration, governance, evidence objects, policy lifecycle/versioning/acknowledgement, and policy↔control mapping are wired on the API and UI. Incident → Response Tasks uses public `TASK-NNNN` ids. Completing a task does not close the incident. Cancellation keeps the task in history, and there is no hard delete. Priority, due date, and description are not in the UI. The assignee picker uses `GET /api/v1/directory/users` for active same-organization users when the caller has both `incident.manage` and `directory.read`. It sends human ids only and does not use the Administration users API or show email, roles, or permissions. Automated containment and SOAR remain unsupported. Mapping is relationship-only (Risk → Control → Test → Evidence, and Policy → Control) and does not change scores or prove effectiveness. Governance UI covers policy lifecycle and policy↔control mapping. Control and policy catalogs (and the policy→control selector) use server-side pagination/search/filters with bounded page sizes—no full-catalog preload. Evidence bytes stay outside PostgreSQL (SeaweedFS locally; R2 later). SPA route guards remain UX only. Backend remains the authorization boundary.
+**Auth status:** Argon2id passwords + HttpOnly sessions + synchronizer CSRF; domain GET RBAC enforced; preferences, risk treatment, risk↔control mapping, incident, vulnerability, administration, governance, evidence objects, policy lifecycle/versioning/acknowledgement, and policy↔control mapping are wired on the API and UI. Incident → Response Tasks uses public `TASK-NNNN` ids. Completing a task does not close the incident. Cancellation keeps the task in history, and there is no hard delete. Priority, due date, and description are not in the UI. The assignee picker uses `GET /api/v1/directory/users` for active same-organization users when the caller has both `incident.manage` and `directory.read`. It sends human ids only and does not use the Administration users API or show email, roles, or permissions. Automated containment and SOAR remain unsupported. Mapping is relationship-only (Risk → Control → Test → Evidence, and Policy → Control) and does not change scores or prove effectiveness. Governance UI covers policy lifecycle and policy↔control mapping. Control and policy catalogs (and the policy→control selector) use server-side pagination/search/filters with bounded page sizes—no full-catalog preload. Evidence bytes stay outside PostgreSQL (SeaweedFS by default; R2 optional for hosted deployments). SPA route guards remain UX only. Backend remains the authorization boundary.
 
 On-demand vulnerability intelligence refresh (`POST /api/v1/vulnerabilities/{id}/intelligence/refresh`) reads NVD CVE metadata, the CISA Known Exploited Vulnerabilities catalog, and FIRST EPSS for one CVE. Those three stay separate. AegisBridge does not combine them into one score, and the refresh does not change remediation or `action_decision`.
 
@@ -157,7 +188,7 @@ The Reports page Research tab lists stored experiments and opens one detail reco
 
 The Threat Intelligence indicator list shows those stored rows with server-side pagination (25 per page). A selected row shows where it came from, its type and subtype, the source's threat or malware text, tags, source status, source confidence when the feed supplied an integer, and when AegisBridge fetched it. External feed rows and simulated rows are labeled separately. A URL indicator is plain text and is not a link. A source reference, when the API returns an http(s) URL, is a separate link. Numeric source confidence is not the AegisBridge high/medium/low label. Nothing in this screen blocks an indicator or claims an asset was compromised.
 
-Production deployment is prepared and not applied. `docs/deployment/FIRST_PRODUCTION_LAUNCH.md` is the operator sequence. `python -m app.production_check --deployment` reviews settings and the blueprint without printing secrets. The first launch is an empty organization plus bootstrap, not the demo seed. Production sign-in is limited per API process. A shared limiter, MFA, and SSO are still future work.
+The primary deployment is local/self-hosted. Optional public-cloud deployment is documented in `docs/deployment/FIRST_PRODUCTION_LAUNCH.md`. `python -m app.production_check --deployment` reviews settings and the blueprint without printing secrets. The first launch is an empty organization plus bootstrap, not the demo seed. Production sign-in is limited per API process. A shared limiter, MFA, and SSO are still future work.
 
 Documented Cyber Range catalog relationships can be created, updated, and deleted one at a time. Reads use `cyber_range.read`. Writes use `cyber_range.manage`, the authenticated session, and CSRF. Administrator and Security Engineer have manage. SOC Analyst, CISO, and Read Only have read only. GRC Analyst and Auditor have neither. Backend authorization is authoritative. These writes are catalog metadata only. They do not change network connectivity, Wazuh configuration, telemetry, remote-control state, scenario execution, reachability, or attack paths.
 

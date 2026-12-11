@@ -29,7 +29,7 @@ Two components:
 | 5 Integration and Intelligence | NVD, EPSS, KEV, ATT&CK, OSV, lab sync |
 | 6 Telemetry and Security Operations | Wazuh / Suricata retain raw events |
 
-The first public deployment is a managed HTTPS frontend, a managed HTTPS API, managed PostgreSQL, a private Redis-compatible broker, and a private R2 bucket. Celery runs as one worker and one Beat scheduler. The Lenovo cyber range is not on that public path. See `docs/deployment/PRODUCTION_CHECKLIST.md`.
+The primary deployment is self-hosted on one workstation: Nginx/React, FastAPI, PostgreSQL, Valkey, SeaweedFS, one Celery worker, and one Beat scheduler run through Docker Compose. Only the web service is published to loopback by default. Public cloud deployment remains optional. The cyber range remains separate from the application runtime. See `docs/deployment/SELF_HOSTED.md` and ADR-022.
 | 7 Cyber Range | Isolated lab systems generating authentic telemetry |
 
 ---
@@ -48,8 +48,8 @@ FastAPI Application API
   +------------------+------------------+
   |                  |                  |
 PostgreSQL       Job Queue         Object Storage
-                 / Redis             / R2 (prod)
-                                     / SeaweedFS S3 (local)
+                 / Valkey            / SeaweedFS S3 (self-hosted)
+                                     / R2 (optional hosted)
   |
 Background Workers / Scheduled Jobs
   |
@@ -80,7 +80,7 @@ The full PhreshPhish artifact is about 36.6 GB, so it is not stored. `python -m 
 |---|---|---|
 | PostgreSQL | Assets, risks, controls, evidence metadata, vulns, detections, incidents, audit, integration snapshots, selected Wazuh alert metadata | Massive raw SIEM telemetry |
 | Wazuh | Raw security events / telemetry authority | AegisBridge business workflows |
-| Cloudflare R2 (hosted) / SeaweedFS S3 (local) | Evidence files, reports, screenshots, ingested research-dataset artifacts | Primary relational state, dataset credentials |
+| SeaweedFS S3 (self-hosted) / Cloudflare R2 (optional hosted) | Evidence files, reports, screenshots, ingested research-dataset artifacts | Primary relational state, dataset credentials |
 | Local disk / lab | Temporary dataset downloads, PCAPs, VM disks | Permanent dataset copies, public demo content |
 
 ---
@@ -92,9 +92,9 @@ The full PhreshPhish artifact is about 36.6 GB, so it is not stored. `python -m 
 | Frontend | React 19.3, TypeScript, Vite 8, React Router, TanStack Query/Table, Tailwind, shadcn/ui, Recharts, Zod |
 | Backend | Python 3.14.x, FastAPI, Pydantic 2, SQLAlchemy 2, Alembic, HTTPX, Celery, psycopg, PyArrow, NumPy |
 | Database | PostgreSQL 18 |
-| Queue/cache | Redis-compatible (Render Key Value / Valkey hosted; Compose locally) |
-| Object storage | R2 hosted; SeaweedFS `weed mini` S3 locally (ADR-021) |
-| Hosting | Render (static web, API, worker, cron, Postgres, KV) |
+| Queue/cache | Valkey locally/self-hosted; Redis-compatible hosted service optional |
+| Object storage | SeaweedFS `weed mini` S3 self-hosted; R2 optional hosted (ADR-021/022) |
+| Hosting | Self-hosted Docker Compose primary; Coolify/Render optional |
 | CI/CD | GitHub Actions |
 | Frontend PM | pnpm |
 | Python tooling | uv |
@@ -153,10 +153,10 @@ Lab connectivity is **outbound-only** via Aegis Lab Bridge (ADR-012). Never expo
 
 | Environment | Role |
 |---|---|
-| Local development | Mac + Compose infra; host-run API/web early |
+| Local development | Host-run API/web + Compose data plane for hot reload |
 | Automated test | Ephemeral CI services |
-| Staging | Separate Render + R2 staging |
-| Production / portfolio demo | Render + sanitized synthetic data + Demo Mode |
+| Self-hosted | Full local Docker stack on one workstation |
+| Optional public production | Coolify/Render + HTTPS + optional R2 |
 | Cyber range | Private Lenovo VMs — not public production |
 
 ---
@@ -164,10 +164,10 @@ Lab connectivity is **outbound-only** via Aegis Lab Bridge (ADR-012). Never expo
 ## 11. Development Topology
 
 ```text
-Mac + Cursor  -->  GitHub  -->  Lenovo lab (pull) for heavy VMs
+Developer workstation  -->  GitHub  -->  local cyber-range VMs
 ```
 
-Early local: Compose for Postgres / Redis / SeaweedFS; FastAPI and React on the Mac host for hot reload; Dockerfiles kept for later parity.
+Development may use host-run FastAPI/React for hot reload. The complete self-hosted runtime uses `compose.selfhosted.yaml` for web, API, Postgres, Valkey, SeaweedFS, worker, Beat, and migrations.
 
 ---
 

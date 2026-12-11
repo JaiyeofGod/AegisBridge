@@ -1,6 +1,6 @@
 # AegisBridge API (`apps/api`)
 
-FastAPI service with Phase 2 domain models, session authentication, enforced RBAC on domain reads, synchronizer CSRF, and authenticated writes for account preferences, risk treatment, incidents, vulnerability remediation, administration, governance, evidence (including private objects), **policy lifecycle / versioning / acknowledgement**, **policy↔control mapping**, **incident response tasks**, and **documented cyber-range catalog relationships**. `GET /api/v1/directory/users` is a read-only operational picker (`directory.read`) of active users in the caller's organization. Administration remains the only place for account, role, and status changes. Object storage uses an S3-compatible abstraction (SeaweedFS locally / Cloudflare R2 hosted). Frontend guards are UX only. Integration and report writes, cyber-range remote control, SSO/MFA, and a shared rate limiter remain deferred. Production sign-in is limited inside each API process. Task completion does not close an incident. Automated containment and SOAR are not implemented. The incident task assignee picker reads this directory.
+FastAPI service with Phase 2 domain models, session authentication, enforced RBAC on domain reads, synchronizer CSRF, and authenticated writes for account preferences, risk treatment, incidents, vulnerability remediation, administration, governance, evidence (including private objects), **policy lifecycle / versioning / acknowledgement**, **policy↔control mapping**, **incident response tasks**, and **documented cyber-range catalog relationships**. `GET /api/v1/directory/users` is a read-only operational picker (`directory.read`) of active users in the caller's organization. Administration remains the only place for account, role, and status changes. Object storage uses an S3-compatible abstraction (SeaweedFS by default for local/self-hosted use; Cloudflare R2 is optional for hosted deployments). Frontend guards are UX only. Integration and report writes, cyber-range remote control, SSO/MFA, and a shared rate limiter remain deferred. Production sign-in is limited inside each API process. Task completion does not close an incident. Automated containment and SOAR are not implemented. The incident task assignee picker reads this directory.
 
 ## Commands
 
@@ -29,7 +29,7 @@ uv run python -m app.production_check --deployment
 uv run python -m app.production_check --connectivity
 ```
 
-The launch sequence is `docs/deployment/FIRST_PRODUCTION_LAUNCH.md`. `APP_ENV=production` refuses the development seed unless `--demo` is passed, and it refuses `AEGIS_DEV_ADMIN_PASSWORD`. The first administrator is `uv run --project apps/api python -m app.bootstrap` from the repository root, using `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD`. That command is not an HTTP route. Migrations stay a separate `alembic upgrade head` on the API pre-deploy command. Do not run that migration from every worker.
+The primary deployment guide is `docs/deployment/SELF_HOSTED.md`. The optional public-cloud launch sequence is `docs/deployment/FIRST_PRODUCTION_LAUNCH.md`. `APP_ENV=production` refuses the development seed unless `--demo` is passed, and it refuses `AEGIS_DEV_ADMIN_PASSWORD`. The first administrator is `uv run --project apps/api python -m app.bootstrap` from the repository root, using `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD`. That command is not an HTTP route. Migrations stay a separate `alembic upgrade head` on the API pre-deploy command. Do not run that migration from every worker.
 
 Alembic (from repository root, with `apps/api` venv active or `uv run` from `apps/api`):
 
@@ -103,7 +103,7 @@ Future only: explorer UI, detection foreign keys, incident mapping UI, Sigma, Na
 
 ### Evidence object storage
 
-- Bytes live outside PostgreSQL (SeaweedFS S3 locally; R2 in hosted envs).
+- Bytes live outside PostgreSQL (SeaweedFS S3 by default; R2 is optional in hosted environments).
 - `POST /api/v1/evidence/{id}/object` (multipart `file`, `evidence.manage` + CSRF): one object per evidence; server-side SHA-256; max size `EVIDENCE_MAX_UPLOAD_BYTES` (default 25 MiB).
 - `GET /api/v1/evidence/{id}/object` (`evidence.read`): authenticated private stream; no public URLs.
 - `DELETE /api/v1/evidence/{id}/object` (`evidence.manage` + CSRF): removes object bytes; keeps evidence metadata.

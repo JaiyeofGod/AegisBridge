@@ -22,6 +22,20 @@ describe("frontend content security policy", () => {
     expect(policy).not.toContain("/v1");
   });
 
+  it("supports same-origin mode with an empty API base", () => {
+    const policy = frontendContentSecurityPolicy("");
+    expect(policy).toContain("connect-src 'self'");
+    expect(policy).not.toContain("localhost");
+  });
+
+  it("can forbid third-party runtime assets for offline self-hosting", () => {
+    const policy = frontendContentSecurityPolicy("", { allowExternalAssets: false });
+    expect(policy).toContain("connect-src 'self'");
+    expect(policy).not.toContain("fonts.googleapis.com");
+    expect(policy).not.toContain("fonts.gstatic.com");
+    expect(policy).not.toContain("www.gstatic.com");
+  });
+
   it("rejects credentials, http, and wildcard hosts", () => {
     expect(() => frontendContentSecurityPolicy("https://user:secret@signals.internal")).toThrow(
       /credentials/,

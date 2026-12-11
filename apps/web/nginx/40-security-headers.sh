@@ -3,7 +3,7 @@ set -eu
 
 policy_file=/opt/aegis/content-security-policy.txt
 if [ ! -s "$policy_file" ]; then
-  echo "Production frontend image is missing content-security-policy.txt" >&2
+  echo "Frontend image is missing content-security-policy.txt" >&2
   exit 1
 fi
 
@@ -15,6 +15,9 @@ case "$policy" in
     ;;
 esac
 
+api_upstream=${AEGIS_API_UPSTREAM:-http://api:8000}
+hsts=${AEGIS_WEB_HSTS:-0}
+
 cat > /etc/nginx/conf.d/default.conf <<EOF
 server {
     listen 80;
@@ -23,6 +26,16 @@ server {
     index index.html;
 
     include /etc/nginx/aegis-security-headers.conf;
+
+    location /api/ {
+        include /etc/nginx/aegis-security-headers.conf;
+        proxy_pass ${api_upstream};
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Forwarded-Host \$host;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_set_header X-Real-IP \$remote_addr;
+    }
 
     location /assets/ {
         include /etc/nginx/aegis-security-headers.conf;
@@ -47,6 +60,9 @@ add_header Content-Security-Policy "${policy}" always;
 add_header X-Content-Type-Options "nosniff" always;
 add_header Referrer-Policy "no-referrer" always;
 add_header X-Frame-Options "DENY" always;
-add_header Strict-Transport-Security "max-age=15552000" always;
 add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()" always;
 EOF
+
+if [ "$hsts" = "1" ]; then
+  printf '%s\n' 'add_header Strict-Transport-Security "max-age=15552000" always;' >> /etc/nginx/aegis-security-headers.conf
+fi

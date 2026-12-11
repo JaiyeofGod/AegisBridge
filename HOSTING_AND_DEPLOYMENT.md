@@ -9,49 +9,49 @@
 
 ## 1. Hosting Decision
 
-**Public application hosting:** Render  
-**Object/evidence storage:** Cloudflare R2 (S3-compatible)  
-**Local object emulation:** SeaweedFS `weed mini` S3 via Docker Compose (ADR-021)  
- 
+**Primary application hosting:** Self-hosted Docker Compose  
+**Primary object/evidence storage:** SeaweedFS `weed mini` S3  
+**Optional public hosting:** Coolify / Render  
+**Optional hosted object storage:** Cloudflare R2 (S3-compatible)  
 **CI/CD:** GitHub Actions  
-**Cyber range:** Private Lenovo host — never public production
+**Cyber range:** Private local VMs — never public production
 
 ---
 
-## 2. Public Topology
+## 2. Primary self-hosted topology
 
 ```text
-Internet
+Browser on workstation
   v
-Render Static Site — React
-  | HTTPS
+Nginx — React + /api proxy
+  |
   v
-Render Web Service — FastAPI
+FastAPI
   |
   +------------------+------------------+
   |                  |                  |
-Render Postgres  Render Key Value  Cloudflare R2
+PostgreSQL         Valkey          SeaweedFS S3
   |                  |                  |
-  +---------- Render Worker ------------+
+  +---------- Celery Worker ------------+
                      |
-                     +--> NVD / EPSS / KEV / ATT&CK / OSV
-                     +--> Lab sync ingestion (push from lab)
+                     +--> optional external intelligence
+                     +--> optional local Wazuh indexer
 ```
 
 ---
 
-## 3. Render Service Layout
+## 3. Runtime service layout
 
 | Service | Role |
 |---|---|
-| `aegis-web` | Static site (React build) |
-| `aegis-api` | FastAPI web service |
-| `aegis-worker` | Celery background worker |
-| `aegis-postgres` | PostgreSQL 18 |
-| `aegis-kv` | Redis-compatible Key Value (Valkey-backed for new instances) |
-| `aegis-sync-kev` | Cron |
-| `aegis-sync-epss` | Cron |
-| `aegis-sync-nvd` | Cron or queued incremental worker |
+| `web` | Nginx + React static build + same-origin `/api` proxy |
+| `api` | FastAPI service on the private Compose network |
+| `worker` | Celery background worker |
+| `postgres` | PostgreSQL 18 |
+| `valkey` | Redis-compatible queue/cache |
+| `seaweedfs` | Private S3-compatible object storage |
+| `beat` | Celery scheduler |
+| `migrate` | One-shot Alembic migration job |
 
 ATT&CK updates are version-aware/manual — do not silently schedule to `latest`.
 
@@ -71,7 +71,7 @@ The `aegis-sync-*` cron names, worker autoscaling, a source-health dashboard, re
 
 ---
 
-## 4. Object Storage Buckets
+## 4. Object storage
 
 ```text
 aegis-prod-evidence
@@ -80,9 +80,9 @@ aegis-stage-evidence
 
 Optional later: `aegis-public-reports`
 
-Local: `aegis-dev-evidence` on SeaweedFS S3 (`127.0.0.1:8333`)
+Self-hosted default: `aegis-local-evidence` on the private SeaweedFS service. It is not published to the host in `compose.selfhosted.yaml`.
 
-The API uses an S3-compatible storage abstraction (`app/storage`). Hosted environments set `OBJECT_STORAGE_PROVIDER=r2` and put the R2 S3 token in `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. Evidence, derived datasets, and experiment artifacts use that private bucket. Downloads stay on authorized API routes. Production startup fails when that configuration is missing or still points at the local SeaweedFS bucket. A later storage outage does not by itself mark the API unready; PostgreSQL is the required readiness check.
+The API uses an S3-compatible storage abstraction (`app/storage`). Optional hosted environments may set `OBJECT_STORAGE_PROVIDER=r2` and put the R2 S3 token in `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. Evidence, derived datasets, and experiment artifacts use that private bucket. Downloads stay on authorized API routes. Production startup fails when that configuration is missing or still points at the local SeaweedFS bucket. A later storage outage does not by itself mark the API unready; PostgreSQL is the required readiness check.
 
 ---
 
@@ -104,14 +104,14 @@ Goals: fast iteration early; Dockerfiles and Compose service definitions prepare
 
 ---
 
-## 6. Environments
+## 6. Deployment modes
 
 | Environment | Infra |
 |---|---|
-| Local | Mac + Compose data plane |
+| Development | Host-run web/API + Compose data plane |
 | Test | Local pytest uses `TEST_DATABASE_URL` on the Compose PostgreSQL server. Hosted CI is not configured yet |
-| Staging | Separate Render services + R2 staging bucket |
-| Production / portfolio demo | Render + R2 prod + Demo Mode rules |
+| Self-hosted | Full Docker stack + SeaweedFS on one workstation |
+| Optional public production | Coolify/Render + HTTPS + optional R2 |
 | Cyber range | Lenovo VMs only |
 
 ---
@@ -171,4 +171,4 @@ The Lenovo procedure is `docs/lab/LENOVO_WAZUH_SETUP.md`. It pins official singl
 
 ## 11. Cost Control
 
-Start with smallest practical Render/R2 configuration. Prefer local Lenovo compute for the cyber range. Re-check vendor pricing at deploy time. Do not depend on ephemeral free DB for long-term production demo.
+The primary self-hosted deployment has no hosting subscription requirement. Disk, backup, power, and workstation availability are operator responsibilities. If a public cloud deployment is later enabled, re-check vendor pricing before use.
