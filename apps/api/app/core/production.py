@@ -32,6 +32,14 @@ class ProductionConfigError(RuntimeError):
         super().__init__("Production configuration is not deployable.")
 
 
+class SelfHostedConfigError(RuntimeError):
+    """Raised when APP_ENV=selfhosted is not safe to start."""
+
+    def __init__(self, issues: list[str]) -> None:
+        self.issues = issues
+        super().__init__("Self-hosted configuration is not deployable.")
+
+
 @dataclass(frozen=True)
 class ProductionReview:
     environment: str
@@ -49,6 +57,19 @@ def is_production(settings: Settings) -> bool:
 
 def is_self_hosted(settings: Settings) -> bool:
     return settings.app_env.lower() in _SELF_HOSTED_ENVS
+
+
+def require_self_hosted(settings: Settings) -> None:
+    issues: list[str] = []
+    issues.extend(_self_hosted_database_issues(settings.database_url))
+    issues.extend(_self_hosted_session_issues(settings))
+    issues.extend(_self_hosted_origin_issues(settings))
+    issues.extend(_self_hosted_storage_issues(settings))
+    issues.extend(_self_hosted_broker_issues(settings))
+    if (settings.aegis_dev_admin_password or "").strip():
+        issues.append("AEGIS_DEV_ADMIN_PASSWORD must be unset in self-hosted mode.")
+    if issues:
+        raise SelfHostedConfigError(issues)
 
 
 def review_production(settings: Settings) -> ProductionReview:
@@ -95,6 +116,84 @@ def require_production(settings: Settings) -> ProductionReview:
     if reviewed.issues:
         raise ProductionConfigError(list(reviewed.issues))
     return reviewed
+
+
+def _self_hosted_database_issues(url: str) -> list[str]:
+    if not url.strip():
+        return ["DATABASE_URL is required in self-hosted mode."]
+    try:
+        parsed = make_url(url)
+    except Exception:
+        return ["DATABASE_URL could not be parsed."]
+    driver = parsed.drivername.split("+", 1)[0]
+    host = (parsed.host or "").lower()
+    if driver not in {"postgresql", "postgres"}:
+        return ["DATABASE_URL must use PostgreSQL."]
+    if not host or host in _LOCAL_HOSTS:
+        return ["DATABASE_URL must point at the private PostgreSQL service."]
+    if not parsed.database or not parsed.password:
+        return ["DATABASE_URL must include a database name and password."]
+    return []
+
+
+def _self_hosted_session_issues(settings: Settings) -> list[str]:
+    issues: list[str] = []
+    secret = settings.session_secret.strip()
+    if (
+        secret.lower() in _WEAK_SECRETS
+        or secret.upper().startswith("CHANGE_ME")
+        or len(secret) < 32
+    ):
+        issues.append("SESSION_SECRET must be a unique value of at least 32 characters.")
+    samesite = settings.session_cookie_samesite.lower()
+    if samesite not in {"lax", "strict", "none"}:
+        issues.append("SESSION_COOKIE_SAMESITE must be lax, strict, or none.")
+    elif samesite == "none" and settings.session_cookie_secure is False:
+        issues.append("SameSite=None requires a Secure cookie.")
+    return issues
+
+
+def _self_hosted_origin_issues(settings: Settings) -> list[str]:
+    issues: list[str] = []
+    origins = settings.cors_origin_list()
+    if "*" in origins:
+        issues.append("CORS_ORIGINS must not use a wildcard.")
+    hosts = settings.trusted_host_list()
+    if not hosts:
+        issues.append("TRUSTED_HOSTS must list explicit local hostnames.")
+    elif any(host == "*" or host.startswith("*.") for host in hosts):
+        issues.append("TRUSTED_HOSTS must not use wildcards.")
+    return issues
+
+
+def _self_hosted_storage_issues(settings: Settings) -> list[str]:
+    issues: list[str] = []
+    if settings.object_storage_provider.strip().lower() not in {"seaweedfs", "s3"}:
+        issues.append("OBJECT_STORAGE_PROVIDER must be seaweedfs or s3 in self-hosted mode.")
+    endpoint = (settings.s3_endpoint_url or "").strip()
+    parsed = urlparse(endpoint)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        issues.append("S3_ENDPOINT_URL must point at the private S3-compatible service.")
+    access = (settings.aws_access_key_id or "").strip()
+    secret = (settings.aws_secret_access_key or "").strip()
+    if (
+        not access
+        or not secret
+        or access.upper().startswith("CHANGE_ME")
+        or secret.upper().startswith("CHANGE_ME")
+    ):
+        issues.append("Self-hosted object storage credentials must be configured.")
+    if not settings.s3_bucket.strip():
+        issues.append("S3_BUCKET must be configured.")
+    return issues
+
+
+def _self_hosted_broker_issues(settings: Settings) -> list[str]:
+    parsed = urlparse(settings.celery_broker().strip())
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme not in {"redis", "rediss"} or not host or host in _LOCAL_HOSTS:
+        return ["CELERY_BROKER_URL must point at the private Valkey service."]
+    return []
 
 
 def _database_issues(url: str) -> list[str]:
