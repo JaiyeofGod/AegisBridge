@@ -56,6 +56,34 @@ Named volumes hold the durable local state:
 `docker compose down` keeps these volumes. Do not use `down -v` unless you intend to
 delete the local database, broker state, and stored evidence.
 
+## Backup and restore
+
+The workstation operator owns backups in self-hosted mode.
+
+Create a PostgreSQL backup:
+
+```bash
+mkdir -p backups
+docker compose --env-file .env.selfhosted -f compose.selfhosted.yaml exec -T postgres \
+  pg_dump -U aegis -d aegis -Fc > backups/aegis-postgres.dump
+```
+
+Back up the SeaweedFS volume:
+
+```bash
+docker run --rm \
+  -v aegisbridge-selfhosted_aegis_seaweedfs_data:/data:ro \
+  -v "${PWD}/backups:/backup" \
+  alpine sh -c 'tar czf /backup/aegis-seaweedfs.tar.gz -C /data .'
+```
+
+Keep a protected copy of `.env.selfhosted` with the backup because database and object
+storage credentials are not stored in Git.
+
+Restore PostgreSQL into an empty/new database with `pg_restore`. Restore SeaweedFS by
+stopping the stack and extracting the archive into the SeaweedFS named volume before
+restarting. Test restores periodically; an untested backup is not a recovery plan.
+
 ## Internet-independent operation
 
 The application itself does not require cloud hosting. Scheduled external threat and
