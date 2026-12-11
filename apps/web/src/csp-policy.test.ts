@@ -22,6 +22,12 @@ describe("frontend content security policy", () => {
     expect(policy).not.toContain("/v1");
   });
 
+  it("supports same-origin mode with an empty API base", () => {
+    const policy = frontendContentSecurityPolicy("");
+    expect(policy).toContain("connect-src 'self'");
+    expect(policy).not.toContain("localhost");
+  });
+
   it("rejects credentials, http, and wildcard hosts", () => {
     expect(() => frontendContentSecurityPolicy("https://user:secret@signals.internal")).toThrow(
       /credentials/,
