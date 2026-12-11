@@ -8,22 +8,23 @@ const FONT_STYLESHEET_ORIGIN = "https://fonts.googleapis.com";
 const FONT_FILE_ORIGIN = "https://fonts.gstatic.com";
 const DRACO_DECODER_ORIGIN = "https://www.gstatic.com";
 
-export function frontendContentSecurityPolicy(apiBaseUrl: string): string {
+export function frontendContentSecurityPolicy(
+  apiBaseUrl: string,
+  options: { allowExternalAssets?: boolean } = {},
+): string {
   const origin = apiConnectOrigin(apiBaseUrl);
+  const externalAssets = options.allowExternalAssets !== false;
   const policy = [
     "default-src 'self'",
     "script-src 'self' 'wasm-unsafe-eval'",
-    "style-src 'self' 'unsafe-inline' " + FONT_STYLESHEET_ORIGIN,
+    "style-src 'self' 'unsafe-inline'" + (externalAssets ? " " + FONT_STYLESHEET_ORIGIN : ""),
     "img-src 'self' data: blob:",
-    "font-src 'self' data: " + FONT_FILE_ORIGIN,
+    "font-src 'self' data:" + (externalAssets ? " " + FONT_FILE_ORIGIN : ""),
     "connect-src 'self'" +
       (origin ? " " + origin : "") +
-      " " +
-      FONT_STYLESHEET_ORIGIN +
-      " " +
-      FONT_FILE_ORIGIN +
-      " " +
-      DRACO_DECODER_ORIGIN,
+      (externalAssets
+        ? " " + FONT_STYLESHEET_ORIGIN + " " + FONT_FILE_ORIGIN + " " + DRACO_DECODER_ORIGIN
+        : ""),
     "worker-src 'self' blob:",
     "frame-src 'none'",
     "frame-ancestors 'none'",
