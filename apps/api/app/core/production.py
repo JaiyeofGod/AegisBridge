@@ -66,6 +66,9 @@ def require_self_hosted(settings: Settings) -> None:
     issues.extend(_self_hosted_origin_issues(settings))
     issues.extend(_self_hosted_storage_issues(settings))
     issues.extend(_self_hosted_broker_issues(settings))
+    if settings.wazuh_enabled:
+        wazuh_notes: list[str] = []
+        issues.extend(_wazuh_issues(settings, wazuh_notes))
     if (settings.aegis_dev_admin_password or "").strip():
         issues.append("AEGIS_DEV_ADMIN_PASSWORD must be unset in self-hosted mode.")
     if issues:
