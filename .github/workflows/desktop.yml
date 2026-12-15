@@ -1,5 +1,9 @@
 name: Desktop preview
 on:
+  push:
+    paths:
+      - desktop/**
+      - .github/workflows/desktop.yml
   workflow_dispatch:
     inputs:
       origin:
@@ -10,6 +14,7 @@ permissions:
   contents: read
 jobs:
   package:
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -25,7 +30,7 @@ jobs:
             bundles: deb,rpm
     runs-on: ${{ matrix.os }}
     env:
-      AEGIS_WEB_ORIGIN: ${{ inputs.origin }}
+      AEGIS_WEB_ORIGIN: ${{ inputs.origin || 'https://preview.invalid' }}
     defaults:
       run:
         working-directory: desktop
@@ -46,7 +51,8 @@ jobs:
       - run: tauri icon mark.svg
       - run: cargo test
       - run: tauri build --ci --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
-      - uses: actions/upload-artifact@v4
+      - if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
         with:
           name: AegisBridge-${{ matrix.target }}
           if-no-files-found: error
