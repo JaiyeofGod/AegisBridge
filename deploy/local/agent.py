@@ -1,7 +1,7 @@
 """Install a pinned official Wazuh agent on an authorized endpoint.
 
 Package downloads and verification stay on that endpoint; no remote execution,
-automatic elevation, or automatic enrollment is performed.
+automatic elevation, or enrollment without explicit authorization is performed.
 """
 import argparse
 import ctypes
@@ -115,11 +115,123 @@ def install(path, expected, system, machine, approved):
     print("Vendor installer completed. Agent has not been enrolled by AegisBridge.")
 
 
+def read_local_key(path):
+    """Read only a bounded, private regular file, never from command arguments."""
+    from deploy.local.enrollment import decode_key
+    import stat
+
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "r", encoding="ascii") as source:
+        info = os.fstat(source.fileno())
+        allowed = {os.geteuid()}
+        if os.environ.get("SUDO_UID", "").isdigit():
+            allowed.add(int(os.environ["SUDO_UID"]))
+        if (not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077
+                or info.st_uid not in allowed or info.st_size > 1025):
+            raise ValueError("Select a private enrollment key file owned by you.")
+        try:
+            token = source.read(1026).strip()
+        except UnicodeError:
+            raise ValueError("Invalid enrollment key format.") from None
+    return token, decode_key(token)
+
+
+def local_agent_config(original):
+    """Accept the pinned package's single TCP server only; no LAN exposure."""
+    import xml.etree.ElementTree as ET
+
+    try:
+        root = ET.fromstring("<aegis>" + original + "</aegis>")
+    except ET.ParseError:
+        raise ValueError("Cannot validate the agent configuration; inspect it manually.") from None
+    clients = root.findall("./ossec_config/client")
+    if len(clients) != 1 or len(clients[0].findall("server")) != 1:
+        raise ValueError("Expected a single local agent server; existing configuration retained.")
+    server = clients[0].find("server")
+    if (server.findtext("port") != "1514" or server.findtext("protocol") != "tcp"
+            or len(server.findall("address")) != 1):
+        raise ValueError("Expected TCP port 1514; existing configuration retained.")
+    address = server.findtext("address")
+    if address == "127.0.0.1":
+        return original
+    if address != "MANAGER_IP" or original.count("<address>MANAGER_IP</address>") != 1:
+        raise ValueError("Existing manager address differs; refusing to replace it.")
+    return original.replace("<address>MANAGER_IP</address>", "<address>127.0.0.1</address>")
+
+
+def require_pinned_linux_agent():
+    for executable, args in (
+        ("dpkg-query", ["-W", "-f=${Version}", "wazuh-agent"]),
+        ("rpm", ["-q", "--qf", "%{VERSION}-%{RELEASE}", "wazuh-agent"]),
+    ):
+        if shutil.which(executable):
+            result = subprocess.run([executable, *args], text=True, capture_output=True, timeout=15)
+            if result.returncode == 0 and result.stdout.strip() == VERSION + "-1":
+                return
+    raise ValueError("Install the verified pinned Wazuh agent package first.")
+
+
+def enroll_linux(path, system, approved, root=Path("/var/ossec")):
+    if system != "Linux":
+        raise ValueError("Automatic key import is currently supported on same-host Linux only.")
+    if not approved or not elevated(system):
+        raise ValueError("Use --apply in an administrator terminal on your authorized endpoint.")
+    require_pinned_linux_agent()
+    state = subprocess.run(["systemctl", "is-active", "wazuh-agent"], text=True,
+                           capture_output=True, timeout=15)
+    if state.returncode != 3 or state.stdout.strip() != "inactive":
+        raise ValueError("The agent must be installed and inactive; existing service retained.")
+    keys, config = root / "etc/client.keys", root / "etc/ossec.conf"
+    if (keys.is_symlink() or config.is_symlink() or not keys.is_file() or not config.is_file()
+            or keys.stat().st_size > 0):
+        raise ValueError("Existing agent identity or unexpected configuration; refusing to overwrite.")
+    token, fields = read_local_key(path)
+    original = config.read_text()
+    updated = local_agent_config(original)
+    backup = config.with_name("ossec.conf.aegis-enrollment.bak")
+    if updated != original:
+        # Save and stage configuration before importing the key. Preserve the
+        # vendor file's owner and mode; never overwrite a previous backup.
+        with backup.open("x") as out:
+            os.fchmod(out.fileno(), 0o600)
+            out.write(original)
+            out.flush()
+            os.fsync(out.fileno())
+    try:
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("OSSEC_", "WAZUH_"))}
+        # Interactive import over stdin keeps the reusable key out of argv and logs.
+        subprocess.run([str(root / "bin/manage_agents")], input="I\n" + token + "\ny\n\nQ\n",
+                       check=True, text=True, capture_output=True, env=env, timeout=30)
+        if keys.read_text().split() != list(fields):
+            raise ValueError("Vendor key import was not confirmed. Inspect the local agent before retrying.")
+        if updated != original:
+            info = config.stat()
+            fd, temp = tempfile.mkstemp(dir=config.parent, prefix=".aegis-agent-")
+            try:
+                with os.fdopen(fd, "w") as out:
+                    os.fchown(out.fileno(), info.st_uid, info.st_gid)
+                    os.fchmod(out.fileno(), info.st_mode & 0o777)
+                    out.write(updated)
+                    out.flush()
+                    os.fsync(out.fileno())
+                if config.read_text() != original:
+                    raise ValueError("Agent configuration changed; inspect before starting.")
+                os.replace(temp, config)
+            finally:
+                Path(temp).unlink(missing_ok=True)
+        subprocess.run(["systemctl", "enable", "--now", "wazuh-agent"],
+                       check=True, capture_output=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        raise ValueError("Enrollment did not complete. Inspect the local agent; identity and backup were retained.") from None
+    print("Agent key imported and service started. Verify Active status on the managed server.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["plan", "install"])
+    parser.add_argument("action", choices=["plan", "install", "enroll"])
     parser.add_argument("--package", type=Path)
     parser.add_argument("--sha512")
+    parser.add_argument("--key-file", type=Path)
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
     system, machine = platform.system(), platform.machine()
@@ -128,11 +240,15 @@ def main():
             for name in package_names(system, machine):
                 print(name)
             print("Obtain the pinned package and SHA-512 from the official Wazuh distribution.")
+        elif args.action == "enroll":
+            if not args.key_file:
+                raise ValueError("Supply --key-file pointing to the private local enrollment file.")
+            enroll_linux(args.key_file, system, args.apply)
         else:
             if not args.package:
                 raise ValueError("Supply --package and --sha512.")
             install(args.package, args.sha512, system, machine, args.apply)
-    except (ValueError, OSError, subprocess.CalledProcessError) as error:
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
         # Do not print subprocess arguments or installer output in the error.
         sys.exit(str(error) if isinstance(error, ValueError) else
                  "Agent installation did not complete. Inspect the local vendor installer.")

@@ -121,14 +121,7 @@ export function AssetInventoryPage() {
           actions={
             <div className="flex flex-col items-end gap-2.5">
               {localLive ? (
-                <details className="max-w-xs text-sm">
-                  <summary className="cursor-pointer">Connect a device</summary>
-                  <p className="mt-2">
-                    Enroll the device with your local Wazuh manager. Follow the README to connect
-                    the indexer and enable optional agent status sync. Without manager sync, last
-                    seen reflects alert activity only.
-                  </p>
-                </details>
+                <AddDeviceGuide />
               ) : (
                 <Button
                   type="button"
@@ -242,6 +235,78 @@ export function AssetInventoryPage() {
         ) : null}
       </PageContainer>
     </AppShell>
+  );
+}
+
+function AddDeviceGuide() {
+  const [name, setName] = useState("");
+  const [platform, setPlatform] = useState("linux");
+  const valid = /^[a-z0-9][a-z0-9-]{0,62}$/.test(name);
+  return (
+    <details className="w-full max-w-xl rounded-[var(--radius-control)] border border-[var(--border)] p-3 text-sm">
+      <summary className="cursor-pointer font-semibold">Add device</summary>
+      <div className="mt-3 space-y-3">
+        <p>
+          For an authorized device on the same host as managed Wazuh. Run the commands in
+          your local AegisBridge checkout. Enrollment keys never enter the browser.
+        </p>
+        <label className="block">
+          Device operating system
+          <select
+            className="mt-1 block w-full rounded border border-[var(--border)] bg-[var(--raised)] p-2"
+            value={platform}
+            onChange={(event) => setPlatform(event.target.value)}
+          >
+            <option value="linux">Linux</option>
+            <option value="macos">macOS</option>
+            <option value="windows">Windows</option>
+          </select>
+        </label>
+        <label className="block">
+          Unique device name
+          <input
+            className="mt-1 block w-full rounded border border-[var(--border)] bg-[var(--raised)] p-2"
+            value={name}
+            maxLength={63}
+            placeholder="lab-endpoint"
+            onChange={(event) => setName(event.target.value)}
+          />
+        </label>
+        <p className="text-xs text-[var(--muted)]">Lowercase letters, digits and hyphens only.</p>
+        {valid ? (
+          <div className="space-y-2">
+            <p className="font-semibold">1. Register on the managed server</p>
+            <pre className="overflow-x-auto whitespace-pre-wrap rounded bg-[var(--raised)] p-2" data-testid="device-register-command">
+              {("python3 -m deploy.local.wazuh register --name " + name + " --apply")}
+            </pre>
+            <p className="font-semibold">2. Install the verified agent package</p>
+            <pre className="overflow-x-auto whitespace-pre-wrap rounded bg-[var(--raised)] p-2">
+              {platform === "windows" ? "py -3 -m deploy.local.agent plan" : "python3 -m deploy.local.agent plan"}
+            </pre>
+            <p>Follow the README to verify the vendor SHA-512 and install the pinned package.</p>
+            {platform === "linux" ? (
+              <>
+                <p className="font-semibold">3. Import the private key and start the agent</p>
+                <pre className="overflow-x-auto whitespace-pre-wrap rounded bg-[var(--raised)] p-2" data-testid="device-enroll-command">
+                  {('sudo python3 -m deploy.local.agent enroll --key-file "$HOME/.aegisbridge/enrollment/' + name + '.key" --apply')}
+                </pre>
+                <p>Use only on a new, inactive agent on this same Linux host.</p>
+              </>
+            ) : (
+              <p>
+                Automatic key import is not yet supported for this OS. Follow the manual
+                vendor instructions. Remote devices require a separate network setup.
+              </p>
+            )}
+            <p className="font-semibold">Check registration and connection</p>
+            <pre className="overflow-x-auto whitespace-pre-wrap rounded bg-[var(--raised)] p-2">
+              python3 -m deploy.local.wazuh agents
+            </pre>
+            <p>Wait for Active status. The inventory updates from received alerts or configured manager polling.</p>
+          </div>
+        ) : null}
+      </div>
+    </details>
   );
 }
 

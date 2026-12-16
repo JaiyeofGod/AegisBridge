@@ -75,7 +75,16 @@ python3 -m deploy.local.wazuh register --name my-device --apply
 
 Use a unique lowercase name (letters, digits, hyphens; at most 63 characters). The command confirms registration in the manager database and writes a new mode-0600 key file in the private `~/.aegisbridge/enrollment/` directory. It refuses existing names and files and does not open any additional ports. Import the key in a private terminal; never paste it into support chats or commit it. If registration fails, inspect `agents` before retrying; a manager identity may already have been created. The command never automatically deletes manager identities. Existing agents do not need re-enrollment.
 
-Manager API credential hardening, automatic endpoint-side key import, multi-host networking and broader telemetry validation remain separate steps. Do not open enrollment ports or install a monitoring agent on someone else's endpoint. See the [dedicated lab runbook](docs/lab/LENOVO_WAZUH_SETUP.md) for the version-pinned manual checkpoint.
+For a newly installed, inactive pinned Linux agent on the same host, the private file can be imported without displaying the key:
+
+```sh
+sudo python3 -m deploy.local.agent enroll --key-file "$HOME/.aegisbridge/enrollment/my-device.key" --apply
+python3 -m deploy.local.wazuh agents
+```
+
+This requires explicit administrator approval, refuses existing agent identities, accepts only the default local TCP listener, preserves a configuration backup, and starts the agent only after reading back the imported identity. If anything fails, inspect the local agent before retrying. The Live asset inventory's Add device guide builds these commands without accessing the manager, Docker socket or enrollment key. macOS and Windows still require manual import. Remote devices are not supported by the loopback-only deployment.
+
+Manager API credential hardening, multi-host networking and broader telemetry validation remain separate steps. Do not open enrollment ports or install a monitoring agent on someone else's endpoint. See the [dedicated lab runbook](docs/lab/LENOVO_WAZUH_SETUP.md) for the version-pinned manual checkpoint.
 
 ## Optional local Wazuh monitoring
 

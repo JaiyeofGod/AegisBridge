@@ -226,6 +226,20 @@ def browser_test(pw, password):
                 )
             page.get_by_test_id(route + "-page").wait_for()
             page.get_by_test_id("last-successful-fetch").first.wait_for()
+            if route == "assets":
+                page.get_by_text("Add device", exact=True).click()
+                name = page.get_by_label("Unique device name")
+                name.fill("unsafe;name")
+                check(page.get_by_test_id("device-register-command").count() == 0,
+                      "Unsafe name produced a registration command")
+                name.fill("ci-endpoint")
+                check("--name ci-endpoint --apply" in page.get_by_test_id("device-register-command").inner_text(),
+                      "Registration command missing")
+                check("ci-endpoint.key" in page.get_by_test_id("device-enroll-command").inner_text(),
+                      "Linux key import command missing")
+                page.get_by_label("Device operating system").select_option("windows")
+                check(page.get_by_test_id("device-enroll-command").count() == 0,
+                      "Unsupported Windows automatic import exposed")
             if route == "vulnerabilities":
                 page.get_by_text("CVE-2025-1234", exact=False).first.wait_for()
         for route in (
