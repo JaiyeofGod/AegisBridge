@@ -56,6 +56,19 @@ celery_app.conf.update(
     },
 )
 
+if settings.app_env == "local" and os.getenv("AEGIS_LOCAL_LIVE") == "1" and settings.wazuh_enabled:
+    for source in ("agents", "findings"):
+        if source == "agents" and not os.getenv("LOCAL_MANAGER"):
+            continue
+        if source == "findings" and os.getenv("LOCAL_FINDINGS") != "true":
+            continue
+        celery_app.conf.beat_schedule[f"local-{source}"] = {
+            "task": "local.wazuh_inventory",
+            "args": (source,),
+            "schedule": crontab(minute="*/5"),
+            "options": {"queue": "integrations", "expires": 240},
+        }
+
 import app.workers.tasks as _tasks  # noqa: E402
 
 _ = _tasks

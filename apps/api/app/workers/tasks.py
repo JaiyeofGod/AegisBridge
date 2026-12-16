@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 
 from redis import Redis
 
@@ -117,3 +118,20 @@ def sync_wazuh_alerts_task() -> WazuhSyncResult:
         }
     finally:
         client.close()
+
+
+@celery_app.task(name="local.wazuh_inventory", queue="integrations", max_retries=0)
+def local_inventory_task(source: str) -> None:
+    settings = get_settings()
+    if (
+        settings.app_env != "local"
+        or os.getenv("AEGIS_LOCAL_LIVE") != "1"
+        or not settings.wazuh_enabled
+    ):
+        return
+    if (source == "agents" and os.getenv("LOCAL_MANAGER")) or (
+        source == "findings" and os.getenv("LOCAL_FINDINGS") == "true"
+    ):
+        from app.services.local_wazuh import synchronize
+
+        synchronize(source)

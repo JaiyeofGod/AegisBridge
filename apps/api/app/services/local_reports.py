@@ -1,4 +1,5 @@
 """Validate local scanner exports before opening a write transaction."""
+
 import csv
 import io
 import json
@@ -10,8 +11,10 @@ CVE = re.compile(r"CVE-[0-9]{4}-[0-9]{4,20}")
 
 def parse_report(raw: str) -> list[tuple[str, str, str]]:
     content = raw.lstrip("\ufeff \n\t\r")
-    rows = json.loads(content) if content.startswith(("[", "{")) else list(
-        csv.DictReader(io.StringIO(content))
+    rows = (
+        json.loads(content)
+        if content.startswith(("[", "{"))
+        else list(csv.DictReader(io.StringIO(content)))
     )
     if isinstance(rows, dict):
         rows = rows.get("hits", {}).get("hits") if isinstance(rows.get("hits"), dict) else None

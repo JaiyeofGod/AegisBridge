@@ -16,3 +16,4 @@ apps/api/tests
 *.md
 !apps/api/README.md
 !apps/web/README.md
+deploy/local/certs

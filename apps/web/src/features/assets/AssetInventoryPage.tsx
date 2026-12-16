@@ -124,20 +124,20 @@ export function AssetInventoryPage() {
                 <details className="max-w-xs text-sm">
                   <summary className="cursor-pointer">Connect a device</summary>
                   <p className="mt-2">
-                    Enroll its agent with your local Wazuh manager. Connect the indexer
-                    as described in the README. Devices appear after their first imported
-                    alert. Last seen reflects alert activity, not a heartbeat.
+                    Enroll the device with your local Wazuh manager. Follow the README to connect
+                    the indexer and enable optional agent status sync. Without manager sync, last
+                    seen reflects alert activity only.
                   </p>
                 </details>
               ) : (
-              <Button
-                type="button"
-                disabled
-                title="Asset creation is not connected in this phase"
-                aria-label="Add asset (not connected in this phase)"
-              >
-                Add asset
-              </Button>
+                <Button
+                  type="button"
+                  disabled
+                  title="Asset creation is not connected in this phase"
+                  aria-label="Add asset (not connected in this phase)"
+                >
+                  Add asset
+                </Button>
               )}
               <SimulatedDataBanner message={SEEDED_DATA_NOTE} />
               {catalog.dataUpdatedAt ? (
@@ -198,10 +198,7 @@ export function AssetInventoryPage() {
               </p>
             </section>
 
-            <Panel
-              title="Asset inventory"
-              description="Records returned by the asset API."
-            >
+            <Panel title="Asset inventory" description="Records returned by the asset API.">
               <AssetInventoryTable
                 assets={visible}
                 total={

@@ -24,6 +24,10 @@ x-backend: &backend
     WAZUH_USERNAME: ${LIVE_READER:-}
     WAZUH_PASSWORD: ${LIVE_PASSWORD:-}
     WAZUH_VERIFY_TLS: "true"
+    LOCAL_FINDINGS: ${LIVE_FINDINGS:-false}
+    LOCAL_MANAGER: ${LIVE_MANAGER:-}
+    LOCAL_MANAGER_USER: ${LIVE_MANAGER_USER:-}
+    LOCAL_MANAGER_PASSWORD: ${LIVE_MANAGER_PASSWORD:-}
 
 services:
   postgres:
@@ -78,6 +82,7 @@ services:
 
   worker:
     <<: *backend
+    volumes: ["./certs:/run/aegis-ca:ro"]
     command: ["/app/apps/api/.venv/bin/celery", "-A", "app.workers.celery_app:celery_app", "worker", "--pool=solo", "-Q", "intelligence,integrations"]
     depends_on:
       api: {condition: service_healthy}

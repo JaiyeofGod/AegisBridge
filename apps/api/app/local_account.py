@@ -17,6 +17,7 @@ from app.models.identity import User
 from app.models.integration import Integration
 from app.models.organization import Organization
 from app.security.passwords import hash_password
+from app.services.audit_write import record_audit_event
 from app.services.auth import normalize_email
 
 
@@ -52,29 +53,54 @@ def main() -> None:
             org = db.scalars(select(Organization)).one()
             org.name = workspace
             org.environment_label = "Local"
-            db.add(Integration(
-                organization_id=org.id, human_id="INT-0001", name="Wazuh", category="siem",
-                status="not_configured", auth_state="Awaiting first sync",
-            ))
+            db.add(
+                Integration(
+                    organization_id=org.id,
+                    human_id="INT-0001",
+                    name="Wazuh",
+                    category="siem",
+                    status="not_configured",
+                    auth_state="Awaiting first sync",
+                )
+            )
             db.scalars(select(UserCredential)).one().recovery_digest = replacement
             return
         if action != "reset" or org is None or org.data_origin != "operator":
             raise BootstrapError("Cannot initialize this workspace.")
         row = db.scalar(
-            select(UserCredential).join(User).where(
+            select(UserCredential)
+            .join(User)
+            .where(
                 User.organization_id == org.id, User.email == email, User.account_status == "active"
-            ).with_for_update()
+            )
+            .with_for_update()
         )
         old = digest(data["key"])
         if not row or not row.recovery_digest or not hmac.compare_digest(row.recovery_digest, old):
             raise BootstrapError("Account or recovery key did not match.")
         if hmac.compare_digest(old, replacement):
             raise BootstrapError("Use a fresh key.")
+        user = db.get(User, row.user_id)
+        if not user:
+            raise BootstrapError("Account unavailable.")
+        record_audit_event(
+            db,
+            organization_id=org.id,
+            action="LOCAL_PASSWORD_RESET",
+            object_type="user",
+            object_id=user.human_id,
+            result="success",
+            actor_user_id=user.id,
+            actor_label=user.human_id,
+            source="local_console",
+        )
         row.password_hash = hash_password(password)
         row.recovery_digest = replacement
-        db.execute(update(AuthSession).where(
-            AuthSession.user_id == row.user_id, AuthSession.revoked_at.is_(None)
-        ).values(revoked_at=datetime.now(UTC)))
+        db.execute(
+            update(AuthSession)
+            .where(AuthSession.user_id == row.user_id, AuthSession.revoked_at.is_(None))
+            .values(revoked_at=datetime.now(UTC))
+        )
 
 
 if __name__ == "__main__":

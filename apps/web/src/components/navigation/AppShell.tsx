@@ -25,7 +25,10 @@ export function AppShell({
         </div>
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <GlobalHeader environmentLabel={localLive ? "Local · Live" : environmentLabel} showNavTrigger />
+          <GlobalHeader
+            environmentLabel={localLive ? "Local · Live" : environmentLabel}
+            showNavTrigger
+          />
           <main id="main-content" className="flex-1">
             {children}
           </main>

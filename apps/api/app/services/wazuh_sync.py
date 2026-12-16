@@ -69,12 +69,13 @@ def sync_wazuh_alerts(
     if token is None:
         return _result("skipped", "lock_held")
     owns_client = client is None
-    wazuh = client or HttpxWazuhClient(runtime)
+    wazuh = client
     started = time.monotonic()
     try:
+        wazuh = client or HttpxWazuhClient(runtime)
         result = _run(session_factory, wazuh, runtime, now or datetime.now(UTC))
     finally:
-        if owns_client:
+        if owns_client and wazuh is not None:
             wazuh.close()
         try:
             lock.release(token)
@@ -223,11 +224,22 @@ def _persist(
         fresh = [alert for alert in alerts if alert.source_alert_id not in existing_ids]
         human_ids = _allocate_ids(session, len(fresh))
         for human_id, alert in zip(human_ids, fresh, strict=True):
-            session.add(_row(integration, human_id, alert, moment))
-            if (os.getenv("AEGIS_LOCAL_LIVE") == "1" and alert.agent_id
-                    and alert.agent_id != "000" and alert.agent_name
-                    and HOST.fullmatch(alert.agent_name)):
-                device(session, integration.organization_id, alert.agent_name.lower(), alert.observed_at)
+            record = _row(integration, human_id, alert, moment)
+            if (
+                os.getenv("AEGIS_LOCAL_LIVE") == "1"
+                and alert.agent_id
+                and alert.agent_id != "000"
+                and alert.agent_name
+                and HOST.fullmatch(alert.agent_name)
+            ):
+                asset = device(
+                    session,
+                    integration.organization_id,
+                    alert.agent_name.lower(),
+                    alert.observed_at,
+                )
+                record.asset_id = asset.id
+            session.add(record)
         _mark_connected(integration, moment)
         session.commit()
         return len(fresh), len(alerts) - len(fresh)

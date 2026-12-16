@@ -1,4 +1,5 @@
 """Single local workspace. Serialize imports and agent observations per database."""
+
 from datetime import datetime
 from uuid import UUID, uuid4
 
@@ -19,16 +20,24 @@ def device(db: Session, org: UUID, host: str, observed: datetime | None = None) 
             db.add(kind)
             db.flush()
         asset = Asset(
-            organization_id=org, asset_type_id=kind.id, hostname=host, name=host,
-            human_id=f"AST-{uuid4().hex[:12].upper()}", criticality="unknown",
-            exposure="unknown", lifecycle="active", environment_name="local",
-            data_classification="unknown", telemetry_status="not_connected",
+            organization_id=org,
+            asset_type_id=kind.id,
+            hostname=host,
+            name=host,
+            human_id=f"AST-{uuid4().hex[:12].upper()}",
+            criticality="unknown",
+            exposure="unknown",
+            lifecycle="active",
+            environment_name="local",
+            data_classification="unknown",
+            telemetry_status="not_connected",
         )
         db.add(asset)
         db.flush()
     if observed and (not asset.last_seen_at or observed > asset.last_seen_at):
         asset.last_seen_at = observed
-        asset.telemetry_status = "alert_observed"
+        if asset.telemetry_status == "not_connected":
+            asset.telemetry_status = "alert_observed"
     return asset
 
 
@@ -41,23 +50,37 @@ def add_findings(db: Session, org: UUID, rows: list[tuple[str, str, str]]) -> in
             cve = CveRecord(cve_id=identifier)
             db.add(cve)
             db.flush()
-        finding = db.scalar(select(Vulnerability).where(
-            Vulnerability.organization_id == org, Vulnerability.cve_record_id == cve.id
-        ))
+        finding = db.scalar(
+            select(Vulnerability).where(
+                Vulnerability.organization_id == org, Vulnerability.cve_record_id == cve.id
+            )
+        )
         if not finding:
             finding = Vulnerability(
-                organization_id=org, cve_record_id=cve.id, title=title,
+                organization_id=org,
+                cve_record_id=cve.id,
+                title=title,
                 human_id=f"VULN-{uuid4().hex[:12].upper()}",
             )
             db.add(finding)
             db.flush()
-        if db.scalar(select(AssetVulnerability.id).where(
-            AssetVulnerability.asset_id == asset.id,
-            AssetVulnerability.vulnerability_id == finding.id,
-        )) is None:
-            db.add(AssetVulnerability(
-                asset_id=asset.id, vulnerability_id=finding.id, exposure=asset.exposure,
-                asset_criticality=asset.criticality, status="open",
-            ))
+        if (
+            db.scalar(
+                select(AssetVulnerability.id).where(
+                    AssetVulnerability.asset_id == asset.id,
+                    AssetVulnerability.vulnerability_id == finding.id,
+                )
+            )
+            is None
+        ):
+            db.add(
+                AssetVulnerability(
+                    asset_id=asset.id,
+                    vulnerability_id=finding.id,
+                    exposure=asset.exposure,
+                    asset_criticality=asset.criticality,
+                    status="open",
+                )
+            )
             inserted += 1
     return inserted
