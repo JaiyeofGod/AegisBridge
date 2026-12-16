@@ -331,10 +331,16 @@ def check_enrollment_daemon(stack):
     config = (stack / "config/wazuh_cluster/wazuh_manager.conf").read_text()
     if local_enrollment_config(config) != config:
         raise ValueError("Enable local enrollment before adding agents.")
-    status = compose(stack, "exec", "-T", "wazuh.manager", "/var/ossec/bin/wazuh-control",
-                     "status", capture_output=True).stdout
-    if "wazuh-authd is running" not in status:
-        raise ValueError("Local enrollment daemon is not running; do not add an agent.")
+    # The vendor status command can report optional stopped daemons. Check
+    # the specific required services, not the collective exit status.
+    try:
+        status = compose(stack, "exec", "-T", "wazuh.manager", "/var/ossec/bin/wazuh-control",
+                         "status", capture_output=True, timeout=15).stdout
+    except subprocess.CalledProcessError as error:
+        status = error.stdout or ""
+    lines = {line.strip() for line in status.splitlines()}
+    if not {"wazuh-authd is running...", "wazuh-db is running..."}.issubset(lines):
+        raise ValueError("Local enrollment daemon or database is not running; do not add an agent.")
 
 
 def prepare():

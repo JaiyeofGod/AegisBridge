@@ -278,7 +278,16 @@ class ManagedWazuhTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "not running"):
                         wazuh.check_enrollment_daemon(stack)
                     compose.return_value = SimpleNamespace(stdout="wazuh-authd is running...")
+                    with self.assertRaisesRegex(ValueError, "database"):
+                        wazuh.check_enrollment_daemon(stack)
+                    ready = "wazuh-authd is running...\nwazuh-db is running...\nwazuh-maild not running..."
+                    compose.return_value = SimpleNamespace(stdout=ready)
                     wazuh.check_enrollment_daemon(stack)
+                    compose.side_effect = subprocess.CalledProcessError(1, ["docker"], output=ready)
+                    wazuh.check_enrollment_daemon(stack)
+                    compose.side_effect = subprocess.CalledProcessError(1, ["docker"], output="")
+                    with self.assertRaises(ValueError):
+                        wazuh.check_enrollment_daemon(stack)
 
     def test_connection_is_local_preserves_config_and_refuses_running_workspace(self):
         with tempfile.TemporaryDirectory() as temp:

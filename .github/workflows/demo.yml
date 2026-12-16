@@ -29,14 +29,16 @@ jobs:
         run: python3 -c 'from deploy.local.wazuh import bcrypt, password; bcrypt(password()); print("PASS vendor image bcrypt")'
       - name: Verify real Wazuh certificate preparation and local enrollment
         run: |
+          sudo sysctl -w vm.max_map_count=262144
           python3 - <<'PY'
+          import subprocess
           import tempfile
           import time
           from pathlib import Path
           from unittest.mock import patch
           from deploy.local import wazuh
-          # Disposable credentials and one manager only. No endpoint or user
-          # monitoring data; the production sizing gate is not needed here.
+          # Disposable credentials and the manager's indexer dependency.
+          # No endpoint or user monitoring data; bypass only sizing checks.
           with tempfile.TemporaryDirectory() as temp:
               with patch.object(wazuh, "HOME", Path(temp) / "managed"), patch.object(wazuh, "check_resources"):
                   wazuh.prepare()
@@ -44,14 +46,28 @@ jobs:
                   stack = wazuh.HOME
                   wazuh.ensure_network()
                   try:
-                      wazuh.compose(stack, "up", "-d", "--no-deps", "wazuh.manager")
-                      for _ in range(60):
+                      wazuh.compose(stack, "up", "-d", "--no-deps", "wazuh.indexer", "wazuh.manager")
+                      deadline = time.monotonic() + 420
+                      while time.monotonic() < deadline:
                           try:
                               wazuh.check_enrollment_daemon(stack)
                               break
-                          except Exception:
-                              time.sleep(3)
+                          except (ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                              time.sleep(5)
                       else:
+                          # Print only process states, not configuration or keys.
+                          wazuh.compose(stack, "ps", "-a")
+                          try:
+                              result = wazuh.compose(stack, "exec", "-T", "wazuh.manager",
+                                                     "/var/ossec/bin/wazuh-control", "status",
+                                                     capture_output=True, timeout=15).stdout
+                          except subprocess.CalledProcessError as error:
+                              result = error.stdout or ""
+                          except subprocess.TimeoutExpired:
+                              result = ""
+                          for line in result.splitlines():
+                              if line.startswith(("wazuh-authd ", "wazuh-db ", "wazuh-remoted ")):
+                                  print(line)
                           raise RuntimeError("Local enrollment daemon did not become ready")
                       wazuh.compose(stack, "exec", "-T", "wazuh.manager",
                                     "/var/ossec/bin/manage_agents", "-a", "any", "-n", "ci-disposable",
