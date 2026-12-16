@@ -59,7 +59,15 @@ python3 start.py check-wazuh --mode live
 
 This uses a private Docker network, trusts the generated public CA, preserves existing application secrets and refuses to overwrite an external integration. It does not enable manager status or vulnerability polling automatically. The alert index may be absent until the first event; a failed connection check is not a successful deployment. The reader is read-only across the dedicated indexer, not a production least-privilege role. Use `python3 -m deploy.local.wazuh stop` to stop without removing volumes. Never delete the private provisioning directory or its volumes to fix a startup failure.
 
-Agent installation, enrollment, manager API credential hardening and real telemetry validation remain separate steps. Do not open enrollment ports or install a monitoring agent on someone else's endpoint. See the [dedicated lab runbook](docs/lab/LENOVO_WAZUH_SETUP.md) for the version-pinned manual checkpoint.
+On an authorized endpoint, detect the exact native package for its OS and CPU:
+
+```sh
+python3 -m deploy.local.agent plan
+```
+
+Download the matching 4.14.9 package and its SHA-512 from the official Wazuh distribution. In an administrator terminal, install the verified package using `python3 -m deploy.local.agent install --package PATH --sha512 VENDOR_SHA512 --apply` (Windows: `py -3`). This refuses existing agent installations, verifies the exact staged bytes, and does not pass enrollment credentials or start monitoring automatically. On Windows, use native Python to install the Windows agent, not WSL. On the managed server, run `python3 -m deploy.local.wazuh enroll` in a private terminal to create and extract a manual client key using the vendor tool; run `python3 -m deploy.local.wazuh agents` to check registered agents. Import the key privately via the native agent tool, configure the local manager address and start the agent following the pinned 4.x vendor instructions. No LAN access is configured by this preview, so this only supports same-host telemetry until an explicit network design is approved.
+
+Manager API credential hardening, fully automated key transfer and real telemetry validation remain separate steps. Do not open enrollment ports or install a monitoring agent on someone else's endpoint. See the [dedicated lab runbook](docs/lab/LENOVO_WAZUH_SETUP.md) for the version-pinned manual checkpoint.
 
 ## Optional local Wazuh monitoring
 

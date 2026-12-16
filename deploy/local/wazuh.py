@@ -271,7 +271,7 @@ def connect():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["preflight", "prepare", "start", "status", "stop", "connect"])
+    parser.add_argument("action", choices=["preflight", "prepare", "start", "status", "stop", "connect", "agents", "enroll"])
     args = parser.parse_args()
     if os.name != "posix":
         sys.exit("Use WSL2 with Docker integration and a private Linux home directory on Windows.")
@@ -285,6 +285,16 @@ def main():
             start()
         elif args.action == "connect":
             connect()
+        elif args.action in ("agents", "enroll"):
+            check_local_docker()
+            stack = validated_home()
+            if args.action == "enroll":
+                if not sys.stdin.isatty():
+                    raise ValueError("Use a private interactive terminal for enrollment.")
+                print("Only enroll an authorized endpoint. Keep the generated client key private.")
+                compose(stack, "exec", "wazuh.manager", "/var/ossec/bin/manage_agents")
+            else:
+                compose(stack, "exec", "-T", "wazuh.manager", "/var/ossec/bin/agent_control", "-l")
         else:
             check_local_docker()
             compose(validated_home(), "ps" if args.action == "status" else "stop")
