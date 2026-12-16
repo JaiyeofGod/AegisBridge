@@ -398,6 +398,8 @@ def ensure_network():
 def start():
     stack = validated_home()
     check_resources()
+    from deploy.local.lab_network import verify_binding
+    verify_binding(stack)
     ensure_network()
     compose(stack, "up", "-d")
     print("Containers started; use status to check initialization. No agents enrolled yet.")
@@ -589,8 +591,11 @@ def repair_certificates():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["preflight", "prepare", "repair-certificates", "enable-local-enrollment", "start", "status", "stop", "connect", "agents", "enroll", "register", "enable-sync"])
+    parser.add_argument("action", choices=["preflight", "prepare", "repair-certificates", "enable-local-enrollment", "start", "status", "stop", "connect", "agents", "enroll", "register", "enable-sync", "enable-lab-network", "disable-lab-network"])
     parser.add_argument("--name")
+    parser.add_argument("--bind-ip")
+    parser.add_argument("--agent-ip")
+    parser.add_argument("--isolated-lab", action="store_true")
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
     if os.name != "posix":
@@ -611,10 +616,19 @@ def main():
             connect()
         elif args.action == "enable-sync":
             enable_sync()
+        elif args.action in ("enable-lab-network", "disable-lab-network"):
+            from deploy.local.lab_network import set_binding
+            try:
+                if args.action == "enable-lab-network" and not args.bind_ip:
+                    raise ValueError("Supply the isolated lab adapter IPv4 with --bind-ip.")
+                set_binding(args.bind_ip if args.action == "enable-lab-network" else None,
+                            args.apply, args.isolated_lab)
+            except ValueError as error:
+                sys.exit(str(error))
         elif args.action == "register":
             from deploy.local.enrollment import register
             try:
-                register(args.name, args.apply)
+                register(args.name, args.apply, agent_ip=args.agent_ip)
             except ValueError as error:
                 sys.exit(str(error))
         elif args.action in ("agents", "enroll"):
@@ -633,7 +647,7 @@ def main():
             compose(validated_home(), "ps" if args.action == "status" else "stop")
     except (IndexerHashError, CertificateGenerationError, CertificateConnectionError) as error:
         sys.exit(str(error))
-    except (OSError, ValueError, KeyError, subprocess.CalledProcessError):
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
         sys.exit("Managed Wazuh action did not complete. Check Docker, host resources and private configuration; existing volumes were not removed.")
 
 

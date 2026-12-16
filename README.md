@@ -82,9 +82,30 @@ sudo python3 -m deploy.local.agent enroll --key-file "$HOME/.aegisbridge/enrollm
 python3 -m deploy.local.wazuh agents
 ```
 
-This requires explicit administrator approval, refuses existing agent identities, accepts only the default local TCP listener, preserves a configuration backup, and starts the agent only after reading back the imported identity. If anything fails, inspect the local agent before retrying. The Live asset inventory's Add device guide builds these commands without accessing the manager, Docker socket or enrollment key. macOS and Windows still require manual import. Remote devices are not supported by the loopback-only deployment.
+This requires explicit administrator approval, refuses existing agent identities, accepts only the default local TCP listener, preserves a configuration backup, and starts the agent only after reading back the imported identity. If anything fails, inspect the local agent before retrying. The Live asset inventory's Add device guide builds these commands without accessing the manager, Docker socket or enrollment key. macOS and Windows still require manual import. Remote Linux devices require the explicit isolated lab network option below.
 
-Manager API credential hardening, multi-host networking and broader telemetry validation remain separate steps. Do not open enrollment ports or install a monitoring agent on someone else's endpoint. See the [dedicated lab runbook](docs/lab/LENOVO_WAZUH_SETUP.md) for the version-pinned manual checkpoint.
+Manager API credential hardening, automatic macOS/Windows key import and broader telemetry validation remain separate steps. Do not open enrollment ports or install a monitoring agent on someone else's endpoint. See the [dedicated lab runbook](docs/lab/LENOVO_WAZUH_SETUP.md) for the version-pinned manual checkpoint.
+
+## Isolated multi-VM Linux enrollment (preview)
+
+Use a separate VirtualBox **Internal Network** adapter on each authorized VM, with unique static private IPv4 addresses on the same subnet and no gateway or default route on that adapter. Do not use a bridged, public, corporate, or NAT adapter for this listener. The CLI checks the adapter and direct subnet but cannot prove the hypervisor's isolation: you must verify it. Keep the existing NAT adapter for software updates if needed. Example addresses below are illustrative, not your actual addresses.
+
+On the managed Linux server, after confirming the isolated adapter's address:
+
+```sh
+python3 -m deploy.local.wazuh stop
+python3 -m deploy.local.wazuh enable-lab-network --bind-ip 192.168.56.10 --isolated-lab --apply
+python3 -m deploy.local.wazuh start
+python3 -m deploy.local.wazuh register --name linux-lab-02 --agent-ip 192.168.56.11 --apply
+```
+
+Only TCP 1514 gains an additional binding; loopback remains available for existing agents. All manager API, enrollment and indexer ports remain unpublished; dashboard stays loopback-only. This does **not** create firewall rules; hypervisor isolation is required. The new agent's key is restricted to its chosen source IP. Transfer the private key file using an authorized secure local method (not a chat, repo or public share). On the **new** Linux endpoint, install the verified pinned package first, then:
+
+```sh
+sudo python3 -m deploy.local.agent enroll --key-file /private/path/linux-lab-02.key --manager-ip 192.168.56.10 --apply
+```
+
+The installer verifies that the key's assigned IPv4 and manager are directly attached through the isolated adapter. Check `python3 -m deploy.local.wazuh agents` on the manager. Never reuse an existing agent identity. To return to loopback-only operation, stop managed Wazuh, run `python3 -m deploy.local.wazuh disable-lab-network --apply`, then start it again. No volumes or keys are deleted; remote agents will lose reachability.
 
 ## Enable managed inventory and vulnerability synchronization
 

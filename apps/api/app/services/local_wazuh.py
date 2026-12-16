@@ -198,6 +198,8 @@ def check_connection() -> bool:
             rows, _ = fetch(client, kind, limit=1)
             if not isinstance(rows, list) or len(rows) > 1:
                 raise ValueError("Unexpected response")
+            if kind == "agents" and os.getenv("LOCAL_MONITORING") == "true" and not rows:
+                raise ValueError("No recent agent snapshots.")
 
     checks = [("Alert index", alerts)]
     if os.getenv("LOCAL_MONITORING") == "true":

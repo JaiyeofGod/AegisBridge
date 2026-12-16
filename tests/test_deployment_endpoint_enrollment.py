@@ -18,6 +18,9 @@ KEY = base64.b64encode(RAW.encode()).decode()
 class EndpointEnrollmentTests(unittest.TestCase):
     def test_config_refuses_existing_remote_and_multiple_servers(self):
         self.assertIn("127.0.0.1", agent.local_agent_config(CONFIG))
+        self.assertIn("192.168.56.10", agent.local_agent_config(CONFIG, "192.168.56.10"))
+        with self.assertRaises(ValueError):
+            agent.local_agent_config(CONFIG, "8.8.8.8")
         for bad in (CONFIG.replace("MANAGER_IP", "remote.example"),
                     CONFIG.replace("1514", "1515"),
                     CONFIG.replace("</client>", "<server/></client>")):

@@ -136,8 +136,11 @@ def read_local_key(path):
     return token, decode_key(token)
 
 
-def local_agent_config(original):
-    """Accept the pinned package's single TCP server only; no LAN exposure."""
+def local_agent_config(original, manager="127.0.0.1"):
+    """Accept the pinned package\x27s single intended TCP server only."""
+    from deploy.local.lab_network import private_ip
+    if manager != "127.0.0.1":
+        manager = str(private_ip(manager))
     import xml.etree.ElementTree as ET
 
     try:
@@ -152,11 +155,11 @@ def local_agent_config(original):
             or len(server.findall("address")) != 1):
         raise ValueError("Expected TCP port 1514; existing configuration retained.")
     address = server.findtext("address")
-    if address == "127.0.0.1":
+    if address == manager:
         return original
     if address != "MANAGER_IP" or original.count("<address>MANAGER_IP</address>") != 1:
         raise ValueError("Existing manager address differs; refusing to replace it.")
-    return original.replace("<address>MANAGER_IP</address>", "<address>127.0.0.1</address>")
+    return original.replace("<address>MANAGER_IP</address>", f"<address>{manager}</address>")
 
 
 def require_pinned_linux_agent():
@@ -171,9 +174,9 @@ def require_pinned_linux_agent():
     raise ValueError("Install the verified pinned Wazuh agent package first.")
 
 
-def enroll_linux(path, system, approved, root=Path("/var/ossec")):
+def enroll_linux(path, system, approved, root=Path("/var/ossec"), *, manager="127.0.0.1"):
     if system != "Linux":
-        raise ValueError("Automatic key import is currently supported on same-host Linux only.")
+        raise ValueError("Automatic key import is currently supported on Linux only.")
     if not approved or not elevated(system):
         raise ValueError("Use --apply in an administrator terminal on your authorized endpoint.")
     require_pinned_linux_agent()
@@ -186,8 +189,17 @@ def enroll_linux(path, system, approved, root=Path("/var/ossec")):
             or keys.stat().st_size > 0):
         raise ValueError("Existing agent identity or unexpected configuration; refusing to overwrite.")
     token, fields = read_local_key(path)
+    from deploy.local.lab_network import key_ip, verify_endpoint
+    source = key_ip(fields[2])
+    if manager == "127.0.0.1":
+        if source != "any":
+            raise ValueError("This key belongs to a remote endpoint; specify the isolated manager IPv4.")
+    else:
+        if source == "any":
+            raise ValueError("A remote endpoint requires an IP-restricted key.")
+        verify_endpoint(manager, source)
     original = config.read_text()
-    updated = local_agent_config(original)
+    updated = local_agent_config(original, manager)
     backup = config.with_name("ossec.conf.aegis-enrollment.bak")
     if updated != original:
         # Save and stage configuration before importing the key. Preserve the
@@ -232,6 +244,7 @@ def main():
     parser.add_argument("--package", type=Path)
     parser.add_argument("--sha512")
     parser.add_argument("--key-file", type=Path)
+    parser.add_argument("--manager-ip", default="127.0.0.1")
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
     system, machine = platform.system(), platform.machine()
@@ -243,7 +256,7 @@ def main():
         elif args.action == "enroll":
             if not args.key_file:
                 raise ValueError("Supply --key-file pointing to the private local enrollment file.")
-            enroll_linux(args.key_file, system, args.apply)
+            enroll_linux(args.key_file, system, args.apply, manager=args.manager_ip)
         else:
             if not args.package:
                 raise ValueError("Supply --package and --sha512.")
