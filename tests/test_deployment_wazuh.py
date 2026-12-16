@@ -248,6 +248,38 @@ class ManagedWazuhTests(unittest.TestCase):
                 self.assertIn("none", args)
                 self.assertIn("install_strict_certs", args[args.index("-ec") + 1])
 
+    def test_local_only_enrollment_config_and_migration(self):
+        vendor = "<auth>\n    <disabled>no</disabled>\n    <use_password>no</use_password>\n  </auth>"
+        old = vendor.replace("<disabled>no", "<disabled>yes").replace("<use_password>no", "<use_password>yes")
+        desired = wazuh.local_enrollment_config(vendor)
+        self.assertEqual(wazuh.local_enrollment_config(old), desired)
+        self.assertIn("<remote_enrollment>no</remote_enrollment>", desired)
+        self.assertIn("<disabled>no</disabled>", desired)
+        self.assertEqual(wazuh.local_enrollment_config(desired), desired)
+        with self.assertRaises(ValueError):
+            wazuh.local_enrollment_config(desired.replace("remote_enrollment>no", "remote_enrollment>yes"))
+        with tempfile.TemporaryDirectory() as tmp:
+            stack = Path(tmp)
+            config = stack / "config/wazuh_cluster/wazuh_manager.conf"
+            config.parent.mkdir(parents=True)
+            config.write_text(old)
+            config.chmod(0o600)
+            with patch.object(wazuh, "validated_home", return_value=stack), \
+                    patch.object(wazuh, "check_local_docker"), \
+                    patch.object(wazuh, "run", return_value=SimpleNamespace(stdout="running")) as run:
+                with self.assertRaisesRegex(ValueError, "Stop"):
+                    wazuh.enable_local_enrollment()
+                self.assertEqual(config.read_text(), old)
+                run.return_value = SimpleNamespace(stdout="")
+                wazuh.enable_local_enrollment()
+                self.assertEqual(config.read_text(), desired)
+                self.assertEqual(config.stat().st_mode & 0o777, 0o600)
+                with patch.object(wazuh, "compose", return_value=SimpleNamespace(stdout="wazuh-authd not running")) as compose:
+                    with self.assertRaisesRegex(ValueError, "not running"):
+                        wazuh.check_enrollment_daemon(stack)
+                    compose.return_value = SimpleNamespace(stdout="wazuh-authd is running...")
+                    wazuh.check_enrollment_daemon(stack)
+
     def test_connection_is_local_preserves_config_and_refuses_running_workspace(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

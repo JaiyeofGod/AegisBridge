@@ -277,6 +277,66 @@ done
     print("PASS Wazuh certificates generated and verified")
 
 
+def local_enrollment_config(source):
+    # authd must run for manage_agents to register the agent in global.db.
+    # Keep its local Unix socket but explicitly disable TCP enrollment.
+    old = "<auth>\n    <disabled>yes</disabled>"
+    vendor = "<auth>\n    <disabled>no</disabled>"
+    local = vendor + "\n    <remote_enrollment>no</remote_enrollment>"
+    if source.count(local) == 1 and source.count("<remote_enrollment>") == 1:
+        return source
+    if "<remote_enrollment>" in source:
+        raise ValueError("Refusing to replace an existing enrollment configuration.")
+    if source.count("<auth>") != 1:
+        raise ValueError("Unexpected managed enrollment configuration.")
+    if old in source:
+        source = replace_once(source, old, local)
+    else:
+        source = replace_once(source, vendor, local)
+    if "<use_password>no</use_password>" in source:
+        source = replace_once(source, "<use_password>no</use_password>", "<use_password>yes</use_password>")
+    return source
+
+
+def enable_local_enrollment():
+    stack = validated_home()
+    check_local_docker()
+    running = run(["docker", "ps", "--filter", f"label=com.docker.compose.project={PROJECT}",
+                   "--filter", "label=com.docker.compose.service=wazuh.manager",
+                   "--format", "{{.ID}}"], capture_output=True).stdout.strip()
+    if running:
+        raise ValueError("Stop the managed Wazuh manager before updating enrollment configuration.")
+    config = stack / "config/wazuh_cluster/wazuh_manager.conf"
+    if config.is_symlink():
+        raise ValueError("Refusing symlinked manager configuration.")
+    original = config.read_text()
+    updated = local_enrollment_config(original)
+    if original != updated:
+        fd, name = tempfile.mkstemp(dir=config.parent, prefix=".aegis-enrollment-")
+        try:
+            with os.fdopen(fd, "w") as out:
+                out.write(updated)
+                out.flush()
+                os.fsync(out.fileno())
+                os.fchmod(out.fileno(), config.stat().st_mode & 0o777)
+            if config.read_text() != original:
+                raise ValueError("Manager configuration changed during update.")
+            os.replace(name, config)
+        finally:
+            Path(name).unlink(missing_ok=True)
+    print("Local enrollment configured. TCP enrollment remains disabled. Restart managed Wazuh.")
+
+
+def check_enrollment_daemon(stack):
+    config = (stack / "config/wazuh_cluster/wazuh_manager.conf").read_text()
+    if local_enrollment_config(config) != config:
+        raise ValueError("Enable local enrollment before adding agents.")
+    status = compose(stack, "exec", "-T", "wazuh.manager", "/var/ossec/bin/wazuh-control",
+                     "status", capture_output=True).stdout
+    if "wazuh-authd is running" not in status:
+        raise ValueError("Local enrollment daemon is not running; do not add an agent.")
+
+
 def prepare():
     if HOME.exists():
         raise ValueError("Managed stack already exists. Use start/status; never replace its secrets.")
@@ -298,12 +358,7 @@ def prepare():
         # JSON is valid YAML; hash strings contain no Compose interpolation.
         internal.write_text(json.dumps(users(creds), indent=2) + "\n")
         manager = stack / "config/wazuh_cluster/wazuh_manager.conf"
-        manager.write_text(replace_once(manager.read_text(), "<use_password>no</use_password>",
-                                        "<use_password>yes</use_password>"))
-        # Do not use automatic enrollment until a dedicated enrollment secret
-        # and an authorized device are configured; do not publish 1515.
-        manager.write_text(replace_once(manager.read_text(), "<auth>\n    <disabled>no</disabled>",
-                                        "<auth>\n    <disabled>yes</disabled>"))
+        manager.write_text(local_enrollment_config(manager.read_text()))
         (stack / "credentials.json").write_text(json.dumps(creds) + "\n")
         (stack / "credentials.json").chmod(0o600)
         (stack / "revision").write_text(REVISION + "\n")
@@ -484,7 +539,7 @@ def repair_certificates():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["preflight", "prepare", "repair-certificates", "start", "status", "stop", "connect", "agents", "enroll"])
+    parser.add_argument("action", choices=["preflight", "prepare", "repair-certificates", "enable-local-enrollment", "start", "status", "stop", "connect", "agents", "enroll"])
     args = parser.parse_args()
     if os.name != "posix":
         sys.exit("Use WSL2 with Docker integration and a private Linux home directory on Windows.")
@@ -496,6 +551,8 @@ def main():
             prepare()
         elif args.action == "repair-certificates":
             repair_certificates()
+        elif args.action == "enable-local-enrollment":
+            enable_local_enrollment()
         elif args.action == "start":
             start()
         elif args.action == "connect":
@@ -506,6 +563,7 @@ def main():
             if args.action == "enroll":
                 if not sys.stdin.isatty():
                     raise ValueError("Use a private interactive terminal for enrollment.")
+                check_enrollment_daemon(stack)
                 print("Only enroll an authorized endpoint. Keep the generated client key private.")
                 compose(stack, "exec", "wazuh.manager", "/var/ossec/bin/manage_agents")
             else:
