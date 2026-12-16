@@ -62,18 +62,18 @@ Every successful launcher start runs read-only checks before displaying the URL.
 
 ### Separate deployment pipeline
 
-The **Post-deployment smoke tests** workflow runs on pushes to main, the local Live feature branch, release branches, version tags, same-repository pull requests targeting main and manual dispatch. GitHub coordinates jobs. The test workloads and detailed artifacts stay on the runner. No job connects to an installed user workspace.
+The **Post-deployment smoke tests** workflow runs on every branch push, version tags, pull requests to main and manual dispatch. A fresh GitHub-hosted Linux runner uses generated test credentials, temporary Docker volumes and simulated Wazuh responses. It does not connect to your computer or require secrets from your installation. The app and monitoring services remain self-hosted.
 
-Use a dedicated disposable Linux runner labeled `aegis-smoke`, with Docker Compose v2, Git, Python 3.11+ and Python Playwright with Chromium and FFmpeg installed. Reserve ports 8787 and 8788. Isolate the runner from real accounts, service credentials and production networks. Configure required reviewers for the `smoke-isolated` environment before allowing untrusted changes. Use an isolated report directory mounted at `AEGIS_REPORT_DIR` to retain reports across VM disposal. This workflow does not configure branch protection or release approval rules.
+Check the job summary in GitHub Actions. Download the smoke artifact within three days for the HTML report and any browser failure diagnostics. A failing run returns a failed check. Branch protection and release gates are separate repository settings.
 
 To reproduce the job on a fresh disposable checkout, run these commands from its root.
 
 ```sh
-python3 -m pip install playwright==1.62.0
+python3 -m pip install 'playwright>=1.50,<2'
 python3 -m playwright install --with-deps chromium
 python3 tests/deployment_smoke.py
 ```
 
 The suite creates randomly named Compose projects and temporary credentials. It tests Demo login, then upgrades a separate Live project using the same temporary volumes. It uses the previous push or pull request base when compatible, otherwise the previous commit or a same-version rebuild. It checks authentication, imports, recovery, session invalidation, mocked Wazuh sync and browser navigation. It removes its test stacks and volumes on exit. Discard the entire runner after cancellation.
 
-Open `smoke-results/index.html` for timings and results. Browser failures can include a screenshot, video and trace. Treat these as private because traces may include disposable session cookies. Use a fresh checkout for each run. Only the check summary goes to the GitHub job summary. Fast verification tests run with `python3 -m unittest discover -s tests -p test_deployment_verify.py`.
+Open `smoke-results/index.html` for timings and results. Browser failures can include a screenshot, video and trace. Treat these as private because traces may include disposable session cookies. Use a fresh checkout for each run. Fast verification tests run with `python3 -m unittest discover -s tests -p 'test_deployment*.py' -v`.

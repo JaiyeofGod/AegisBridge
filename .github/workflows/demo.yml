@@ -2,30 +2,34 @@ name: Post-deployment smoke tests
 on:
   workflow_dispatch:
   push:
-    branches: [main, feature/local-live-recovery, 'release/**']
+    branches: ['**']
     tags: ['v*']
   pull_request:
     branches: [main]
 permissions:
   contents: read
-concurrency:
-  group: aegis-smoke-${{ github.ref }}
-  cancel-in-progress: false
 
 jobs:
   smoke:
-    # An isolated, ephemeral Linux VM. Never use an operator's Docker host.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    environment: smoke-isolated
-    runs-on: [self-hosted, linux, aegis-smoke]
-    timeout-minutes: 55
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PYTHONUNBUFFERED: '1'
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
-          clean: false
-      - name: Deploy disposable workspaces and verify the upgrade
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check launcher and deployment verification
+        run: python3 -m unittest discover -s tests -p 'test_deployment*.py' -v
+      - name: Prepare disposable browser
+        run: |
+          python3 -m pip install 'playwright>=1.50,<2'
+          python3 -m playwright install --with-deps chromium
+      - name: Deploy disposable Demo and Live and verify upgrade
         env:
           BEFORE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: python3 tests/deployment_smoke.py
@@ -35,12 +39,11 @@ jobs:
           if test -f smoke-results/summary.md; then
             cat smoke-results/summary.md >> "$GITHUB_STEP_SUMMARY"
           fi
-      - name: Retain diagnostics on local storage
+      - name: Save test-only diagnostics
         if: always()
-        run: |
-          if test -d smoke-results; then
-            dest="${AEGIS_REPORT_DIR:-$HOME/aegis-smoke-reports}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-            mkdir -p -m 700 "$dest"
-            cp -R smoke-results/. "$dest/"
-            echo "Local report saved to $dest/index.html"
-          fi
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-${{ github.run_id }}-${{ github.run_attempt }}
+          path: smoke-results/
+          if-no-files-found: ignore
+          retention-days: 3
