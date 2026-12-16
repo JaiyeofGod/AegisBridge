@@ -70,6 +70,79 @@ class ManagedWazuhTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 wazuh.connected_env(bad, values)
 
+    def test_prepare_is_atomic_and_refuses_overwrite(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp) / "private" / "stack"
+
+            def fake_run(args, **kwargs):
+                if args[:2] == ["git", "clone"]:
+                    stack = Path(args[-1]) / "single-node"
+                    stack.mkdir(parents=True)
+                    (stack / "docker-compose.yml").write_text(UPSTREAM_COMPOSE)
+                    for relative, content in (
+                        ("config/wazuh_dashboard/wazuh.yml", "password: MyS3cr37P450r.*-"),
+                        ("config/wazuh_indexer/internal_users.yml", "default"),
+                        ("config/wazuh_cluster/wazuh_manager.conf",
+                         "<auth>\n    <disabled>no</disabled>\n    <use_password>no</use_password>"),
+                    ):
+                        file = stack / relative
+                        file.parent.mkdir(parents=True, exist_ok=True)
+                        file.write_text(content)
+                    return SimpleNamespace(stdout="")
+                if args[:2] == ["git", "rev-parse"]:
+                    return SimpleNamespace(stdout=revision)
+                raise AssertionError("Unexpected subprocess")
+
+            def fake_compose(folder, *args, **kwargs):
+                if args[0] == "run":
+                    (folder / "config/wazuh_indexer_ssl_certs").mkdir()
+                    (folder / "config/wazuh_indexer_ssl_certs/root-ca.pem").write_text("disposable CA")
+
+            with patch.object(wazuh, "HOME", home), \
+                    patch.object(wazuh, "check_resources"), \
+                    patch.object(wazuh, "run", side_effect=fake_run), \
+                    patch.object(wazuh, "compose", side_effect=fake_compose), \
+                    patch.object(wazuh, "users", side_effect=lambda creds: {"fixture": True}):
+                revision = "unexpected"
+                with self.assertRaises(ValueError):
+                    wazuh.prepare()
+                self.assertFalse(home.exists())
+                revision = wazuh.REVISION
+                wazuh.prepare()
+                self.assertEqual((home / "revision").read_text().strip(), revision)
+                self.assertEqual((home / "credentials.json").stat().st_mode & 0o777, 0o600)
+                self.assertEqual(home.stat().st_mode & 0o777, 0o700)
+                self.assertNotIn("SecretPassword", (home / "docker-compose.yml").read_text())
+                with self.assertRaises(ValueError):
+                    wazuh.prepare()
+
+    def test_connection_is_local_preserves_config_and_refuses_running_workspace(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            stack = root / "stack"
+            stack.mkdir(mode=0o700)
+            (stack / "credentials.json").write_text('{"reader":"disposable-reader"}')
+            ca = stack / "config/wazuh_indexer_ssl_certs/root-ca.pem"
+            ca.parent.mkdir(parents=True)
+            ca.write_text("disposable CA")
+            env = root / ".env.aegis-live.local"
+            original = "LIVE_DB=disposable-test\nLIVE_WAZUH=false\n"
+            env.write_text(original)
+            with patch.object(wazuh, "validated_home", return_value=stack), \
+                    patch.object(wazuh, "ROOT", root), \
+                    patch.object(wazuh, "check_local_docker"), \
+                    patch.object(wazuh, "ensure_network"), \
+                    patch.object(wazuh, "run", return_value=SimpleNamespace(stdout="running")) as run:
+                with self.assertRaisesRegex(ValueError, "Stop Live"):
+                    wazuh.connect()
+                self.assertEqual(env.read_text(), original)
+                run.return_value = SimpleNamespace(stdout="")
+                wazuh.connect()
+                self.assertIn("LIVE_DB=disposable-test", env.read_text())
+                self.assertIn("LIVE_MANAGED_WAZUH=true", env.read_text())
+                self.assertEqual(env.stat().st_mode & 0o777, 0o600)
+                self.assertEqual((root / "deploy/local/certs/wazuh.pem").read_text(), "disposable CA")
+
     def test_remote_docker_is_rejected(self):
         with patch.dict("os.environ", {"DOCKER_HOST": "ssh://remote.test"}):
             with self.assertRaises(ValueError):

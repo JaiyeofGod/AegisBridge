@@ -100,7 +100,8 @@ def install(path, expected, system, machine, approved):
                 raise ValueError("Existing Wazuh installer settings found; inspect them first.")
             signature = subprocess.run(["pkgutil", "--check-signature", str(staged)],
                                        check=True, text=True, capture_output=True)
-            if "Wazuh" not in signature.stdout or "trusted" not in signature.stdout.lower():
+            if ("Wazuh" not in signature.stdout or
+                    "signed by a certificate trusted by" not in signature.stdout.lower()):
                 raise ValueError("Package signer could not be verified.")
         elif system == "Windows":
             env["AEGIS_AGENT_PACKAGE"] = str(staged)
