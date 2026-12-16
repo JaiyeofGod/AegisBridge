@@ -51,6 +51,15 @@ def verify(mode, opener=None):
         bundle.source and bundle.source.startswith("/assets/"),
         "Missing JavaScript entry",
     )
+    # This SPA route shares its name with the directory containing Vite bundles.
+    # A redirect to /assets/ or a directory listing must fail the local check.
+    inventory = get("/assets").decode()
+    inventory_bundle = Bundle()
+    inventory_bundle.feed(inventory)
+    check(
+        'id="root"' in inventory and inventory_bundle.source == bundle.source,
+        "Asset inventory did not serve the application shell",
+    )
     script = get(bundle.source)
     check(
         len(script) > 100 and not script.lstrip().startswith(b"<"),

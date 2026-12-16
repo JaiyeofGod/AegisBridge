@@ -17,6 +17,10 @@ def responses(mode):
             200,
             '<div id="root"></div><script type="module" src="/assets/app.js"></script>',
         ),
+        "/assets": (
+            200,
+            '<div id="root"></div><script type="module" src="/assets/app.js"></script>',
+        ),
         "/assets/app.js": (200, "var x = 1;" * 20),
         "/api/v1/health/live": (200, {"status": "ok"}),
         "/api/v1/health/ready": (
@@ -70,6 +74,20 @@ class Checks(unittest.TestCase):
                 fake.routes[path] = value
                 with self.assertRaises(ValueError):
                     verify("live", fake)
+
+    def test_asset_route_regression(self):
+        for mode in ("live", "demo"):
+            for value in (
+                (301, ""),
+                (403, "Forbidden"),
+                (200, "<html>Index of /assets/</html>"),
+                (200, '<div id="root"></div>'),
+            ):
+                with self.subTest(mode=mode, status=value[0]):
+                    fake = Fake(mode)
+                    fake.routes["/assets"] = value
+                    with self.assertRaisesRegex(ValueError, "/assets|Asset inventory"):
+                        verify(mode, fake)
 
     def test_services_and_database(self):
         services = "postgres valkey seaweedfs worker api web"
