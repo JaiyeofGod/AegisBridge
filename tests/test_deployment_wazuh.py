@@ -1,5 +1,6 @@
 """Disposable tests for opt-in Wazuh provisioning (no Docker or network)."""
 import subprocess
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -35,6 +36,39 @@ UPSTREAM_COMPOSE = """services:
 """
 
 class ManagedWazuhTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("openssl") and shutil.which("bash"), "OpenSSL and Bash required")
+    def test_strict_certificates_preserve_keys_and_pass_hostname_verification(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old, new = Path(tmp) / "old", Path(tmp) / "new"
+            old.mkdir()
+            new.mkdir()
+
+            def openssl(*args):
+                return subprocess.run(["openssl", *map(str, args)], check=True, capture_output=True).stdout
+
+            openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                    "-keyout", old / "root-ca.key", "-out", old / "root-ca.pem",
+                    "-subj", "/C=US/O=Wazuh/CN=Test CA", "-days", "2")
+            for name in ("admin", "wazuh.indexer", "wazuh.manager", "wazuh.dashboard"):
+                csr = old / (name + ".csr")
+                openssl("req", "-newkey", "rsa:2048", "-nodes", "-keyout", old / (name + "-key.pem"),
+                        "-out", csr, "-subj", "/C=US/O=Wazuh/CN=" + name)
+                openssl("x509", "-req", "-in", csr, "-CA", old / "root-ca.pem", "-CAkey",
+                        old / "root-ca.key", "-set_serial", "1", "-days", "1", "-out", old / (name + ".pem"))
+            keys = {p.name: p.read_bytes() for p in old.glob("*key*")}
+            subprocess.run(["bash", "-ec", wazuh.STRICT_CERTS + '\n' + 'stage_strict_certs "$1" "$2"',
+                            "test-certs", str(old), str(new)], check=True, capture_output=True)
+            self.assertEqual(keys, {p.name: p.read_bytes() for p in old.glob("*key*")})
+            self.assertEqual((new / "root-ca.pem").read_bytes(), (new / "root-ca-manager.pem").read_bytes())
+            for name in ("root-ca", "admin", "wazuh.indexer", "wazuh.manager", "wazuh.dashboard"):
+                self.assertEqual(openssl("x509", "-in", old / (name + ".pem"), "-pubkey", "-noout"),
+                                 openssl("x509", "-in", new / (name + ".pem"), "-pubkey", "-noout"))
+            openssl("verify", "-x509_strict", "-verify_hostname", "wazuh.indexer", "-CAfile",
+                    new / "root-ca.pem", new / "wazuh.indexer.pem")
+            with self.assertRaises(subprocess.CalledProcessError):
+                openssl("verify", "-x509_strict", "-verify_hostname", "wrong.example", "-CAfile",
+                        new / "root-ca.pem", new / "wazuh.indexer.pem")
+
     def test_hash_uses_bundled_jdk_and_keeps_password_out_of_arguments(self):
         disposable = "disposable-only"
         sample_hash = "$2y$12$" + "a" * 53
@@ -189,6 +223,30 @@ class ManagedWazuhTests(unittest.TestCase):
             ca.symlink_to(source)
             with self.assertRaisesRegex(wazuh.CertificateConnectionError, "symlinked"):
                 wazuh.install_ca(root, source)
+
+    def test_certificate_repair_requires_both_stacks_stopped_and_matching_ca(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            stack = root / "stack"
+            directory = stack / "config/wazuh_indexer_ssl_certs"
+            directory.mkdir(parents=True)
+            (directory / "root-ca.pem").write_text("disposable")
+            ca = wazuh.ensure_ca_directory(root) / "wazuh.pem"
+            ca.write_text("different")
+            with patch.object(wazuh, "ROOT", root), \
+                    patch.object(wazuh, "validated_home", return_value=stack), \
+                    patch.object(wazuh, "check_local_docker"), \
+                    patch.object(wazuh, "run", return_value=SimpleNamespace(stdout="running")) as run:
+                with self.assertRaisesRegex(wazuh.CertificateGenerationError, "Stop both"):
+                    wazuh.repair_certificates()
+                run.return_value = SimpleNamespace(stdout="")
+                with self.assertRaisesRegex(wazuh.CertificateGenerationError, "differs"):
+                    wazuh.repair_certificates()
+                ca.write_text("disposable")
+                wazuh.repair_certificates()
+                args = run.call_args.args[0]
+                self.assertIn("none", args)
+                self.assertIn("install_strict_certs", args[args.index("-ec") + 1])
 
     def test_connection_is_local_preserves_config_and_refuses_running_workspace(self):
         with tempfile.TemporaryDirectory() as temp:

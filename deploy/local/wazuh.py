@@ -148,6 +148,92 @@ CERT_FILES = (
 )
 
 
+# Reissue the pinned single-node certificates with their original keys and
+# subjects. The vendor CA lacks RFC 5280 key usage, rejected by Python 3.13+.
+# This script is also used to upgrade a stopped, already-prepared local stack.
+STRICT_CERTS = r"""
+strict_verify() {
+    local dir="$1"
+    openssl verify -x509_strict -CAfile "$dir/root-ca.pem" -purpose sslclient "$dir/admin.pem" &&
+    openssl verify -x509_strict -CAfile "$dir/root-ca.pem" -purpose sslclient "$dir/wazuh.manager.pem" &&
+    openssl verify -x509_strict -CAfile "$dir/root-ca.pem" -purpose sslclient "$dir/wazuh.indexer.pem" &&
+    openssl verify -x509_strict -CAfile "$dir/root-ca.pem" -purpose sslserver -verify_hostname wazuh.indexer "$dir/wazuh.indexer.pem" &&
+    openssl verify -x509_strict -CAfile "$dir/root-ca.pem" -purpose sslserver -verify_hostname wazuh.dashboard "$dir/wazuh.dashboard.pem"
+}
+stage_strict_certs() (
+    set -e
+    local old="$1" new="$2" name
+    printf '%s\n' 'basicConstraints=critical,CA:TRUE' 'keyUsage=critical,keyCertSign,cRLSign' \
+        'subjectKeyIdentifier=hash' 'authorityKeyIdentifier=keyid:always' > "$new/root.ext"
+    test "$(openssl x509 -in "$old/root-ca.pem" -pubkey -noout)" = "$(openssl pkey -in "$old/root-ca.key" -pubout)"
+    openssl x509 -in "$old/root-ca.pem" -signkey "$old/root-ca.key" -clrext -preserve_dates \
+        -set_serial "0x$(openssl rand -hex 16)" -extfile "$new/root.ext" -out "$new/root-ca.pem"
+    for name in admin wazuh.indexer wazuh.manager wazuh.dashboard; do
+        test "$(openssl x509 -in "$old/$name.pem" -pubkey -noout)" = "$(openssl pkey -in "$old/$name-key.pem" -pubout)"
+        printf '%s\n' 'basicConstraints=critical,CA:FALSE' 'keyUsage=critical,digitalSignature,keyEncipherment' \
+            'subjectKeyIdentifier=hash' 'authorityKeyIdentifier=keyid:always' > "$new/leaf.ext"
+        case "$name" in
+            admin) echo 'extendedKeyUsage=clientAuth' >> "$new/leaf.ext" ;;
+            *) printf '%s\n' 'extendedKeyUsage=serverAuth,clientAuth' "subjectAltName=DNS:$name" >> "$new/leaf.ext" ;;
+        esac
+        openssl x509 -in "$old/$name.pem" -CA "$new/root-ca.pem" -CAkey "$old/root-ca.key" \
+            -clrext -preserve_dates -set_serial "0x$(openssl rand -hex 16)" -extfile "$new/leaf.ext" -out "$new/$name.pem"
+    done
+    strict_verify "$new"
+    cp "$new/root-ca.pem" "$new/root-ca-manager.pem"
+)
+install_strict_certs() (
+    set -e
+    local owner="$1" repair="$2" work backup="" app_tmp="" name uid
+    cd /certificates
+    if [ "$repair" = yes ] && [ -e /app-ca/wazuh.pem ]; then
+        test ! -L /app-ca/wazuh.pem
+        test "$(cat /app-ca/wazuh.pem)" = "$(cat root-ca.pem)"
+    fi
+    if strict_verify .; then
+        echo 'Certificates already pass strict verification'
+        exit 0
+    fi
+    work=$(mktemp -d .aegis-strict.XXXXXX)
+    trap 'rm -rf -- "$work"; if [ -n "$app_tmp" ]; then rm -f -- "$app_tmp"; fi' EXIT
+    stage_strict_certs . "$work"
+    # Save the old public certificates locally before modifying a prepared stack.
+    # No private keys or credentials are copied.
+    if [ "$repair" = yes ]; then
+        backup=$(mktemp -d .aegis-ca-backup.XXXXXX)
+        for name in root-ca root-ca-manager admin wazuh.indexer wazuh.manager wazuh.dashboard; do
+            cp "$name.pem" "$backup/$name.pem"
+            chown "$owner" "$backup/$name.pem"
+            chmod 0600 "$backup/$name.pem"
+        done
+        chown "$owner" "$backup"
+        chmod 0700 "$backup"
+        if [ -e /app-ca/wazuh.pem ]; then
+            app_tmp=$(mktemp /app-ca/.aegis-ca.XXXXXX)
+            cp "$work/root-ca.pem" "$app_tmp"
+            chown "$owner" "$app_tmp"
+            chmod 0644 "$app_tmp"
+        fi
+    fi
+    for name in root-ca root-ca-manager admin wazuh.indexer wazuh.manager wazuh.dashboard; do
+        uid=1000
+        case "$name" in root-ca-manager|wazuh.manager) uid=999 ;; esac
+        chown "$uid:$uid" "$work/$name.pem"
+        chmod 0400 "$work/$name.pem"
+    done
+    chmod 0444 "$work/root-ca.pem"
+    for name in root-ca root-ca-manager admin wazuh.indexer wazuh.manager wazuh.dashboard; do
+        mv -f "$work/$name.pem" "$name.pem"
+    done
+    if [ -n "$app_tmp" ]; then
+        mv -f "$app_tmp" /app-ca/wazuh.pem
+        app_tmp=""
+    fi
+    strict_verify .
+)
+"""
+
+
 def generate_certificates(stack):
     directory = stack / "config/wazuh_indexer_ssl_certs"
     directory.mkdir(mode=0o700, exist_ok=True)
@@ -156,7 +242,7 @@ def generate_certificates(stack):
     # even on failure, so temporary preparation can always be cleaned up.
     # Keep the vendor service UID ownership on the leaf keys.
     owner = f"{os.getuid()}:{os.getgid()}"
-    script = """
+    script = STRICT_CERTS + """
 restore_directory() {
     chown "$1" /certificates
     chmod 0700 /certificates
@@ -166,9 +252,7 @@ if ! command -v find >/dev/null 2>&1; then
     yum install -y findutils
 fi
 /entrypoint.sh
-for name in admin wazuh.indexer wazuh.manager wazuh.dashboard; do
-    openssl verify -CAfile /certificates/root-ca.pem "/certificates/$name.pem"
-done
+install_strict_certs "$1" no
 # The CA certificate is public; the CA private keys remain local and private.
 chmod 0444 /certificates/root-ca.pem
 for key in root-ca.key root-ca-manager.key; do
@@ -371,9 +455,36 @@ def connect():
     print("Managed indexer configured. Start Live, then run check-wazuh. No agent is enrolled.")
 
 
+def repair_certificates():
+    stack = validated_home()
+    check_local_docker()
+    for project in ("aegisbridge-live", PROJECT):
+        running = run(["docker", "ps", "--filter", f"label=com.docker.compose.project={project}",
+                       "--format", "{{.ID}}"], capture_output=True).stdout.strip()
+        if running:
+            raise CertificateGenerationError("Stop both Live and managed Wazuh before repairing certificates.")
+    directory = stack / "config/wazuh_indexer_ssl_certs"
+    ca_directory = ensure_ca_directory(ROOT)
+    ca = ca_directory / "wazuh.pem"
+    if ca.is_symlink() or (ca.exists() and ca.read_bytes() != (directory / "root-ca.pem").read_bytes()):
+        raise CertificateGenerationError("Existing Live CA differs; refusing to replace it.")
+    owner = f"{os.getuid()}:{os.getgid()}"
+    try:
+        run(["docker", "run", "--rm", "--network", "none", "--user", "0:0",
+             "-v", f"{directory}:/certificates", "-v", f"{ca_directory}:/app-ca",
+             "--entrypoint", "/bin/bash", "wazuh/wazuh-certs-generator:0.0.4",
+             "-ec", STRICT_CERTS + '\ninstall_strict_certs "$1" yes', "aegis-certs", owner],
+            capture_output=True)
+    except (OSError, subprocess.CalledProcessError):
+        raise CertificateGenerationError(
+            "Strict certificate repair did not complete. Leave both stacks stopped; existing certificate backups, keys and volumes were not removed."
+        ) from None
+    print("PASS strict Wazuh certificate repair. Existing credentials, keys and volumes retained.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["preflight", "prepare", "start", "status", "stop", "connect", "agents", "enroll"])
+    parser.add_argument("action", choices=["preflight", "prepare", "repair-certificates", "start", "status", "stop", "connect", "agents", "enroll"])
     args = parser.parse_args()
     if os.name != "posix":
         sys.exit("Use WSL2 with Docker integration and a private Linux home directory on Windows.")
@@ -383,6 +494,8 @@ def main():
             check_resources()
         elif args.action == "prepare":
             prepare()
+        elif args.action == "repair-certificates":
+            repair_certificates()
         elif args.action == "start":
             start()
         elif args.action == "connect":
