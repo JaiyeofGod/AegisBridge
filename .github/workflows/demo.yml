@@ -36,7 +36,7 @@ jobs:
           import time
           from pathlib import Path
           from unittest.mock import patch
-          from deploy.local import wazuh
+          from deploy.local import enrollment, wazuh
           # Disposable credentials and the manager's indexer dependency.
           # No endpoint or user monitoring data; bypass only sizing checks.
           with tempfile.TemporaryDirectory() as temp:
@@ -69,9 +69,16 @@ jobs:
                               if line.startswith(("wazuh-authd ", "wazuh-db ", "wazuh-remoted ")):
                                   print(line)
                           raise RuntimeError("Local enrollment daemon did not become ready")
-                      wazuh.compose(stack, "exec", "-T", "wazuh.manager",
-                                    "/var/ossec/bin/manage_agents", "-a", "any", "-n", "ci-disposable",
-                                    capture_output=True)
+                      key_path = enrollment.register("ci-disposable", approved=True)
+                      assert key_path.stat().st_mode & 0o777 == 0o600
+                      assert enrollment.decode_key(key_path.read_text().strip())[1] == "ci-disposable"
+                      try:
+                          enrollment.register("ci-disposable", approved=True)
+                      except ValueError:
+                          pass
+                      else:
+                          raise RuntimeError("Duplicate enrollment should be rejected")
+                      print("PASS private key export and duplicate refusal")
                       for _ in range(30):
                           result = wazuh.compose(stack, "exec", "-T", "wazuh.manager",
                                                  "/var/ossec/bin/agent_control", "-l", capture_output=True).stdout

@@ -545,7 +545,9 @@ def repair_certificates():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["preflight", "prepare", "repair-certificates", "enable-local-enrollment", "start", "status", "stop", "connect", "agents", "enroll"])
+    parser.add_argument("action", choices=["preflight", "prepare", "repair-certificates", "enable-local-enrollment", "start", "status", "stop", "connect", "agents", "enroll", "register"])
+    parser.add_argument("--name")
+    parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
     if os.name != "posix":
         sys.exit("Use WSL2 with Docker integration and a private Linux home directory on Windows.")
@@ -563,6 +565,12 @@ def main():
             start()
         elif args.action == "connect":
             connect()
+        elif args.action == "register":
+            from deploy.local.enrollment import register
+            try:
+                register(args.name, args.apply)
+            except ValueError as error:
+                sys.exit(str(error))
         elif args.action in ("agents", "enroll"):
             check_local_docker()
             stack = validated_home()

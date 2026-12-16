@@ -67,7 +67,15 @@ python3 -m deploy.local.agent plan
 
 Download the matching 4.14.9 package and its SHA-512 from the official Wazuh distribution. In an administrator terminal, install the verified package using `python3 -m deploy.local.agent install --package PATH --sha512 VENDOR_SHA512 --apply` (Windows: `py -3`). This refuses existing agent installations, verifies the exact staged bytes, and does not pass enrollment credentials or start monitoring automatically. On Windows, use native Python to install the Windows agent, not WSL. On the managed server, run `python3 -m deploy.local.wazuh enroll` in a private terminal to create and extract a manual client key using the vendor tool; run `python3 -m deploy.local.wazuh agents` to check registered agents. Import the key privately via the native agent tool, configure the local manager address and start the agent following the pinned 4.x vendor instructions. No LAN access is configured by this preview, so this only supports same-host telemetry until an explicit network design is approved.
 
-Manager API credential hardening, fully automated key transfer and real telemetry validation remain separate steps. Do not open enrollment ports or install a monitoring agent on someone else's endpoint. See the [dedicated lab runbook](docs/lab/LENOVO_WAZUH_SETUP.md) for the version-pinned manual checkpoint.
+For a new authorized device, the local manager can generate a key without displaying it:
+
+```sh
+python3 -m deploy.local.wazuh register --name my-device --apply
+```
+
+Use a unique lowercase name (letters, digits, hyphens; at most 63 characters). The command confirms registration in the manager database and writes a new mode-0600 key file in the private `~/.aegisbridge/enrollment/` directory. It refuses existing names and files and does not open any additional ports. Import the key in a private terminal; never paste it into support chats or commit it. If registration fails, inspect `agents` before retrying; a manager identity may already have been created. The command never automatically deletes manager identities. Existing agents do not need re-enrollment.
+
+Manager API credential hardening, automatic endpoint-side key import, multi-host networking and broader telemetry validation remain separate steps. Do not open enrollment ports or install a monitoring agent on someone else's endpoint. See the [dedicated lab runbook](docs/lab/LENOVO_WAZUH_SETUP.md) for the version-pinned manual checkpoint.
 
 ## Optional local Wazuh monitoring
 
