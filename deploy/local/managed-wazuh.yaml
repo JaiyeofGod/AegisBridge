@@ -1,0 +1,10 @@
+# Only the read-only polling worker shares an internal network with the indexer.
+services:
+  worker:
+    networks:
+      - default
+      - managed_wazuh
+networks:
+  managed_wazuh:
+    external: true
+    name: aegisbridge-wazuh-link

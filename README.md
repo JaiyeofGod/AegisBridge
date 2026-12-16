@@ -35,6 +35,32 @@ With Live running, use `python3 start.py reset --mode live`. Enter your email, p
 
 In Live mode, an administrator can use **Vulnerability management → Import findings**. The import accepts CSV with a `hostname,cve,title` header (title optional), a JSON array with the same keys, Wazuh indexer hits, or CVE references from Nessus and OpenVAS XML. The limit is 2 MB and 1,000 rows. XML entries without a host and CVE are skipped. Each unique hostname and CVE pair is added once. Reimports preserve existing remediation decisions. Missing rows do not close findings.
 
+## Managed Wazuh provisioning (preview)
+
+On a dedicated Linux or macOS Docker host (Windows: WSL2 with Docker integration and a private Linux home), opt in to the version-pinned Wazuh 4.14.9 stack:
+
+```sh
+python3 -m deploy.local.wazuh preflight
+python3 -m deploy.local.wazuh prepare
+python3 -m deploy.local.wazuh start
+python3 -m deploy.local.wazuh status
+```
+
+The first preparation downloads the pinned upstream Docker configuration and images, generates local credentials and certificates, and keeps everything under your private home directory, outside the AegisBridge repository. The resource check requires four Docker CPUs, 8 GiB Docker RAM, 50 GiB free host storage, and the indexer kernel limit. Docker Desktop also needs enough space in its disk image. Prefer the dedicated lab host, not a memory-constrained laptop. Wazuh's own software and vulnerability updates require outbound connections. Only the agent telemetry listener and dashboard bind to loopback; manager API and enrollment ports are not published. The manager's automatic enrollment is disabled. Do not expose the dashboard or any manager port to LAN or internet. This is a preview, not a hardened production Wazuh deployment; the manager API built-in accounts require separate review before any broader access.
+
+After initializing Live once, stop it without removing volumes. Connect the managed read-only indexer and restart Live:
+
+```sh
+python3 start.py stop --mode live
+python3 -m deploy.local.wazuh connect
+python3 start.py --mode live
+python3 start.py check-wazuh --mode live
+```
+
+This uses a private Docker network, trusts the generated public CA, preserves existing application secrets and refuses to overwrite an external integration. It does not enable manager status or vulnerability polling automatically. The alert index may be absent until the first event; a failed connection check is not a successful deployment. The reader is read-only across the dedicated indexer, not a production least-privilege role. Use `python3 -m deploy.local.wazuh stop` to stop without removing volumes. Never delete the private provisioning directory or its volumes to fix a startup failure.
+
+Agent installation, enrollment, manager API credential hardening and real telemetry validation remain separate steps. Do not open enrollment ports or install a monitoring agent on someone else's endpoint. See the [dedicated lab runbook](docs/lab/LENOVO_WAZUH_SETUP.md) for the version-pinned manual checkpoint.
+
 ## Optional local Wazuh monitoring
 
 Use an existing self-hosted Wazuh deployment and enroll devices with its manager. The launcher does not install an agent or Wazuh server. Use unique agent names. The inventory matches lowercase names to hostnames. Use the same names for manual imports.

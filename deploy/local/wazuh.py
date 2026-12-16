@@ -1,0 +1,296 @@
+"""Opt-in, local-only Wazuh 4.x provisioning; never runs from normal startup."""
+import argparse
+import json
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+VERSION = "4.14.9"
+UPSTREAM = "https://github.com/wazuh/wazuh-docker.git"
+REVISION = "56ece955b1107b7b62823afae5b7057e1dab9d98"
+PROJECT = "aegisbridge-managed-wazuh"
+LINK = "aegisbridge-wazuh-link"
+ROOT = Path(__file__).resolve().parents[2]
+HOME = Path.home() / ".aegisbridge" / PROJECT
+HASH_PATTERN = re.compile(r"\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}")
+
+
+def run(args, **kwargs):
+    return subprocess.run(args, check=True, text=True, **kwargs)
+
+
+def private_directory(path):
+    if path.is_symlink():
+        raise ValueError("Refusing symlinked provisioning directory.")
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if path.stat().st_mode & 0o077:
+        raise ValueError("Provisioning directory must be accessible only by its owner.")
+
+
+def preflight(info, free_bytes):
+    if info.get("OSType") != "linux" or info.get("Architecture") not in (
+        "x86_64", "amd64", "aarch64", "arm64"
+    ):
+        raise ValueError("Docker must run supported Linux containers.")
+    if info.get("NCPU", 0) < 4 or info.get("MemTotal", 0) < 8 * 1024**3:
+        raise ValueError("Allocate at least 4 CPUs and 8 GiB RAM to Docker.")
+    if free_bytes < 50 * 1024**3:
+        raise ValueError("At least 50 GiB free storage is required.")
+
+
+def check_local_docker():
+    host = os.environ.get("DOCKER_HOST")
+    if not host:
+        host = json.loads(run(["docker", "context", "inspect", "--format",
+                               "{{json .Endpoints.docker.Host}}"], capture_output=True).stdout)
+    if not isinstance(host, str) or not host.startswith("unix://"):
+        raise ValueError("Managed Wazuh requires a local Unix Docker socket.")
+
+
+def check_resources():
+    check_local_docker()
+    info = json.loads(run(["docker", "info", "--format", "{{json .}}"], capture_output=True).stdout)
+    if info.get("SecurityOptions") and any("rootless" in s for s in info["SecurityOptions"]):
+        raise ValueError("Rootless Docker is not supported by this preview.")
+    preflight(info, shutil.disk_usage(HOME.parent).free)
+    # Check the actual Docker VM kernel without changing its settings.
+    limit = run([
+        "docker", "run", "--rm", "--network", "none",
+        "--entrypoint", "/bin/cat", f"wazuh/wazuh-indexer:{VERSION}",
+        "/proc/sys/vm/max_map_count"
+    ], capture_output=True).stdout.strip()
+    if int(limit) < 262144:
+        raise ValueError("Docker host vm.max_map_count must be at least 262144.")
+    print("PASS Docker resources and kernel requirement")
+
+
+def replace_once(value, before, after, count=1):
+    if value.count(before) != count:
+        raise ValueError("Pinned upstream configuration did not match expected layout.")
+    return value.replace(before, after)
+
+
+def password():
+    return "Aa1!" + secrets.token_hex(24)
+
+
+def bcrypt(value):
+    env = dict(os.environ, AEGIS_HASH_PASSWORD=value)
+    result = run([
+        "docker", "run", "--rm", "--network", "none",
+        "-e", "AEGIS_HASH_PASSWORD", "--entrypoint", "/bin/bash",
+        f"wazuh/wazuh-indexer:{VERSION}", "-c",
+        'bash /usr/share/wazuh-indexer/plugins/opensearch-security/tools/hash.sh -p "$AEGIS_HASH_PASSWORD"'
+    ], env=env, capture_output=True)
+    matches = HASH_PATTERN.findall(result.stdout)
+    if len(matches) != 1:
+        raise ValueError("Could not generate an indexer password hash.")
+    return matches[0]
+
+
+def hardened_compose(source, credentials):
+    source = replace_once(source, "restart: always", 'restart: "no"', 3)
+    # Only the local machine can send agent traffic. Enrollment and management
+    # ports are not published; no untrusted device may self-enroll.
+    source = replace_once(source, '      - "1514:1514"', '      - "127.0.0.1:1514:1514"')
+    for mapping in ('      - "1515:1515"\n', '      - "514:514/udp"\n', '      - "55000:55000"\n'):
+        source = replace_once(source, mapping, "")
+    source = replace_once(source, '    ports:\n      - "9200:9200"\n',
+                          "    networks: [default, aegis_link]\n")
+    source = replace_once(source, "      - 443:5601", '      - "127.0.0.1:8443:5601"')
+    source = replace_once(source, "INDEXER_PASSWORD=SecretPassword", "INDEXER_PASSWORD=" + credentials["admin"], 2)
+    source = replace_once(source, "DASHBOARD_PASSWORD=kibanaserver", "DASHBOARD_PASSWORD=" + credentials["dashboard"])
+    source = replace_once(source, "API_PASSWORD=MyS3cr37P450r.*-", "API_PASSWORD=" + credentials["api"], 2)
+    return source + f"\nnetworks:\n  aegis_link:\n    external: true\n    name: {LINK}\n"
+
+
+def users(credentials, hasher=bcrypt):
+    # Remove all other vendor demo accounts instead of keeping default hashes.
+    return {
+        "_meta": {"type": "internalusers", "config_version": 2},
+        "admin": {"hash": hasher(credentials["admin"]), "reserved": True, "backend_roles": ["admin"]},
+        "kibanaserver": {"hash": hasher(credentials["dashboard"]), "reserved": True},
+        "readall": {"hash": hasher(credentials["reader"]), "reserved": False, "backend_roles": ["readall"]},
+    }
+
+
+def compose(folder, *args, config="docker-compose.yml", **kwargs):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("COMPOSE_")}
+    return run(["docker", "compose", "-p", PROJECT, "-f", config, *args], cwd=folder, env=env, **kwargs)
+
+
+def prepare():
+    if HOME.exists():
+        raise ValueError("Managed stack already exists. Use start/status; never replace its secrets.")
+    private_directory(HOME.parent)
+    check_resources()
+    with tempfile.TemporaryDirectory(prefix="wazuh-prepare-", dir=HOME.parent) as tmp:
+        checkout = Path(tmp) / "source"
+        run(["git", "clone", "--depth", "1", "--branch", "v" + VERSION, UPSTREAM, str(checkout)])
+        revision = run(["git", "rev-parse", "HEAD"], cwd=checkout, capture_output=True).stdout.strip()
+        if revision != REVISION:
+            raise ValueError("Upstream tag did not match the pinned commit.")
+        stack = checkout / "single-node"
+        creds = {name: password() for name in ("admin", "dashboard", "api", "reader")}
+        file = stack / "docker-compose.yml"
+        file.write_text(hardened_compose(file.read_text(), creds))
+        dashboard = stack / "config/wazuh_dashboard/wazuh.yml"
+        dashboard.write_text(replace_once(dashboard.read_text(), "MyS3cr37P450r.*-", creds["api"]))
+        internal = stack / "config/wazuh_indexer/internal_users.yml"
+        # JSON is valid YAML; hash strings contain no Compose interpolation.
+        internal.write_text(json.dumps(users(creds), indent=2) + "\n")
+        manager = stack / "config/wazuh_cluster/wazuh_manager.conf"
+        manager.write_text(replace_once(manager.read_text(), "<use_password>no</use_password>",
+                                        "<use_password>yes</use_password>"))
+        # Do not use automatic enrollment until a dedicated enrollment secret
+        # and an authorized device are configured; do not publish 1515.
+        manager.write_text(replace_once(manager.read_text(), "<auth>\n    <disabled>no</disabled>",
+                                        "<auth>\n    <disabled>yes</disabled>"))
+        (stack / "credentials.json").write_text(json.dumps(creds) + "\n")
+        (stack / "credentials.json").chmod(0o600)
+        (stack / "revision").write_text(REVISION + "\n")
+        # Validate before generating certificates; do not display rendered config.
+        compose(stack, "config", "--quiet", capture_output=True)
+        compose(stack, "run", "--rm", "generator", config="generate-indexer-certs.yml")
+        if not (stack / "config/wazuh_indexer_ssl_certs/root-ca.pem").is_file():
+            raise ValueError("Certificate generation did not produce a root CA.")
+        stack.rename(HOME)
+        HOME.chmod(0o700)
+    print("Prepared local Wazuh stack. Run start when ready.")
+
+
+def validated_home():
+    if not HOME.is_dir() or HOME.is_symlink() or HOME.stat().st_mode & 0o077:
+        raise ValueError("Prepare a private managed Wazuh stack first.")
+    if (HOME / "revision").read_text().strip() != REVISION:
+        raise ValueError("Managed stack revision differs. Do not overwrite existing state.")
+    return HOME
+
+
+def ensure_network():
+    result = subprocess.run(["docker", "network", "inspect", LINK], text=True, capture_output=True)
+    if result.returncode:
+        run(["docker", "network", "create", "--internal", "--label", "aegisbridge.managed=true", LINK],
+            capture_output=True)
+    else:
+        network = json.loads(result.stdout)[0]
+        if not network.get("Internal") or (network.get("Labels") or {}).get("aegisbridge.managed") != "true":
+            raise ValueError("Existing connection network is not the managed internal network.")
+
+
+def start():
+    stack = validated_home()
+    check_resources()
+    ensure_network()
+    compose(stack, "up", "-d")
+    print("Containers started; use status to check initialization. No agents enrolled yet.")
+
+
+def connection_values(creds):
+    return {
+        "LIVE_MANAGED_WAZUH": "true",
+        "LIVE_WAZUH": "true",
+        "LIVE_INDEXER": "https://wazuh.indexer:9200",
+        "LIVE_READER": "readall",
+        "LIVE_PASSWORD": creds["reader"],
+        # Enable findings separately after Wazuh's vulnerability index exists.
+        "LIVE_FINDINGS": "false",
+    }
+
+
+def connected_env(original, values):
+    lines = original.splitlines()
+    entries = {}
+    for i, line in enumerate(lines):
+        if "=" in line and not line.startswith("#"):
+            name, value = line.split("=", 1)
+            if name in entries:
+                raise ValueError("Duplicate configuration key.")
+            entries[name] = (i, value)
+    if entries.get("LIVE_MANAGED_WAZUH", (0, ""))[1] == "true":
+        if all(entries.get(k, (0, None))[1] == v for k, v in values.items()):
+            return original
+        raise ValueError("Existing managed settings differ; do not overwrite.")
+    for name in ("LIVE_WAZUH", "LIVE_FINDINGS"):
+        if entries.get(name, (0, "false"))[1] not in ("false", ""):
+            raise ValueError("Existing Wazuh integration must be disconnected manually.")
+    for name in ("LIVE_INDEXER", "LIVE_READER", "LIVE_PASSWORD", "LIVE_MANAGER",
+                 "LIVE_MANAGER_USER", "LIVE_MANAGER_PASSWORD"):
+        if entries.get(name, (0, ""))[1]:
+            raise ValueError("Existing Wazuh configuration must not be overwritten.")
+    for name, value in values.items():
+        if name in entries:
+            lines[entries[name][0]] = f"{name}={value}"
+        else:
+            lines.append(f"{name}={value}")
+    return "\n".join(lines) + "\n"
+
+
+def connect():
+    stack = validated_home()
+    check_local_docker()
+    ensure_network()
+    # Do not modify running installations or replace external integrations.
+    local = ROOT / ".env.aegis-live.local"
+    if not local.is_file() or local.is_symlink():
+        raise ValueError("Initialize the Live workspace first.")
+    running = run(["docker", "ps", "--filter", "label=com.docker.compose.project=aegisbridge-live",
+                   "--format", "{{.ID}}"], capture_output=True).stdout.strip()
+    if running:
+        raise ValueError("Stop Live before connecting the managed indexer.")
+    values = connection_values(json.loads((stack / "credentials.json").read_text()))
+    original = local.read_text()
+    updated = connected_env(original, values)
+    ca = ROOT / "deploy/local/certs/wazuh.pem"
+    source = stack / "config/wazuh_indexer_ssl_certs/root-ca.pem"
+    if ca.exists() and ca.read_bytes() != source.read_bytes():
+        raise ValueError("Refusing to replace an existing CA.")
+    ca.parent.mkdir(parents=True, exist_ok=True)
+    if not ca.exists():
+        with ca.open("xb") as out:
+            out.write(source.read_bytes())
+    # Atomic replacement; database, session and storage credentials stay unchanged.
+    fd, name = tempfile.mkstemp(dir=local.parent, prefix=".env.aegis-managed-", suffix=".local")
+    try:
+        with os.fdopen(fd, "w") as out:
+            out.write(updated)
+            out.flush()
+            os.fsync(out.fileno())
+        if local.read_text() != original:
+            raise ValueError("Configuration changed during setup.")
+        os.replace(name, local)
+    finally:
+        Path(name).unlink(missing_ok=True)
+    print("Managed indexer configured. Start Live, then run check-wazuh. No agent is enrolled.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=["preflight", "prepare", "start", "status", "stop", "connect"])
+    args = parser.parse_args()
+    if os.name != "posix":
+        sys.exit("Use WSL2 with Docker integration and a private Linux home directory on Windows.")
+    try:
+        if args.action == "preflight":
+            private_directory(HOME.parent)
+            check_resources()
+        elif args.action == "prepare":
+            prepare()
+        elif args.action == "start":
+            start()
+        elif args.action == "connect":
+            connect()
+        else:
+            check_local_docker()
+            compose(validated_home(), "ps" if args.action == "status" else "stop")
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError):
+        sys.exit("Managed Wazuh action did not complete. Check Docker, host resources and private configuration; existing volumes were not removed.")
+
+
+if __name__ == "__main__":
+    main()

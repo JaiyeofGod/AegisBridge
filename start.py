@@ -149,6 +149,9 @@ def main():
             if "=" in line and not line.startswith("#")
         )
         wazuh = settings.get("LIVE_WAZUH") == "true"
+        managed = settings.get("LIVE_MANAGED_WAZUH") == "true"
+        if managed:
+            command.extend(["-f", str(ROOT / "deploy/local/managed-wazuh.yaml")])
         if (
             action == "start"
             and wazuh
@@ -162,7 +165,7 @@ def main():
             if not all(settings.get(name) for name in required):
                 sys.exit("Missing Wazuh reader credentials in .env.aegis-live.local.")
         env["LIVE_INTERNAL"] = (
-            "false" if wazuh or settings.get("LIVE_FEEDS") == "true" else "true"
+            "false" if (wazuh and not managed) or settings.get("LIVE_FEEDS") == "true" else "true"
         )
 
     def run(parts, **kwargs):
