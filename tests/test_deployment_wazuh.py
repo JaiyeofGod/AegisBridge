@@ -118,8 +118,8 @@ class ManagedWazuhTests(unittest.TestCase):
 
             def fake_compose(folder, *args, **kwargs):
                 if args[0] == "run":
-                    (folder / "config/wazuh_indexer_ssl_certs").mkdir()
-                    (folder / "config/wazuh_indexer_ssl_certs/root-ca.pem").write_text("disposable CA")
+                    for name in wazuh.CERT_FILES:
+                        (folder / "config/wazuh_indexer_ssl_certs" / name).write_text("-----BEGIN CERTIFICATE-----")
 
             with patch.object(wazuh, "HOME", home), \
                     patch.object(wazuh, "check_resources"), \
@@ -138,6 +138,32 @@ class ManagedWazuhTests(unittest.TestCase):
                 self.assertNotIn("SecretPassword", (home / "docker-compose.yml").read_text())
                 with self.assertRaises(ValueError):
                     wazuh.prepare()
+
+    def test_certificate_generator_restores_host_access_and_rejects_incomplete_output(self):
+        with tempfile.TemporaryDirectory() as temp:
+            stack = Path(temp)
+            (stack / "config").mkdir()
+            with patch.object(wazuh, "compose") as compose:
+                with self.assertRaisesRegex(wazuh.CertificateGenerationError, "incomplete"):
+                    wazuh.generate_certificates(stack)
+                args = compose.call_args.args
+                self.assertIn("--user", args)
+                self.assertIn("0:0", args)
+                script = args[args.index("-ec") + 1]
+                self.assertIn("yum install -y findutils", script)
+                self.assertIn("trap", script)
+                self.assertIn("chmod 0700 /certificates", script)
+                self.assertIn("openssl verify", script)
+                self.assertTrue(compose.call_args.kwargs["capture_output"])
+                directory = stack / "config/wazuh_indexer_ssl_certs"
+                for name in wazuh.CERT_FILES:
+                    (directory / name).write_text("-----BEGIN CERTIFICATE-----")
+                wazuh.generate_certificates(stack)
+                compose.side_effect = subprocess.CalledProcessError(
+                    1, ["docker"], stderr="private-test-value")
+                with self.assertRaises(wazuh.CertificateGenerationError) as error:
+                    wazuh.generate_certificates(stack)
+                self.assertNotIn("private-test-value", str(error.exception))
 
     def test_connection_is_local_preserves_config_and_refuses_running_workspace(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -27,6 +27,20 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_deployment*.py' -v
       - name: Verify pinned Wazuh image password hashing
         run: python3 -c 'from deploy.local.wazuh import bcrypt, password; bcrypt(password()); print("PASS vendor image bcrypt")'
+      - name: Verify real Wazuh certificate preparation
+        run: |
+          python3 - <<'PY'
+          import tempfile
+          from pathlib import Path
+          from unittest.mock import patch
+          from deploy.local import wazuh
+          # No services started, no real credentials. Runner hardware is not
+          # subject to the production sizing gate for certificate generation.
+          with tempfile.TemporaryDirectory() as temp:
+              with patch.object(wazuh, "HOME", Path(temp) / "managed"), patch.object(wazuh, "check_resources"):
+                  wazuh.prepare()
+                  assert (wazuh.HOME / "config/wazuh_indexer_ssl_certs/root-ca.pem").read_bytes()
+          PY
       - name: Prepare disposable browser
         run: |
           python3 -m pip install 'playwright>=1.50,<2'

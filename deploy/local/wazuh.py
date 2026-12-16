@@ -136,6 +136,63 @@ def compose(folder, *args, config="docker-compose.yml", **kwargs):
     return run(["docker", "compose", "-p", PROJECT, "-f", config, *args], cwd=folder, env=env, **kwargs)
 
 
+class CertificateGenerationError(ValueError):
+    """Safe diagnostic for disposable certificate preparation failures."""
+
+
+CERT_FILES = (
+    "root-ca.pem", "root-ca-manager.pem", "admin.pem", "admin-key.pem",
+    "wazuh.indexer.pem", "wazuh.indexer-key.pem",
+    "wazuh.manager.pem", "wazuh.manager-key.pem",
+    "wazuh.dashboard.pem", "wazuh.dashboard-key.pem",
+)
+
+
+def generate_certificates(stack):
+    directory = stack / "config/wazuh_indexer_ssl_certs"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    # The pinned vendor generator lacks findutils and leaves the bind-mounted
+    # directory owned by root with mode 0500. Restore the host owner's access
+    # even on failure, so temporary preparation can always be cleaned up.
+    # Keep the vendor service UID ownership on the leaf keys.
+    owner = f"{os.getuid()}:{os.getgid()}"
+    script = """
+restore_directory() {
+    chown "$1" /certificates
+    chmod 0700 /certificates
+}
+trap 'restore_directory "$1"' EXIT
+if ! command -v find >/dev/null 2>&1; then
+    yum install -y findutils
+fi
+/entrypoint.sh
+for name in admin wazuh.indexer wazuh.manager wazuh.dashboard; do
+    openssl verify -CAfile /certificates/root-ca.pem "/certificates/$name.pem"
+done
+# The CA certificate is public; the CA private keys remain local and private.
+chmod 0444 /certificates/root-ca.pem
+for key in root-ca.key root-ca-manager.key; do
+    chown "$1" "/certificates/$key"
+    chmod 0600 "/certificates/$key"
+done
+"""
+    try:
+        compose(stack, "run", "--rm", "--user", "0:0",
+                "--entrypoint", "/bin/bash", "generator", "-ec", script, "aegis-certs", owner,
+                config="generate-indexer-certs.yml", capture_output=True)
+        if any(not (directory / name).is_file() or not (directory / name).stat().st_size
+               for name in CERT_FILES):
+            raise CertificateGenerationError("Wazuh certificate generation produced incomplete files.")
+        # The unprivileged host process must be able to read the CA later.
+        if b"-----BEGIN CERTIFICATE-----" not in (directory / "root-ca.pem").read_bytes():
+            raise CertificateGenerationError("Wazuh certificate generation did not produce a readable CA.")
+    except (OSError, subprocess.CalledProcessError):
+        raise CertificateGenerationError(
+            "Wazuh certificate generation failed; check the generator image, package connectivity and Docker permissions."
+        ) from None
+    print("PASS Wazuh certificates generated and verified")
+
+
 def prepare():
     if HOME.exists():
         raise ValueError("Managed stack already exists. Use start/status; never replace its secrets.")
@@ -168,9 +225,7 @@ def prepare():
         (stack / "revision").write_text(REVISION + "\n")
         # Validate before generating certificates; do not display rendered config.
         compose(stack, "config", "--quiet", capture_output=True)
-        compose(stack, "run", "--rm", "generator", config="generate-indexer-certs.yml")
-        if not (stack / "config/wazuh_indexer_ssl_certs/root-ca.pem").is_file():
-            raise ValueError("Certificate generation did not produce a root CA.")
+        generate_certificates(stack)
         stack.rename(HOME)
         HOME.chmod(0o700)
     print("Prepared local Wazuh stack. Run start when ready.")
@@ -310,7 +365,7 @@ def main():
         else:
             check_local_docker()
             compose(validated_home(), "ps" if args.action == "status" else "stop")
-    except IndexerHashError as error:
+    except (IndexerHashError, CertificateGenerationError) as error:
         sys.exit(str(error))
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError):
         sys.exit("Managed Wazuh action did not complete. Check Docker, host resources and private configuration; existing volumes were not removed.")
