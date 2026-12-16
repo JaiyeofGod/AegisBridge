@@ -191,8 +191,18 @@ def browser_test(pw, password):
     traced = False
     failed = True
     errors = []
-    page.on("pageerror", lambda _: errors.append("Uncaught page error"))
-    page.on("response", lambda r: errors.append(r.status) if r.status >= 500 else None)
+    page.on(
+        "pageerror",
+        lambda exc: errors.append(type(exc).__name__ + " on " + page.url.split("?")[0]),
+    )
+    page.on(
+        "response",
+        lambda r: (
+            errors.append(str(r.status) + " " + r.url.split("?")[0])
+            if r.status >= 500
+            else None
+        ),
+    )
     try:
         page.goto("/signin")
         page.locator('input[name="email"]').fill(EMAIL)
@@ -204,7 +214,13 @@ def browser_test(pw, password):
         traced = True
         for route in ("overview", "assets", "vulnerabilities", "soc"):
             if route != "overview":
-                page.goto("/" + route)
+                response = page.goto("/" + route)
+                check(
+                    response
+                    and response.status == 200
+                    and response.request.redirected_from is None,
+                    f"Unexpected redirect or status at /{route}",
+                )
             page.get_by_test_id(route + "-page").wait_for()
             page.get_by_test_id("last-successful-fetch").first.wait_for()
             if route == "vulnerabilities":
@@ -222,7 +238,7 @@ def browser_test(pw, password):
             page.goto("/" + route)
             page.locator("main").first.wait_for()
             check(page.url == BASE + "/" + route, "Unexpected navigation")
-        check(not errors, "Browser or server error")
+        check(not errors, f"Browser or server errors: {errors[:5]}")
         failed = False
     finally:
         try:
