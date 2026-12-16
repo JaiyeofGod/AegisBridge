@@ -1,0 +1,325 @@
+"""Disposable Docker + Playwright checks. Run only on a dedicated test host."""
+
+import html
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+import tempfile
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from deploy.local.verify import check, post_deploy
+
+OUT = ROOT / "smoke-results"
+BASE = "http://127.0.0.1:8788"
+EMAIL = "operator@smoke.example"
+DEMO = "amara.okonkwo@aegisbridge.example"
+REPORT = {"content": "hostname,cve,title\nsmoke-host,CVE-2025-1234,Upgrade sentinel"}
+STEPS = []
+
+
+@contextmanager
+def step(label):
+    start = time.monotonic()
+    status = "FAIL"
+    print(label, flush=True)
+    try:
+        yield
+        status = "PASS"
+    finally:
+        STEPS.append(f"{status} | {label} | {time.monotonic() - start:.1f}s")
+        summary = "Result | Check | Duration\n---|---|---\n" + "\n".join(STEPS)
+        (OUT / "summary.md").write_text(summary + "\n")
+        links = "".join(
+            f'<li><a href="{p.name}">{p.name}</a></li>'
+            for p in OUT.iterdir()
+            if re.fullmatch(r"[A-Za-z0-9_.-]+\.(png|webm|zip)", p.name)
+        )
+        (OUT / "index.html").write_text(
+            '<!doctype html><meta charset="utf-8"><title>AegisBridge smoke report</title>'
+            "<style>body{font:16px system-ui;margin:5%;color:#17324a}pre{line-height:2}</style>"
+            "<h1>AegisBridge deployment checks</h1><pre>"
+            + html.escape(summary)
+            + "</pre><ul>"
+            + links
+            + "</ul>"
+        )
+
+
+class Stack:
+    def __init__(self, mode, folder):
+        self.mode = mode
+        self.project = "abcheck-" + secrets.token_hex(10)
+        self.password = secrets.token_hex(32)
+        self.file = folder / self.project
+        prefix = mode.upper()
+        values = {key: secrets.token_hex(32) for key in ("DB", "SESSION", "STORAGE")}
+        if mode == "demo":
+            values["ADMIN"] = self.password
+        self.file.write_text("".join(f"{prefix}_{k}={v}\n" for k, v in values.items()))
+        self.filename = "live.yaml" if mode == "live" else "compose.yaml"
+        self.root = ROOT
+
+    def run(self, parts, **kwargs):
+        config = self.root / "deploy/local" / self.filename
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith(("DEMO_", "LIVE_", "COMPOSE_"))
+        }
+        return subprocess.run(
+            [
+                "docker",
+                "compose",
+                "-p",
+                self.project,
+                "--env-file",
+                str(self.file),
+                "-f",
+                str(config),
+                *parts,
+            ],
+            env=env,
+            cwd=self.root,
+            check=True,
+            text=True,
+            **kwargs,
+        )
+
+    def up(self, source):
+        self.root = source
+        self.run(["up", "--build", "--wait", "--wait-timeout", "480"])
+        post_deploy(self.mode, self.run)
+
+    def account(self, action, payload, reject=False):
+        try:
+            self.run(
+                [
+                    "exec",
+                    "-T",
+                    "api",
+                    "/app/apps/api/.venv/bin/python",
+                    "-m",
+                    "app.local_account",
+                    action,
+                ],
+                input=json.dumps(payload),
+                capture_output=True,
+            )
+        except subprocess.CalledProcessError as exc:
+            if reject and "did not match" in exc.stderr:
+                return
+            raise RuntimeError(f"Console {action} failed") from None
+        check(not reject, "Spent key accepted")
+
+
+@contextmanager
+def deployment(mode, folder):
+    stack = Stack(mode, folder)
+    try:
+        yield stack
+    finally:
+        stack.root = ROOT
+        with step(f"Remove disposable {mode} stack"):
+            stack.run(["down", "--volumes", "--remove-orphans", "--rmi", "local"])
+
+
+@contextmanager
+def baseline(folder):
+    before = os.environ.get("BEFORE_SHA", "")
+    if not re.fullmatch("[0-9a-f]{40}", before) or set(before) == {"0"}:
+        before = "HEAD^"
+    path = folder / "previous"
+    exists = subprocess.run(
+        ["git", "cat-file", "-e", before + ":deploy/local/live.yaml"],
+        check=False,
+        cwd=ROOT,
+        capture_output=True,
+    )
+    if exists.returncode:
+        print("No compatible previous Live deployment. Checking same-version rebuild.")
+        yield ROOT
+        return
+    subprocess.run(
+        ["git", "worktree", "add", "--detach", str(path), before], cwd=ROOT, check=True
+    )
+    try:
+        yield path
+    finally:
+        subprocess.run(
+            ["git", "worktree", "remove", "--force", str(path)], cwd=ROOT, check=True
+        )
+
+
+def login(client, email, password, status=200):
+    response = client.post(
+        "/api/v1/auth/login", data={"email": email, "password": password}
+    )
+    check(
+        response.status == status,
+        f"Login expected {status}, received {response.status}",
+    )
+    if status == 200:
+        check(response.json()["email"] == email, "Wrong account")
+        return {"X-CSRF-Token": response.json()["csrf_token"]}
+
+
+def import_report(client, headers, added):
+    reply = client.post("/api/v1/local/findings", headers=headers, data=REPORT)
+    check(
+        reply.status == 200 and reply.json() == {"added": added, "unique": 1},
+        "Import count mismatch",
+    )
+
+
+def browser_test(pw, password):
+    browser = pw.chromium.launch()
+    context = browser.new_context(
+        base_url=BASE,
+        record_video_dir=str(OUT),
+        reduced_motion="reduce",
+        viewport={"width": 1440, "height": 960},
+    )
+    page = context.new_page()
+    page.set_default_timeout(20000)
+    traced = False
+    failed = True
+    errors = []
+    page.on("pageerror", lambda _: errors.append("Uncaught page error"))
+    page.on("response", lambda r: errors.append(r.status) if r.status >= 500 else None)
+    try:
+        page.goto("/signin")
+        page.locator('input[name="email"]').fill(EMAIL)
+        check(page.get_by_test_id("dev-email-hint").count() == 0, "Demo hint visible")
+        page.locator('input[name="password"]').fill(password)
+        page.get_by_role("button", name="Continue with email").click()
+        page.wait_for_url("**/overview")
+        context.tracing.start(screenshots=True, snapshots=True)
+        traced = True
+        for route in ("overview", "assets", "vulnerabilities", "soc"):
+            if route != "overview":
+                page.goto("/" + route)
+            page.get_by_test_id(route + "-page").wait_for()
+            page.get_by_test_id("last-successful-fetch").first.wait_for()
+            if route == "vulnerabilities":
+                page.get_by_text("CVE-2025-1234", exact=False).first.wait_for()
+        for route in (
+            "governance",
+            "risks",
+            "incidents",
+            "threat-intelligence",
+            "cyber-range",
+            "reports",
+            "administration",
+            "account/profile",
+        ):
+            page.goto("/" + route)
+            page.locator("main").first.wait_for()
+            check(page.url == BASE + "/" + route, "Unexpected navigation")
+        check(not errors, "Browser or server error")
+        failed = False
+    finally:
+        try:
+            if failed:
+                page.screenshot(path=str(OUT / "failure.png"))
+            if traced:
+                context.tracing.stop(path=str(OUT / "trace.zip") if failed else None)
+        finally:
+            context.close()
+            browser.close()
+            if not failed:
+                for video in OUT.glob("*.webm"):
+                    video.unlink()
+
+
+def suite(pw, folder):
+    with (
+        deployment("demo", folder) as demo,
+        step("Fresh Demo installation and authentication"),
+    ):
+        demo.up(ROOT)
+        sample = pw.request.new_context(base_url="http://127.0.0.1:8787")
+        login(sample, DEMO, demo.password)
+        check(sample.get("/api/v1/local/status").status == 404, "Live API in Demo")
+        sample.dispose()
+    with deployment("live", folder) as live:
+        key = secrets.token_hex(32)
+        account = {
+            "email": EMAIL,
+            "password": live.password,
+            "new_key": key,
+            "name": "Smoke",
+            "organization": "Test lab",
+        }
+        with baseline(folder) as previous:
+            with step("Baseline Live install and first administrator"):
+                live.up(previous)
+                live.account("setup", account)
+            with step("Isolation, permissions and import"):
+                api = pw.request.new_context(base_url=BASE)
+                login(api, DEMO, demo.password, 401)
+                headers = login(api, EMAIL, live.password)
+                check(
+                    api.post("/api/v1/local/findings", data=REPORT).status == 403,
+                    "CSRF missing",
+                )
+                import_report(api, headers, 1)
+                api.dispose()
+                live.run(["down"])
+        with step("Upgrade and retain the administrator and existing finding"):
+            live.up(ROOT)
+            api = pw.request.new_context(base_url=BASE)
+            headers = login(api, EMAIL, live.password)
+            import_report(api, headers, 0)
+        with step("Recovery, revoked sessions and key replay"):
+            new = secrets.token_hex(32)
+            change = {
+                "email": EMAIL,
+                "password": new,
+                "key": key,
+                "new_key": secrets.token_hex(32),
+            }
+            live.account("reset", change)
+            check(api.get("/api/v1/auth/me").status == 401, "Session still valid")
+            live.account("reset", change, reject=True)
+            login(api, EMAIL, live.password, 401)
+            headers = login(api, EMAIL, new)
+            check(
+                api.post("/api/v1/auth/logout", headers=headers).status == 200,
+                "Logout failed",
+            )
+            check(
+                api.get("/api/v1/auth/me").status == 401,
+                "Logout did not revoke session",
+            )
+            api.dispose()
+        with step("Mocked Wazuh inventory and vulnerability sync"):
+            live.run(
+                ["exec", "-T", "api", "/app/apps/api/.venv/bin/python", "-"],
+                input=(ROOT / "tests/local_live_smoke.py").read_text(),
+            )
+        with step("Chromium sign-in, dashboard, findings and navigation"):
+            browser_test(pw, new)
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    OUT.mkdir(exist_ok=False)
+    with step("Check isolated runner"):
+        from playwright.sync_api import sync_playwright
+
+        check(
+            not (ROOT / ".env.aegis-live.local").exists()
+            and not (ROOT / ".env.aegis-demo.local").exists(),
+            "Use a clean disposable checkout",
+        )
+        check(not sys.flags.optimize, "Assertions must be enabled")
+        subprocess.run(["docker", "compose", "version"], check=True)
+    with tempfile.TemporaryDirectory() as temp, sync_playwright() as playwright:
+        suite(playwright, Path(temp))

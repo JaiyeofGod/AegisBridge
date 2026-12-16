@@ -4,11 +4,13 @@ import argparse
 import getpass
 import json
 import os
-from pathlib import Path
 import secrets
 import subprocess
 import sys
 import warnings
+from pathlib import Path
+
+from deploy.local.verify import post_deploy
 
 ROOT = Path(__file__).resolve().parent
 LIVE = ROOT / ".env.aegis-live.local"
@@ -89,7 +91,7 @@ def main():
         "action",
         nargs="?",
         default="start",
-        choices=["start", "stop", "logs", "status", "password", "reset"],
+        choices=["start", "stop", "logs", "status", "password", "reset", "test"],
     )
     parser.add_argument("--mode", choices=["live", "demo"])
     args = parser.parse_args()
@@ -166,7 +168,9 @@ def main():
             command + parts, cwd=ROOT, env=env, check=True, text=True, **kwargs
         )
 
-    if action == "reset":
+    if action == "test":
+        post_deploy(mode, run)
+    elif action == "reset":
         if not live:
             sys.exit("Use python3 start.py password for demo credentials.")
         account(run, reset=True)
@@ -174,6 +178,8 @@ def main():
         run(["up", "--build", "--wait", "--wait-timeout", "480"])
         if live:
             account(run)
+        post_deploy(mode, run)
+        if live:
             print("Open http://127.0.0.1:8788 and sign in with your local account.")
         else:
             print(

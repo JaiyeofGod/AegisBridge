@@ -17,3 +17,4 @@ apps/api/tests
 !apps/api/README.md
 !apps/web/README.md
 deploy/local/certs
+smoke-results/

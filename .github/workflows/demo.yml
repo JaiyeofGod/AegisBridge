@@ -1,27 +1,46 @@
-name: Local installation
+name: Post-deployment smoke tests
 on:
   workflow_dispatch:
   push:
-    paths:
-      - start.py
-      - deploy/local/**
-      - .github/workflows/demo.yml
+    branches: [main, feature/local-live-recovery, 'release/**']
+    tags: ['v*']
   pull_request:
-    paths:
-      - start.py
-      - deploy/local/**
-      - .github/workflows/demo.yml
+    branches: [main]
 permissions:
   contents: read
+concurrency:
+  group: aegis-smoke-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   smoke:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # An isolated, ephemeral Linux VM. Never use an operator's Docker host.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    environment: smoke-isolated
+    runs-on: [self-hosted, linux, aegis-smoke]
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
-      - run: python3 start.py
-      - run: python3 deploy/local/smoke.py
-      - if: failure()
-        run: python3 start.py status
-      - if: always()
-        run: python3 start.py stop
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          clean: false
+      - name: Deploy disposable workspaces and verify the upgrade
+        env:
+          BEFORE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python3 tests/deployment_smoke.py
+      - name: Summarize checks
+        if: always()
+        run: |
+          if test -f smoke-results/summary.md; then
+            cat smoke-results/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Retain diagnostics on local storage
+        if: always()
+        run: |
+          if test -d smoke-results; then
+            dest="${AEGIS_REPORT_DIR:-$HOME/aegis-smoke-reports}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+            mkdir -p -m 700 "$dest"
+            cp -R smoke-results/. "$dest/"
+            echo "Local report saved to $dest/index.html"
+          fi
