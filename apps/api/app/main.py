@@ -1,5 +1,7 @@
 """FastAPI application entry point."""
 
+import os
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
@@ -56,6 +58,10 @@ def create_app() -> FastAPI:
         application.add_middleware(ProxyHeadersMiddleware, trusted_hosts=forwarded)
     register_exception_handlers(application)
     application.include_router(api_router)
+    if settings.app_env == "local" and os.getenv("AEGIS_LOCAL_LIVE") == "1":
+        from app.api.v1.local import router as local_router
+
+        application.include_router(local_router)
 
     def custom_openapi() -> dict:
         if application.openapi_schema:

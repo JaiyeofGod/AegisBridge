@@ -2,6 +2,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { VisuallyHidden } from "@radix-ui/react-visually-hidden";
 import { useState, type ReactNode } from "react";
 
+import { localLive } from "@/features/data-origin";
 import { GlobalHeader } from "@/components/navigation/GlobalHeader";
 import { Sidebar } from "@/components/navigation/Sidebar";
 
@@ -24,7 +25,7 @@ export function AppShell({
         </div>
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <GlobalHeader environmentLabel={environmentLabel} showNavTrigger />
+          <GlobalHeader environmentLabel={localLive ? "Local · Live" : environmentLabel} showNavTrigger />
           <main id="main-content" className="flex-1">
             {children}
           </main>

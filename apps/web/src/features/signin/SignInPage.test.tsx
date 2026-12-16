@@ -48,9 +48,7 @@ describe("Sign-in page", () => {
     expect(within(page).getByRole("textbox", { name: /work email/i })).toBeInTheDocument();
     expect(within(page).getByLabelText(/^Password$/i)).toBeInTheDocument();
     expect(within(page).getByRole("button", { name: /organization sso/i })).toBeDisabled();
-    expect(within(page).getByTestId("dev-email-hint")).toHaveTextContent(
-      "amara.okonkwo@aegisbridge.example",
-    );
+    expect(within(page).queryByTestId("dev-email-hint")).not.toBeInTheDocument();
     expect(page.textContent ?? "").not.toMatch(/AEGIS_DEV_ADMIN_PASSWORD|Dev-Only/i);
     const copy = within(page)
       .getByRole("heading", { name: /see the threat/i })

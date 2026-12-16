@@ -8,6 +8,7 @@ status and do not open incidents.
 from __future__ import annotations
 
 import logging
+import os
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -24,6 +25,8 @@ from app.integrations.wazuh.errors import WazuhError
 from app.integrations.wazuh.models import NormalizedWazuhAlert, WazuhAlertClient
 from app.models.integration import Integration, IntegrationSyncRun, SyncState
 from app.models.soc import AlertReference
+from app.services.local_inventory import device
+from app.services.local_reports import HOST
 from app.workers.lock import SyncLock
 
 logger = logging.getLogger(__name__)
@@ -221,6 +224,10 @@ def _persist(
         human_ids = _allocate_ids(session, len(fresh))
         for human_id, alert in zip(human_ids, fresh, strict=True):
             session.add(_row(integration, human_id, alert, moment))
+            if (os.getenv("AEGIS_LOCAL_LIVE") == "1" and alert.agent_id
+                    and alert.agent_id != "000" and alert.agent_name
+                    and HOST.fullmatch(alert.agent_name)):
+                device(session, integration.organization_id, alert.agent_name.lower(), alert.observed_at)
         _mark_connected(integration, moment)
         session.commit()
         return len(fresh), len(alerts) - len(fresh)

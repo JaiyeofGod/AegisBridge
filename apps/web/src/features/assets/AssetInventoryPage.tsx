@@ -18,7 +18,7 @@ import {
 } from "@/features/assets/AssetInventoryTable";
 import { mapInventory } from "@/features/assets/mapAsset";
 import { useAssetCatalog, useAssetList } from "@/features/assets/useAssetData";
-import { SEEDED_DATA_LABEL, SEEDED_DATA_NOTE } from "@/features/data-origin";
+import { localLive, SEEDED_DATA_LABEL, SEEDED_DATA_NOTE } from "@/features/data-origin";
 import { formatTimestamp } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import type { AssetQuery } from "@/services/api-types";
@@ -120,6 +120,16 @@ export function AssetInventoryPage() {
           description="Know what you protect, who owns it, and where it belongs."
           actions={
             <div className="flex flex-col items-end gap-2.5">
+              {localLive ? (
+                <details className="max-w-xs text-sm">
+                  <summary className="cursor-pointer">Connect a device</summary>
+                  <p className="mt-2">
+                    Enroll its agent with your local Wazuh manager. Connect the indexer
+                    as described in the README. Devices appear after their first imported
+                    alert. Last seen reflects alert activity, not a heartbeat.
+                  </p>
+                </details>
+              ) : (
               <Button
                 type="button"
                 disabled
@@ -128,6 +138,7 @@ export function AssetInventoryPage() {
               >
                 Add asset
               </Button>
+              )}
               <SimulatedDataBanner message={SEEDED_DATA_NOTE} />
               {catalog.dataUpdatedAt ? (
                 <p className="text-xs text-[var(--muted)]" data-testid="last-successful-fetch">
@@ -142,7 +153,7 @@ export function AssetInventoryPage() {
         {catalog.isError ? (
           <ErrorState
             title="Asset inventory unavailable"
-            description="The development asset API did not respond. Retry to load the seeded inventory. Fixture totals are not substituted."
+            description="The asset API did not respond. Retry to load inventory."
             lastSuccessfulAt={catalog.dataUpdatedAt ? generatedAt : undefined}
             onRetry={() => void catalog.refetch()}
           />
@@ -189,7 +200,7 @@ export function AssetInventoryPage() {
 
             <Panel
               title="Asset inventory"
-              description="Development records returned by the asset API."
+              description="Records returned by the asset API."
             >
               <AssetInventoryTable
                 assets={visible}

@@ -1,57 +1,138 @@
-"""Manage an isolated local AegisBridge demo with Docker Compose."""
+"""Launch isolated AegisBridge workspaces from a local Docker host."""
 import argparse
+import getpass
+import json
 import os
 from pathlib import Path
 import secrets
 import subprocess
 import sys
+import warnings
 
 ROOT = Path(__file__).resolve().parent
-CONFIG = ROOT / "deploy/local/compose.yaml"
-ENV = ROOT / ".env.aegis-demo.local"
-KEYS = ("DEMO_ADMIN", "DEMO_DB", "DEMO_SESSION", "DEMO_STORAGE")
+LIVE = ROOT / ".env.aegis-live.local"
+DEMO = ROOT / ".env.aegis-demo.local"
+
+
+def private_write(path, content):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="ascii") as file:
+        file.write(content)
+        file.flush()
+        os.fsync(file.fileno())
 
 
 def initialize(path):
+    prefix = "LIVE" if path == LIVE else "DEMO"
+    names = ["DB", "SESSION", "STORAGE"]
+    if path == DEMO:
+        names.append("ADMIN")
+    content = "".join(f"{prefix}_{name}={secrets.token_hex(32)}\n" for name in names)
+    if path == LIVE:
+        content += "LIVE_FEEDS=false\nLIVE_WAZUH=false\nLIVE_INDEXER=\nLIVE_READER=\nLIVE_PASSWORD=\n"
     try:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        private_write(path, content)
     except FileExistsError:
-        return
-    with os.fdopen(fd, "w", encoding="ascii") as file:
-        for key in KEYS:
-            print(f"{key}={secrets.token_hex(32)}", file=file)
+        pass
+
+
+def account(run, reset=False):
+    command = ["exec", "-T", "api", "/app/apps/api/.venv/bin/python", "-m", "app.local_account"]
+    if not reset:
+        state = run(command + ["status"], capture_output=True).stdout.strip()
+        if state == "ready":
+            return
+        if state != "empty":
+            sys.exit("Could not verify setup status.")
+        print("Create your local administrator")
+    if not sys.stdin.isatty():
+        sys.exit("Open an interactive terminal to continue.")
+    data = {"email": input("Email: ").strip()}
+    warnings.simplefilter("error", getpass.GetPassWarning)
+    if reset:
+        data["key"] = getpass.getpass("Current recovery key: ").strip()
+    else:
+        data["name"] = input("Your name: ")
+        data["organization"] = input("Organization or workspace: ")
+    password = getpass.getpass("New password (12–1024 characters): ")
+    if not 12 <= len(password) <= 1024 or password != getpass.getpass("Confirm password: "):
+        sys.exit("Check password length and confirmation. No changes saved.")
+    data["password"] = password
+    data["new_key"] = secrets.token_hex(32)
+    folder = Path.home() / ".aegisbridge"
+    folder.mkdir(mode=0o700, exist_ok=True)
+    path = folder / f"recovery-{secrets.token_hex(6)}.txt"
+    # A fresh file is durable before the transaction. Never overwrite the previous key.
+    private_write(path, data["new_key"] + "\n")
+    print(f"New recovery file: {path}")
+    run(command + ["reset" if reset else "setup"], input=json.dumps(data))
+    print("Saved. Keep this new file private. Move it to secure offline storage.")
+    if reset:
+        print("Previous key invalidated and sessions revoked.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", nargs="?", default="start",
-                        choices=["start", "stop", "logs", "status", "password"])
-    action = parser.parse_args().action
+                        choices=["start", "stop", "logs", "status", "password", "reset"])
+    parser.add_argument("--mode", choices=["live", "demo"])
+    args = parser.parse_args()
+    action = args.action
+    mode = args.mode
+    if mode is None and action == "start" and sys.stdin.isatty():
+        mode = input("Choose workspace [live/demo] (live): ").strip().lower() or "live"
+        if mode not in ("live", "demo"):
+            sys.exit("Choose live or demo.")
+    mode = mode or ("demo" if action == "password" or (not LIVE.exists() and action != "start") else "live")
+    live = mode == "live"
+    path = LIVE if live else DEMO
     if action == "start":
-        initialize(ENV)
-    if not ENV.is_file():
-        sys.exit("Missing demo credentials. Start the demo first or restore the credentials file.")
+        initialize(path)
+    if not path.is_file():
+        sys.exit(f"Run python3 start.py --mode {mode} first or restore your configuration.")
     if action == "password":
-        for line in ENV.read_text(encoding="ascii").splitlines():
+        if live:
+            sys.exit("Passwords are not retrievable. Use python3 start.py reset --mode live.")
+        for line in path.read_text(encoding="ascii").splitlines():
             if line.startswith("DEMO_ADMIN="):
                 print(line.split("=", 1)[1])
                 return
         sys.exit("No demo password found.")
-    command = ["docker", "compose", "--project-name", "aegisbridge-demo",
-               "--env-file", str(ENV), "-f", str(CONFIG)]
-    options = {"start": ["up", "--build", "--wait", "--wait-timeout", "480"],
-               "stop": ["down"], "logs": ["logs", "--tail", "100"], "status": ["ps"]}
-    env = {k: v for k, v in os.environ.items() if k not in KEYS and not k.startswith("COMPOSE_")}
+    config = ROOT / "deploy/local" / ("live.yaml" if live else "compose.yaml")
+    command = ["docker", "compose", "--project-name", f"aegisbridge-{mode}",
+               "--env-file", str(path), "-f", str(config)]
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("LIVE_", "DEMO_", "COMPOSE_"))}
+    if live:
+        settings = dict(line.split("=", 1) for line in path.read_text().splitlines()
+                        if "=" in line and not line.startswith("#"))
+        wazuh = settings.get("LIVE_WAZUH") == "true"
+        if wazuh and not settings.get("LIVE_INDEXER", "").startswith("https://"):
+            sys.exit("Configure an HTTPS Wazuh indexer.")
+        env["LIVE_INTERNAL"] = "false" if wazuh or settings.get("LIVE_FEEDS") == "true" else "true"
+
+    def run(parts, **kwargs):
+        return subprocess.run(command + parts, cwd=ROOT, env=env, check=True, text=True, **kwargs)
+
+    if action == "reset":
+        if not live:
+            sys.exit("Use python3 start.py password for demo credentials.")
+        account(run, reset=True)
+    elif action == "start":
+        run(["up", "--build", "--wait", "--wait-timeout", "480"])
+        if live:
+            account(run)
+            print("Open http://127.0.0.1:8788 and sign in with your local account.")
+        else:
+            print("Open http://127.0.0.1:8787 and sign in as amara.okonkwo@aegisbridge.example")
+            print("Run start.py password to show the demo password.")
+    else:
+        run({"stop": ["down"], "logs": ["logs", "--tail", "100"], "status": ["ps"]}[action])
+
+
+if __name__ == "__main__":
     try:
-        subprocess.run(command + options[action], cwd=ROOT, env=env, check=True)
+        main()
     except FileNotFoundError:
         sys.exit("Install Docker with Compose v2 and start Docker first.")
     except subprocess.CalledProcessError as error:
         sys.exit(error.returncode)
-    if action == "start":
-        print("Open http://127.0.0.1:8787 and sign in as amara.okonkwo@aegisbridge.example")
-        print("Run start.py with the password argument to display the local password.")
-
-
-if __name__ == "__main__":
-    main()
