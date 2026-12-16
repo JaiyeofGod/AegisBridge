@@ -15,6 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from deploy.local.verify import check, post_deploy
+from deploy.local.wazuh import ensure_ca_directory
 
 OUT = ROOT / "smoke-results"
 BASE = "http://127.0.0.1:8788"
@@ -94,6 +95,8 @@ class Stack:
 
     def up(self, source):
         self.root = source
+        if self.mode == "live":
+            ensure_ca_directory(source)
         self.run(["up", "--build", "--wait", "--wait-timeout", "480"])
         post_deploy(self.mode, self.run)
 

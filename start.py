@@ -11,6 +11,7 @@ import warnings
 from pathlib import Path
 
 from deploy.local.verify import post_deploy
+from deploy.local.wazuh import CertificateConnectionError, ensure_ca_directory
 
 ROOT = Path(__file__).resolve().parent
 LIVE = ROOT / ".env.aegis-live.local"
@@ -183,6 +184,11 @@ def main():
             sys.exit("Use python3 start.py password for demo credentials.")
         account(run, reset=True)
     elif action == "start":
+        if live:
+            try:
+                ensure_ca_directory(ROOT)
+            except (OSError, CertificateConnectionError):
+                sys.exit("Cannot create the local Live CA directory; check deploy/local/certs permissions.")
         run(["up", "--build", "--wait", "--wait-timeout", "480"])
         if live:
             account(run)

@@ -82,7 +82,13 @@ services:
 
   worker:
     <<: *backend
-    volumes: ["./certs:/run/aegis-ca:ro"]
+    volumes:
+      - type: bind
+        source: ./certs
+        target: /run/aegis-ca
+        read_only: true
+        bind:
+          create_host_path: false
     command: ["/app/apps/api/.venv/bin/celery", "-A", "app.workers.celery_app:celery_app", "worker", "--pool=solo", "-Q", "intelligence,integrations"]
     depends_on:
       api: {condition: service_healthy}

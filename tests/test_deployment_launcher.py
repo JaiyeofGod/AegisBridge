@@ -67,6 +67,7 @@ class LauncherTests(unittest.TestCase):
             with (
                 self.subTest(mode=mode),
                 tempfile.TemporaryDirectory() as tmp,
+                patch.object(start, "ROOT", Path(tmp)),
                 patch.object(start, "LIVE", Path(tmp) / "live"),
                 patch.object(start, "DEMO", Path(tmp) / "demo"),
                 patch.object(start.sys, "argv", ["start.py", "--mode", mode]),
@@ -79,5 +80,6 @@ class LauncherTests(unittest.TestCase):
                 patch.object(start, "post_deploy") as verify,
             ):
                 start.main()
+                self.assertEqual((Path(tmp) / "deploy/local/certs").is_dir(), mode == "live")
                 verify.assert_called_once()
                 self.assertEqual(verify.call_args.args[0], mode)

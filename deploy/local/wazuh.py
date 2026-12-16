@@ -298,6 +298,48 @@ def connected_env(original, values):
     return "\n".join(lines) + "\n"
 
 
+class CertificateConnectionError(ValueError):
+    """Safe, actionable CA installation diagnostic."""
+
+
+def ensure_ca_directory(root):
+    # The worker binds this directory even when Wazuh is disabled. Create it
+    # as the launching user, not as a side effect of Docker's bind mount.
+    directory = root / "deploy/local/certs"
+    if directory.is_symlink():
+        raise CertificateConnectionError("Refusing a symlinked Live CA directory.")
+    try:
+        directory.mkdir(mode=0o755, parents=True)
+        directory.chmod(0o755)
+    except FileExistsError:
+        if not directory.is_dir() or directory.is_symlink():
+            raise CertificateConnectionError("Live CA path must be a real directory.") from None
+    return directory
+
+
+def install_ca(root, source):
+    directory = ensure_ca_directory(root)
+    ca = directory / "wazuh.pem"
+    if ca.is_symlink():
+        raise CertificateConnectionError("Refusing a symlinked Wazuh CA.")
+    data = source.read_bytes()
+    if ca.exists():
+        if ca.read_bytes() != data:
+            raise CertificateConnectionError("Refusing to replace an existing CA.")
+        return
+    try:
+        with ca.open("xb") as out:
+            out.write(data)
+            out.flush()
+            os.fchmod(out.fileno(), 0o644)
+            os.fsync(out.fileno())
+    except PermissionError:
+        raise CertificateConnectionError(
+            "Cannot write Live CA directory. If Docker created it as root, stop Live and run "
+            'sudo chown "$(id -u):$(id -g)" deploy/local/certs from the repository, then retry.'
+        ) from None
+
+
 def connect():
     stack = validated_home()
     check_local_docker()
@@ -313,14 +355,7 @@ def connect():
     values = connection_values(json.loads((stack / "credentials.json").read_text()))
     original = local.read_text()
     updated = connected_env(original, values)
-    ca = ROOT / "deploy/local/certs/wazuh.pem"
-    source = stack / "config/wazuh_indexer_ssl_certs/root-ca.pem"
-    if ca.exists() and ca.read_bytes() != source.read_bytes():
-        raise ValueError("Refusing to replace an existing CA.")
-    ca.parent.mkdir(parents=True, exist_ok=True)
-    if not ca.exists():
-        with ca.open("xb") as out:
-            out.write(source.read_bytes())
+    install_ca(ROOT, stack / "config/wazuh_indexer_ssl_certs/root-ca.pem")
     # Atomic replacement; database, session and storage credentials stay unchanged.
     fd, name = tempfile.mkstemp(dir=local.parent, prefix=".env.aegis-managed-", suffix=".local")
     try:
@@ -365,7 +400,7 @@ def main():
         else:
             check_local_docker()
             compose(validated_home(), "ps" if args.action == "status" else "stop")
-    except (IndexerHashError, CertificateGenerationError) as error:
+    except (IndexerHashError, CertificateGenerationError, CertificateConnectionError) as error:
         sys.exit(str(error))
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError):
         sys.exit("Managed Wazuh action did not complete. Check Docker, host resources and private configuration; existing volumes were not removed.")

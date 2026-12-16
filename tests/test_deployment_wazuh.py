@@ -165,6 +165,31 @@ class ManagedWazuhTests(unittest.TestCase):
                     wazuh.generate_certificates(stack)
                 self.assertNotIn("private-test-value", str(error.exception))
 
+    def test_ca_install_permissions_and_safe_diagnostic(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.pem"
+            source.write_bytes(b"disposable CA")
+            directory = wazuh.ensure_ca_directory(root)
+            self.assertEqual(directory.stat().st_mode & 0o777, 0o755)
+            with patch.object(Path, "open", side_effect=PermissionError("private-test")):
+                # Mock just the source read so the forced open error is the destination.
+                with patch.object(Path, "read_bytes", return_value=b"disposable CA"):
+                    with self.assertRaisesRegex(wazuh.CertificateConnectionError, "Cannot write"):
+                        wazuh.install_ca(root, source)
+            wazuh.install_ca(root, source)
+            ca = directory / "wazuh.pem"
+            self.assertEqual(ca.stat().st_mode & 0o777, 0o644)
+            wazuh.install_ca(root, source)
+            source.write_bytes(b"different CA")
+            with self.assertRaisesRegex(wazuh.CertificateConnectionError, "Refusing to replace"):
+                wazuh.install_ca(root, source)
+            self.assertEqual(ca.read_bytes(), b"disposable CA")
+            ca.unlink()
+            ca.symlink_to(source)
+            with self.assertRaisesRegex(wazuh.CertificateConnectionError, "symlinked"):
+                wazuh.install_ca(root, source)
+
     def test_connection_is_local_preserves_config_and_refuses_running_workspace(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
