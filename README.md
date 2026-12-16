@@ -43,7 +43,7 @@ Use an existing self-hosted Wazuh deployment and enroll devices with its manager
 2. Set `LIVE_WAZUH=true`, `LIVE_INDEXER=https://indexer.example.internal:9200`, `LIVE_READER` and `LIVE_PASSWORD`. Use a read-only account for `wazuh-alerts*`. Use your own HTTPS hostname reachable from Docker. Single-quote passwords in the Compose environment file to preserve literal dollar signs.
 3. For agent status, set `LIVE_MANAGER` to your manager API HTTPS origin, plus `LIVE_MANAGER_USER` and `LIVE_MANAGER_PASSWORD` for a read-only agent account. Otherwise device activity comes from alerts.
 4. For vulnerability sync, set `LIVE_FINDINGS=true` and allow the reader to read `wazuh-states-vulnerabilities*`. If needed, put your public CA certificate bundle in `deploy/local/certs/wazuh.pem`. Never put private keys there. Hostnames must match certificates.
-5. Start Live again. Check the connection status in Assets or Vulnerability management after five minutes. Agent states reflect the last poll. Check freshness before relying on them.
+5. Start Live again. Run `python3 start.py check-wazuh --mode live` to check read access to the configured Wazuh sources from the running worker. This does not enroll devices, import data or display credentials. An empty index can pass; confirm actual telemetry separately. Check the connection status in Assets or Vulnerability management after five minutes. Agent states reflect the last poll. Check freshness before relying on them.
 
 Each five-minute poll handles up to 500 recent alerts and the first 1,000 agents and 1,000 CVE documents. Larger inventories need pagination before relying on complete coverage. Repeated pages can omit later records. This is a local preview.
 

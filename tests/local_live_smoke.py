@@ -137,6 +137,7 @@ os.environ.update(
     LOCAL_MANAGER_PASSWORD=secrets.token_hex(12),
 )
 settings = Settings(
+    WAZUH_ENABLED=True,
     WAZUH_INDEXER_URL="https://indexer.test",
     WAZUH_USERNAME="reader",
     WAZUH_PASSWORD=secrets.token_hex(12),
@@ -165,6 +166,9 @@ def mock(request):
                 }
             },
         )
+    if "wazuh-alerts" in request.url.path:
+        assert json.loads(request.content)["size"] == 1
+        return httpx.Response(200, json={"hits": {"total": 0, "hits": []}})
     assert "wazuh-states-vulnerabilities" in request.url.path
     return httpx.Response(
         200,
@@ -195,6 +199,13 @@ with (
     patch.object(local_wazuh, "get_settings", return_value=settings),
     patch.object(httpx, "Client", fake_client),
 ):
+    with patch.dict(os.environ, {"LOCAL_FINDINGS": "true"}):
+        assert local_wazuh.check_connection()
+        with patch.object(local_wazuh, "fetch", side_effect=RuntimeError("private diagnostic")):
+            output = io.StringIO()
+            with patch.object(sys, "stdout", output):
+                assert not local_wazuh.check_connection()
+            assert "private diagnostic" not in output.getvalue()
     for source in ["agents", "findings", "findings"]:
         local_wazuh.synchronize(source)
 with SessionLocal() as db:

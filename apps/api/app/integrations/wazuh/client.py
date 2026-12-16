@@ -59,7 +59,8 @@ class HttpxWazuhClient:
         self._sleep = sleep
         self.tls_verify = settings.wazuh_tls_verify()
         verify: bool | ssl.SSLContext = self.tls_verify
-        if settings.app_env == "local" and os.getenv("AEGIS_LOCAL_LIVE") == "1":
+        local_live = settings.app_env == "local" and os.getenv("AEGIS_LOCAL_LIVE") == "1"
+        if local_live:
             from app.services.local_wazuh import endpoint, local_tls
 
             endpoint(settings.wazuh_indexer_url or "")
@@ -68,6 +69,7 @@ class HttpxWazuhClient:
             timeout=settings.wazuh_http_timeout_seconds,
             verify=verify,
             follow_redirects=False,
+            trust_env=not local_live,
             transport=transport,
         )
 

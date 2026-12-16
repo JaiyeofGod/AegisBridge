@@ -91,7 +91,7 @@ def main():
         "action",
         nargs="?",
         default="start",
-        choices=["start", "stop", "logs", "status", "password", "reset", "test"],
+        choices=["start", "stop", "logs", "status", "password", "reset", "test", "check-wazuh"],
     )
     parser.add_argument("--mode", choices=["live", "demo"])
     args = parser.parse_args()
@@ -107,6 +107,8 @@ def main():
         else "live"
     )
     live = mode == "live"
+    if action == "check-wazuh" and not live:
+        sys.exit("Wazuh connection checks require the Live workspace.")
     path = LIVE if live else DEMO
     if action == "start":
         initialize(path)
@@ -170,6 +172,9 @@ def main():
 
     if action == "test":
         post_deploy(mode, run)
+    elif action == "check-wazuh":
+        # Use the running worker: it has the same network and CA as scheduled polls.
+        run(["exec", "-T", "worker", "/app/apps/api/.venv/bin/python", "-m", "app.services.local_wazuh"])
     elif action == "reset":
         if not live:
             sys.exit("Use python3 start.py password for demo credentials.")

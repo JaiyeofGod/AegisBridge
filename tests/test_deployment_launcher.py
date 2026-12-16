@@ -36,6 +36,25 @@ class LauncherTests(unittest.TestCase):
                     json.loads(run.call_args.kwargs["input"])["password"], "temporary"
                 )
 
+    def test_wazuh_check_uses_live_worker(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(start, "LIVE", Path(tmp) / "live"),
+            patch.object(start.sys, "argv", ["start.py", "check-wazuh", "--mode", "live"]),
+            patch.object(start.subprocess, "run") as run,
+        ):
+            start.initialize(start.LIVE)
+            start.main()
+            self.assertEqual(run.call_args.args[0][-6:], [
+                "exec", "-T", "worker", "/app/apps/api/.venv/bin/python", "-m",
+                "app.services.local_wazuh",
+            ])
+        with (
+            patch.object(start.sys, "argv", ["start.py", "check-wazuh", "--mode", "demo"]),
+            self.assertRaisesRegex(SystemExit, "Live workspace"),
+        ):
+            start.main()
+
     def test_first_live_launch_still_requires_local_owner(self):
         with (
             patch.object(start.sys.stdin, "isatty", return_value=False),
