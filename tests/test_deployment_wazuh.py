@@ -1,4 +1,5 @@
 """Disposable tests for opt-in Wazuh provisioning (no Docker or network)."""
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -34,6 +35,28 @@ UPSTREAM_COMPOSE = """services:
 """
 
 class ManagedWazuhTests(unittest.TestCase):
+    def test_hash_uses_bundled_jdk_and_keeps_password_out_of_arguments(self):
+        disposable = "disposable-only"
+        sample_hash = "$2y$12$" + "a" * 53
+        with patch.object(wazuh, "run", return_value=SimpleNamespace(stdout=sample_hash)) as run:
+            self.assertEqual(wazuh.bcrypt(disposable), sample_hash)
+            args = run.call_args.args[0]
+            self.assertIn("JAVA_HOME=/usr/share/wazuh-indexer/jdk", args)
+            self.assertIn("OPENSEARCH_JAVA_HOME=/usr/share/wazuh-indexer/jdk", args)
+            self.assertIn("--network", args)
+            self.assertIn("none", args)
+            self.assertNotIn(disposable, " ".join(args))
+            self.assertEqual(run.call_args.kwargs["env"]["AEGIS_HASH_PASSWORD"], disposable)
+            self.assertTrue(run.call_args.kwargs["capture_output"])
+        with patch.object(wazuh, "run", side_effect=subprocess.CalledProcessError(
+                127, ["docker"], stderr=disposable)):
+            with self.assertRaises(wazuh.IndexerHashError) as error:
+                wazuh.bcrypt(disposable)
+            self.assertNotIn(disposable, str(error.exception))
+        with patch.object(wazuh, "run", return_value=SimpleNamespace(stdout="not a hash")):
+            with self.assertRaises(wazuh.IndexerHashError):
+                wazuh.bcrypt(disposable)
+
     def test_resource_checks_fail_closed(self):
         valid = {"OSType": "linux", "Architecture": "x86_64", "NCPU": 4, "MemTotal": 8 * 1024**3}
         wazuh.preflight(valid, 50 * 1024**3)

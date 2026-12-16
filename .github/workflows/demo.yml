@@ -25,6 +25,8 @@ jobs:
           python-version: '3.12'
       - name: Check launcher and deployment verification
         run: python3 -m unittest discover -s tests -p 'test_deployment*.py' -v
+      - name: Verify pinned Wazuh image password hashing
+        run: python3 -c 'from deploy.local.wazuh import bcrypt, password; bcrypt(password()); print("PASS vendor image bcrypt")'
       - name: Prepare disposable browser
         run: |
           python3 -m pip install 'playwright>=1.50,<2'

@@ -17,6 +17,7 @@ PROJECT = "aegisbridge-managed-wazuh"
 LINK = "aegisbridge-wazuh-link"
 ROOT = Path(__file__).resolve().parents[2]
 HOME = Path.home() / ".aegisbridge" / PROJECT
+INDEXER_JDK = "/usr/share/wazuh-indexer/jdk"
 HASH_PATTERN = re.compile(r"\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}")
 
 
@@ -79,17 +80,28 @@ def password():
     return "Aa1!" + secrets.token_hex(24)
 
 
+class IndexerHashError(ValueError):
+    """Safe, actionable diagnostic without password or subprocess output."""
+
+
 def bcrypt(value):
     env = dict(os.environ, AEGIS_HASH_PASSWORD=value)
-    result = run([
-        "docker", "run", "--rm", "--network", "none",
-        "-e", "AEGIS_HASH_PASSWORD", "--entrypoint", "/bin/bash",
-        f"wazuh/wazuh-indexer:{VERSION}", "-c",
-        'bash /usr/share/wazuh-indexer/plugins/opensearch-security/tools/hash.sh -p "$AEGIS_HASH_PASSWORD"'
-    ], env=env, capture_output=True)
+    try:
+        result = run([
+            "docker", "run", "--rm", "--network", "none",
+            "-e", "AEGIS_HASH_PASSWORD",
+            "-e", f"JAVA_HOME={INDEXER_JDK}",
+            "-e", f"OPENSEARCH_JAVA_HOME={INDEXER_JDK}",
+            "--entrypoint", "/bin/bash",
+            f"wazuh/wazuh-indexer:{VERSION}", "-c",
+            'test -x "$JAVA_HOME/bin/java" && '
+            'exec bash /usr/share/wazuh-indexer/plugins/opensearch-security/tools/hash.sh -p "$AEGIS_HASH_PASSWORD"'
+        ], env=env, capture_output=True)
+    except (OSError, subprocess.CalledProcessError):
+        raise IndexerHashError("Wazuh indexer password hashing failed; check the pinned image and its bundled JDK.") from None
     matches = HASH_PATTERN.findall(result.stdout)
     if len(matches) != 1:
-        raise ValueError("Could not generate an indexer password hash.")
+        raise IndexerHashError("Wazuh indexer did not return a single valid bcrypt hash.")
     return matches[0]
 
 
@@ -298,6 +310,8 @@ def main():
         else:
             check_local_docker()
             compose(validated_home(), "ps" if args.action == "status" else "stop")
+    except IndexerHashError as error:
+        sys.exit(str(error))
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError):
         sys.exit("Managed Wazuh action did not complete. Check Docker, host resources and private configuration; existing volumes were not removed.")
 
