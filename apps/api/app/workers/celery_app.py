@@ -58,7 +58,7 @@ celery_app.conf.update(
 
 if settings.app_env == "local" and os.getenv("AEGIS_LOCAL_LIVE") == "1" and settings.wazuh_enabled:
     for source in ("agents", "findings"):
-        if source == "agents" and not os.getenv("LOCAL_MANAGER"):
+        if source == "agents" and not (os.getenv("LOCAL_MANAGER") or os.getenv("LOCAL_MONITORING") == "true"):
             continue
         if source == "findings" and os.getenv("LOCAL_FINDINGS") != "true":
             continue

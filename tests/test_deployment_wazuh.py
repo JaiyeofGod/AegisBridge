@@ -289,6 +289,23 @@ class ManagedWazuhTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         wazuh.check_enrollment_daemon(stack)
 
+    def test_managed_sync_preserves_credentials_and_refuses_external(self):
+        creds = {"reader": "test-only"}
+        original = wazuh.connected_env("LIVE_DB=local\nLIVE_WAZUH=false\n", wazuh.connection_values(creds))
+        enabled = wazuh.sync_env(original, creds)
+        self.assertIn("LIVE_MONITORING=true", enabled)
+        self.assertIn("LIVE_FINDINGS=true", enabled)
+        self.assertIn("LIVE_DB=local", enabled)
+        self.assertIn("LIVE_PASSWORD=test-only", enabled)
+        self.assertEqual(wazuh.sync_env(enabled, creds), enabled)
+        self.assertEqual(wazuh.connected_env(enabled, wazuh.connection_values(creds)), enabled)
+        with self.assertRaises(ValueError):
+            wazuh.sync_env("LIVE_WAZUH=false\n", creds)
+        with self.assertRaises(ValueError):
+            wazuh.sync_env(original + "LIVE_MANAGER=https://external.test\n", creds)
+        with self.assertRaises(ValueError):
+            wazuh.sync_env(original, {"reader": "different"})
+
     def test_connection_is_local_preserves_config_and_refuses_running_workspace(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

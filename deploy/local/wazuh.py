@@ -412,6 +412,7 @@ def connection_values(creds):
         "LIVE_PASSWORD": creds["reader"],
         # Enable findings separately after Wazuh's vulnerability index exists.
         "LIVE_FINDINGS": "false",
+        "LIVE_MONITORING": "false",
     }
 
 
@@ -425,10 +426,14 @@ def connected_env(original, values):
                 raise ValueError("Duplicate configuration key.")
             entries[name] = (i, value)
     if entries.get("LIVE_MANAGED_WAZUH", (0, ""))[1] == "true":
-        if all(entries.get(k, (0, None))[1] == v for k, v in values.items()):
+        if all(entries.get(k, (0, None))[1] == v for k, v in values.items()
+               if k not in ("LIVE_FINDINGS", "LIVE_MONITORING")):
+            if any(entries.get(k, (0, "false"))[1] not in ("false", "true")
+                   for k in ("LIVE_FINDINGS", "LIVE_MONITORING")):
+                raise ValueError("Invalid managed sync settings.")
             return original
         raise ValueError("Existing managed settings differ; do not overwrite.")
-    for name in ("LIVE_WAZUH", "LIVE_FINDINGS"):
+    for name in ("LIVE_WAZUH", "LIVE_FINDINGS", "LIVE_MONITORING"):
         if entries.get(name, (0, "false"))[1] not in ("false", ""):
             raise ValueError("Existing Wazuh integration must be disconnected manually.")
     for name in ("LIVE_INDEXER", "LIVE_READER", "LIVE_PASSWORD", "LIVE_MANAGER",
@@ -501,6 +506,11 @@ def connect():
     original = local.read_text()
     updated = connected_env(original, values)
     install_ca(ROOT, stack / "config/wazuh_indexer_ssl_certs/root-ca.pem")
+    replace_live_env(local, original, updated)
+    print("Managed indexer configured. Start Live, then run check-wazuh. No agent is enrolled.")
+
+
+def replace_live_env(local, original, updated):
     # Atomic replacement; database, session and storage credentials stay unchanged.
     fd, name = tempfile.mkstemp(dir=local.parent, prefix=".env.aegis-managed-", suffix=".local")
     try:
@@ -513,7 +523,41 @@ def connect():
         os.replace(name, local)
     finally:
         Path(name).unlink(missing_ok=True)
-    print("Managed indexer configured. Start Live, then run check-wazuh. No agent is enrolled.")
+
+
+def sync_env(original, credentials):
+    """Enable managed read-only polling; never overwrite other integrations."""
+    values = connection_values(credentials)
+    if connected_env(original, values) != original:
+        raise ValueError("Connect the managed indexer before enabling sync.")
+    entries = dict(line.split("=", 1) for line in original.splitlines()
+                   if "=" in line and not line.startswith("#"))
+    if any(entries.get(key) for key in ("LIVE_MANAGER", "LIVE_MANAGER_USER", "LIVE_MANAGER_PASSWORD")):
+        raise ValueError("Existing manager integration must not be replaced.")
+    lines = original.splitlines()
+    for key in ("LIVE_MONITORING", "LIVE_FINDINGS"):
+        for i, line in enumerate(lines):
+            if line.startswith(key + "="):
+                lines[i] = key + "=true"
+                break
+        else:
+            lines.append(key + "=true")
+    return "\n".join(lines) + "\n"
+
+
+def enable_sync():
+    stack = validated_home()
+    check_local_docker()
+    local = ROOT / ".env.aegis-live.local"
+    if not local.is_file() or local.is_symlink():
+        raise ValueError("Initialize Live and connect the managed indexer first.")
+    if run(["docker", "ps", "--filter", "label=com.docker.compose.project=aegisbridge-live",
+            "--format", "{{.ID}}"], capture_output=True).stdout.strip():
+        raise ValueError("Stop Live before enabling managed inventory and findings polling.")
+    original = local.read_text()
+    updated = sync_env(original, json.loads((stack / "credentials.json").read_text()))
+    replace_live_env(local, original, updated)
+    print("Managed inventory and vulnerability polling enabled. Restart Live and check-wazuh.")
 
 
 def repair_certificates():
@@ -545,7 +589,7 @@ def repair_certificates():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["preflight", "prepare", "repair-certificates", "enable-local-enrollment", "start", "status", "stop", "connect", "agents", "enroll", "register"])
+    parser.add_argument("action", choices=["preflight", "prepare", "repair-certificates", "enable-local-enrollment", "start", "status", "stop", "connect", "agents", "enroll", "register", "enable-sync"])
     parser.add_argument("--name")
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
@@ -565,6 +609,8 @@ def main():
             start()
         elif args.action == "connect":
             connect()
+        elif args.action == "enable-sync":
+            enable_sync()
         elif args.action == "register":
             from deploy.local.enrollment import register
             try:

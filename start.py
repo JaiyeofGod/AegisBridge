@@ -34,7 +34,7 @@ def initialize(path):
     content = "".join(f"{prefix}_{name}={secrets.token_hex(32)}\n" for name in names)
     if path == LIVE:
         content += "LIVE_FEEDS=false\nLIVE_WAZUH=false\nLIVE_INDEXER=\nLIVE_READER=\nLIVE_PASSWORD=\n"
-        content += "LIVE_FINDINGS=false\nLIVE_MANAGER=\nLIVE_MANAGER_USER=\nLIVE_MANAGER_PASSWORD=\n"
+        content += "LIVE_FINDINGS=false\nLIVE_MONITORING=false\nLIVE_MANAGER=\nLIVE_MANAGER_USER=\nLIVE_MANAGER_PASSWORD=\n"
     try:
         private_write(path, content)
     except FileExistsError:

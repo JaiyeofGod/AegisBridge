@@ -43,9 +43,55 @@ def endpoint(value: str) -> str:
     return value.rstrip("/")
 
 
+def fetch_monitoring(client: httpx.Client, *, limit: int) -> tuple[list, bool]:
+    """Latest recent dashboard snapshot per agent, using the indexer reader."""
+    if not 1 <= limit <= 1000:
+        raise ValueError("Invalid agent limit.")
+    settings = get_settings()
+    base = endpoint(settings.wazuh_indexer_url or "")
+    response = client.post(
+        base + "/wazuh-monitoring-*/_search",
+        auth=(settings.wazuh_username or "", settings.wazuh_password or ""),
+        json={
+            "size": 0,
+            "query": {"bool": {
+                "filter": [{"range": {"timestamp": {"gte": "now-30m", "lte": "now"}}}],
+                "must_not": [{"term": {"id": "000"}}],
+            }},
+            "aggs": {"agents": {
+                "composite": {"size": limit + 1, "sources": [{"id": {"terms": {"field": "id"}}}]},
+                "aggs": {"latest": {"top_hits": {
+                    "size": 1, "sort": [{"timestamp": "desc"}],
+                    "_source": ["id", "name", "status", "lastKeepAlive", "os.name", "os.version", "timestamp"],
+                }}},
+            }},
+        },
+    )
+    buckets = response.raise_for_status().json()["aggregations"]["agents"]["buckets"]
+    if not isinstance(buckets, list) or len(buckets) > limit + 1:
+        raise ValueError("Unexpected agent buckets.")
+    rows = []
+    ids = set()
+    for bucket in buckets[:limit]:
+        row = bucket["latest"]["hits"]["hits"][0]["_source"]
+        agent_id = row["id"]
+        if (not isinstance(agent_id, str) or not agent_id.isdigit()
+                or agent_id == "000" or agent_id != bucket["key"]["id"] or agent_id in ids):
+            raise ValueError("Unexpected agent identity.")
+        ids.add(agent_id)
+        stamp = datetime.fromisoformat(row["timestamp"])
+        now = datetime.now(UTC)
+        if not stamp.tzinfo or not now - timedelta(minutes=30, seconds=30) <= stamp <= now:
+            raise ValueError("Agent snapshot is stale or has an invalid timestamp.")
+        rows.append(row)
+    return rows, len(buckets) > limit
+
+
 def fetch(client: httpx.Client, kind: str, *, limit: int = 1000) -> tuple[list, bool]:
     settings = get_settings()
     if kind == "agents":
+        if os.getenv("LOCAL_MONITORING") == "true":
+            return fetch_monitoring(client, limit=limit)
         base = endpoint(os.environ["LOCAL_MANAGER"])
         login = client.post(
             base + "/security/user/authenticate",
@@ -60,6 +106,8 @@ def fetch(client: httpx.Client, kind: str, *, limit: int = 1000) -> tuple[list, 
         data = response.raise_for_status().json()["data"]
         items = data["affected_items"]
         return items, data["total_affected_items"] > len(items)
+    if kind != "findings":
+        raise ValueError("Unknown Wazuh source.")
     base = endpoint(settings.wazuh_indexer_url or "")
     response = client.post(
         base + "/wazuh-states-vulnerabilities*/_search",
@@ -113,6 +161,9 @@ def synchronize(kind: str) -> None:
             elif rows:
                 run.inserted_count = add_findings(db, org.id, parse_report(json.dumps(rows)))
         run.status = "partial" if truncated else "completed"
+        if kind == "agents" and os.getenv("LOCAL_MONITORING") == "true" and not rows:
+            run.status = "skipped"
+            run.summary = "No recent agent snapshots"
         run.received_count = len(rows)
     except Exception:
         logger.warning(
@@ -149,7 +200,9 @@ def check_connection() -> bool:
                 raise ValueError("Unexpected response")
 
     checks = [("Alert index", alerts)]
-    if os.getenv("LOCAL_MANAGER"):
+    if os.getenv("LOCAL_MONITORING") == "true":
+        checks.append(("Recent agent monitoring snapshots", lambda: probe("agents")))
+    elif os.getenv("LOCAL_MANAGER"):
         checks.append(("Manager agents", lambda: probe("agents")))
     if os.getenv("LOCAL_FINDINGS") == "true":
         checks.append(("Vulnerability index", lambda: probe("findings")))

@@ -34,7 +34,7 @@ class Report(BaseModel):
 def submit(body: Report, session: DbSession, principal: RequireCsrf) -> dict[str, int]:
     try:
         rows = parse_report(body.content)
-    except csv.Error, ValueError, RecursionError:
+    except (csv.Error, ValueError, RecursionError):
         raise ApiError(
             422, "invalid_report", "Check the hostnames, CVEs and report format."
         ) from None
@@ -75,7 +75,7 @@ def status(session: DbSession) -> dict[str, str | bool]:
             else:
                 state = f"Wazuh poll {latest.status}"
         for kind, enabled in (
-            ("agents", os.getenv("LOCAL_MANAGER")),
+            ("agents", os.getenv("LOCAL_MANAGER") or os.getenv("LOCAL_MONITORING") == "true"),
             ("findings", os.getenv("LOCAL_FINDINGS") == "true"),
         ):
             if enabled:

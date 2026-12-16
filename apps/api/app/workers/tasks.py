@@ -129,7 +129,7 @@ def local_inventory_task(source: str) -> None:
         or not settings.wazuh_enabled
     ):
         return
-    if (source == "agents" and os.getenv("LOCAL_MANAGER")) or (
+    if (source == "agents" and (os.getenv("LOCAL_MANAGER") or os.getenv("LOCAL_MONITORING") == "true")) or (
         source == "findings" and os.getenv("LOCAL_FINDINGS") == "true"
     ):
         from app.services.local_wazuh import synchronize

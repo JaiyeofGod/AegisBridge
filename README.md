@@ -86,6 +86,19 @@ This requires explicit administrator approval, refuses existing agent identities
 
 Manager API credential hardening, multi-host networking and broader telemetry validation remain separate steps. Do not open enrollment ports or install a monitoring agent on someone else's endpoint. See the [dedicated lab runbook](docs/lab/LENOVO_WAZUH_SETUP.md) for the version-pinned manual checkpoint.
 
+## Enable managed inventory and vulnerability synchronization
+
+After connecting the managed Wazuh indexer, stop Live and opt in to both read-only polls:
+
+```sh
+python3 start.py stop --mode live
+python3 -m deploy.local.wazuh enable-sync
+python3 start.py --mode live
+python3 start.py check-wazuh --mode live
+```
+
+This preserves credentials, volumes and existing agents. Every five minutes the worker reads the newest Wazuh dashboard monitoring snapshot per agent (within 30 minutes) and vulnerability CVEs via the existing indexer reader. The dashboard must be running and successfully publishing monitoring data; the vulnerability scanner must have populated its index. No manager API credential, Docker socket, new listener or external CVE query is added. An empty or missing monitoring index cannot establish a fresh agent status; existing inventory is retained. Missing vulnerability rows never close findings. Polls are capped at 1,000 unique agents and 1,000 vulnerability documents; partial results are marked partial. For unavailable sources inspect the local Wazuh services; do not delete volumes.
+
 ## Optional local Wazuh monitoring
 
 Use an existing self-hosted Wazuh deployment and enroll devices with its manager. The launcher does not install an agent or Wazuh server. Use unique agent names. The inventory matches lowercase names to hostnames. Use the same names for manual imports.

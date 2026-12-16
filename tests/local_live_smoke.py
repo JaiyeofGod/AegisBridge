@@ -7,7 +7,7 @@ import json
 import os
 import secrets
 import sys
-from datetime import datetime
+from datetime import UTC, datetime
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -166,6 +166,15 @@ def mock(request):
                 }
             },
         )
+    if "wazuh-monitoring-" in request.url.path:
+        body = json.loads(request.content)
+        assert body["aggs"]["agents"]["composite"]["size"] >= 2
+        return httpx.Response(200, json={"aggregations": {"agents": {"buckets": [
+            {"key": {"id": "001"}, "latest": {"hits": {"hits": [{"_source": {
+                "id": "001", "name": "device", "status": "disconnected",
+                "os": {"name": "macOS"}, "timestamp": datetime.now(UTC).isoformat()
+            }}]}}}
+        ]}}})
     if "wazuh-alerts" in request.url.path:
         assert json.loads(request.content)["size"] == 1
         return httpx.Response(200, json={"hits": {"total": 0, "hits": []}})
@@ -215,4 +224,46 @@ with SessionLocal() as db:
     d = db.scalars(select(Asset).where(Asset.hostname == "device")).one()
     assert d.telemetry_status == "active" and d.platform == "macOS"
     assert len(db.scalars(select(AssetVulnerability)).all()) == 3
-print("Manager auth, agent status, indexer CVEs and reimport passed.")
+with (
+    patch.object(local_wazuh, "get_settings", return_value=settings),
+    patch.object(httpx, "Client", fake_client),
+    patch.dict(os.environ, {"LOCAL_MONITORING": "true", "LOCAL_FINDINGS": "true"}),
+):
+    assert local_wazuh.check_connection()
+    def two_snapshots(request):
+        response = mock(request)
+        payload = response.json()
+        buckets = payload["aggregations"]["agents"]["buckets"]
+        duplicate = json.loads(json.dumps(buckets[0]))
+        duplicate["key"]["id"] = "002"
+        duplicate["latest"]["hits"]["hits"][0]["_source"]["id"] = "002"
+        buckets.append(duplicate)
+        return httpx.Response(200, json=payload)
+
+    with real_client(transport=httpx.MockTransport(two_snapshots)) as source:
+        rows, partial = local_wazuh.fetch_monitoring(source, limit=1)
+        assert len(rows) == 1 and partial
+
+    def stale_snapshot(request):
+        payload = mock(request).json()
+        row = payload["aggregations"]["agents"]["buckets"][0]["latest"]["hits"]["hits"][0]["_source"]
+        row["timestamp"] = "2000-01-01T00:00:00+00:00"
+        return httpx.Response(200, json=payload)
+
+    with real_client(transport=httpx.MockTransport(stale_snapshot)) as source:
+        try:
+            local_wazuh.fetch_monitoring(source, limit=1)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Stale monitoring snapshot accepted")
+    local_wazuh.synchronize("agents")
+    with SessionLocal() as db:
+        assert db.scalars(select(Asset).where(Asset.hostname == "device")).one().telemetry_status == "disconnected"
+    with patch.object(local_wazuh, "fetch", return_value=([], False)):
+        local_wazuh.synchronize("agents")
+        assert not local_wazuh.check_connection()
+    with SessionLocal() as db:
+        assert db.scalars(select(Asset).where(Asset.hostname == "device")).one().telemetry_status == "disconnected"
+        assert db.scalars(select(IntegrationSyncRun).where(IntegrationSyncRun.status == "skipped")).one().summary == "No recent agent snapshots"
+print("Manager auth, agent status, monitoring snapshots, empty-source handling, indexer CVEs and reimport passed.")
