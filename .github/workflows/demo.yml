@@ -1,0 +1,27 @@
+name: Local installation
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - start.py
+      - deploy/local/**
+      - .github/workflows/demo.yml
+  pull_request:
+    paths:
+      - start.py
+      - deploy/local/**
+      - .github/workflows/demo.yml
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 start.py
+      - run: python3 deploy/local/smoke.py
+      - if: failure()
+        run: python3 start.py status
+      - if: always()
+        run: python3 start.py stop

@@ -34,5 +34,7 @@ WAZUH_VERIFY_TLS=true
 }
 
 docker compose --env-file .env.selfhosted -f compose.selfhosted.yaml up -d --build
+if ($LASTEXITCODE -ne 0) { throw "Self-hosted startup failed." }
 docker compose --env-file .env.selfhosted -f compose.selfhosted.yaml ps
+if ($LASTEXITCODE -ne 0) { throw "Self-hosted status check failed." }
 Write-Host "AegisBridge self-hosted stack is starting at http://localhost:8080"

@@ -54,7 +54,7 @@ Do not store bootstrap credentials in the compose file. Run a one-off API contai
 docker compose --env-file .env.selfhosted -f compose.selfhosted.yaml run --rm \
   -e BOOTSTRAP_ADMIN_EMAIL=operator@example.com \
   -e BOOTSTRAP_ADMIN_PASSWORD='replace-with-a-unique-password' \
-  api uv run --project apps/api python -m app.bootstrap
+  api /app/apps/api/.venv/bin/python -m app.bootstrap
 ```
 
 Then sign in through the web UI.
@@ -127,3 +127,7 @@ lab management ports to the public Internet.
 
 `compose.coolify.yaml`, Render deployment files, and Cloudflare R2 support are kept as
 optional deployment targets. They are not required for self-hosted use.
+
+### Local isolation and acceptance
+
+The legacy self-hosted preview now places backend services on an internal Docker network. Only the web service is published to loopback and joins a separate browser network. External feeds and externally hosted Wazuh are not available through that default isolated network. The newer managed local Wazuh integration is tracked separately. This preview still needs real-device acceptance before merge; the CI smoke uses disposable credentials and volumes only.

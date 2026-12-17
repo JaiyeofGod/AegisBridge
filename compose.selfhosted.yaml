@@ -90,7 +90,7 @@ services:
       dockerfile: apps/api/Dockerfile
     image: aegisbridge-api:selfhosted
     command:
-      ["uv", "run", "--project", "apps/api", "alembic", "upgrade", "head"]
+      ["/app/apps/api/.venv/bin/alembic", "upgrade", "head"]
     environment:
       <<: *backend-environment
     depends_on:
@@ -105,11 +105,7 @@ services:
     image: aegisbridge-api:selfhosted
     command:
       [
-        "uv",
-        "run",
-        "--project",
-        "apps/api",
-        "uvicorn",
+        "/app/apps/api/.venv/bin/uvicorn",
         "app.main:app",
         "--host",
         "0.0.0.0",
@@ -120,8 +116,6 @@ services:
       <<: *backend-environment
     expose:
       - "8000"
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -152,11 +146,7 @@ services:
     image: aegisbridge-api:selfhosted
     command:
       [
-        "uv",
-        "run",
-        "--project",
-        "apps/api",
-        "celery",
+        "/app/apps/api/.venv/bin/celery",
         "-A",
         "app.workers.celery_app:celery_app",
         "worker",
@@ -167,8 +157,6 @@ services:
       ]
     environment:
       <<: *backend-environment
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -187,11 +175,7 @@ services:
     image: aegisbridge-api:selfhosted
     command:
       [
-        "uv",
-        "run",
-        "--project",
-        "apps/api",
-        "celery",
+        "/app/apps/api/.venv/bin/celery",
         "-A",
         "app.workers.celery_app:celery_app",
         "beat",
@@ -222,6 +206,7 @@ services:
     environment:
       AEGIS_API_UPSTREAM: http://api:8000
       AEGIS_WEB_HSTS: "0"
+    networks: [default, browser]
     ports:
       - "127.0.0.1:${AEGIS_WEB_PORT:-8080}:80"
     depends_on:
@@ -234,6 +219,11 @@ services:
       retries: 5
       start_period: 10s
     restart: unless-stopped
+
+networks:
+  default:
+    internal: true
+  browser: {}
 
 volumes:
   aegis_postgres_data:

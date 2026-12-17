@@ -1,0 +1,24 @@
+name: Self-hosted preview checks
+on:
+  push:
+    branches: [refactor/local-first-self-hosted]
+  pull_request:
+    branches: [main]
+    paths:
+      - compose.selfhosted.yaml
+      - scripts/setup-selfhosted.*
+      - apps/api/**
+      - apps/web/**
+      - deploy/local/selfhosted_smoke.py
+      - .github/workflows/selfhosted.yml
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      AEGIS_DISPOSABLE_CI: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 deploy/local/selfhosted_smoke.py

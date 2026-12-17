@@ -37,12 +37,6 @@ server {
         proxy_set_header X-Real-IP \$remote_addr;
     }
 
-    location /assets/ {
-        include /etc/nginx/aegis-security-headers.conf;
-        add_header Cache-Control "public, max-age=31536000, immutable" always;
-        try_files \$uri =404;
-    }
-
     location = /index.html {
         include /etc/nginx/aegis-security-headers.conf;
         add_header Cache-Control "no-cache" always;
@@ -50,7 +44,8 @@ server {
 
     location / {
         include /etc/nginx/aegis-security-headers.conf;
-        try_files \$uri \$uri/ /index.html;
+        # Inventory routes share /assets with Vite bundles. Existing files win.
+        try_files \$uri /index.html;
     }
 }
 EOF
