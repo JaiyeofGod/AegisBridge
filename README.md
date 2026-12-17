@@ -1,5 +1,7 @@
 # AegisBridge
 
+**Product roadmap:** [12-phase roadmap](ROADMAP.md) · [Local-only decision](docs/decisions/ADR-022-local-only-distribution.md) · [Current status](PROJECT_STATUS.md). AegisBridge's target is an offline installable app for personal, research and organizational use, with an easy native installation experience (Windows/macOS/Linux), no cloud accounts or runtime dependencies. The commands below describe the current source-based preview, not the finished offline installer. Initial downloads and legacy optional public feeds are gaps to eliminate before release. Real monitoring stays local; use only authorized LAN devices.
+
 AegisBridge helps security teams track assets, investigate alerts, prioritize vulnerabilities and collect evidence for audits. It brings security operations and governance, risk and compliance (GRC) into one workspace. A separate cyber range catalog maps lab systems and their relationships.
 
 ## Run locally
@@ -48,7 +50,7 @@ python3 -m deploy.local.wazuh start
 python3 -m deploy.local.wazuh status
 ```
 
-The first preparation downloads the pinned upstream Docker configuration and images, generates local credentials and certificates, and keeps everything under your private home directory, outside the AegisBridge repository. The resource check requires four Docker CPUs, 8 GiB Docker RAM, 50 GiB free host storage, and the indexer kernel limit. Docker Desktop also needs enough space in its disk image. Prefer the dedicated lab host, not a memory-constrained laptop. Wazuh's own software and vulnerability updates require outbound connections. Only the agent telemetry listener and dashboard bind to loopback; manager API and enrollment ports are not published. The manager's automatic enrollment is disabled. Do not expose the dashboard or any manager port to LAN or internet. This is a preview, not a hardened production Wazuh deployment; the manager API built-in accounts require separate review before any broader access.
+The first preparation downloads the pinned upstream Docker configuration and images, generates local credentials and certificates, and keeps everything under your private home directory, outside the AegisBridge repository. The resource check requires four Docker CPUs, 8 GiB Docker RAM, 50 GiB free host storage, and the indexer kernel limit. Docker Desktop also needs enough space in its disk image. Prefer the dedicated lab host, not a memory-constrained laptop. The current Wazuh software and vulnerability update paths require outbound connections; the offline release must replace these with supported verified local artifacts or explicitly report unavailable/stale coverage. Only the agent telemetry listener and dashboard bind to loopback; manager API and enrollment ports are not published. The manager's automatic enrollment is disabled. Do not expose the dashboard or any manager port to LAN or internet. This is a preview, not a hardened production Wazuh deployment; the manager API built-in accounts require separate review before any broader access.
 
 After initializing Live once, stop it without removing volumes. Connect the managed read-only indexer and restart Live:
 
@@ -159,12 +161,12 @@ Each five-minute poll handles up to 500 recent alerts, the first 1,000 agents an
 
 ## Optional public CVE updates
 
-Live starts with an internal backend network. Enabling Wazuh or setting `LIVE_FEEDS=true` allows outbound networking. Only enable feeds if you permit external CVE queries. The existing daily worker uses NVD, CISA KEV and FIRST EPSS at 06:00 UTC. Queries can disclose tracked CVE IDs. Leave feeds disabled to use local records alone. Stop and restart Live after changing these settings.
+**Legacy preview capability; not supported under the new release policy.** Leave `LIVE_FEEDS` disabled. The current worker can query external services when enabled, potentially disclosing tracked CVE IDs. Offline verified snapshot imports are planned; test WAN-denied operation before claiming release readiness. Use managed local Wazuh only; verify local network configuration.
 
 ## Other installation options
 
-- [Desktop preview](desktop/README.md) for an existing hosted service. Package manager releases are pending.
-- [Production deployment with Coolify](docs/deployment/COOLIFY_DEPLOYMENT.md) for a shared server.
+- [Desktop preview](desktop/README.md) is historical; native local application packages are pending. Do not configure a hosted service.
+- [Historical Coolify deployment](docs/deployment/COOLIFY_DEPLOYMENT.md) is archived; do not use as a supported release path.
 
 ## Verify an installation
 

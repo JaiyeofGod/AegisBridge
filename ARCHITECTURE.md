@@ -2,14 +2,19 @@
 
 **Document version:** 1.0  
 **Date:** October 20, 2026  
-**Status:** Phase 0 baseline  
+**Status:** local-only architecture revision; implementation preview  
 **Authority:** `MASTER_REQUIREMENTS.md` (product/security); this document summarizes architecture for implementation.
+
+
+> **Current product policy (2026-12-17):** [ADR-022](docs/decisions/ADR-022-local-only-distribution.md) and [ROADMAP.md](ROADMAP.md) supersede any earlier cloud hosting, external runtime feed, public demo or outbound lab-bridge plan. Those paths are historical/legacy, not supported release instructions. Offline-native distribution is a target, not yet shipped.
+
+The installed runtime must operate with WAN denied; new app installer/wizard, offline artifact store and native packaging are planned. See HOSTING_AND_DEPLOYMENT.md.
 
 ---
 
 ## 1. Purpose
 
-AegisBridge is a browser-based enterprise cybersecurity / SOC / GRC platform connected to a separate, isolated cyber range. It is not a native desktop app and not a second SIEM.
+AegisBridge is a browser-based enterprise cybersecurity / SOC / GRC platform connected to a separate, isolated cyber range. The shared web architecture is packaged by a native application installer/launcher; it is not a second SIEM.
 
 Two components:
 
@@ -26,10 +31,9 @@ Two components:
 | 2 Application / Control | FastAPI REST API, authorization, business logic |
 | 3 Security Program Data | PostgreSQL structured records |
 | 4 Asynchronous Processing | Celery + Redis-compatible queue |
-| 5 Integration and Intelligence | NVD, EPSS, KEV, ATT&CK, OSV, lab sync |
+| 5 Integration and Intelligence | verified offline intelligence imports and local LAN telemetry |
 | 6 Telemetry and Security Operations | Wazuh / Suricata retain raw events |
 
-The first public deployment is a managed HTTPS frontend, a managed HTTPS API, managed PostgreSQL, a private Redis-compatible broker, and a private R2 bucket. Celery runs as one worker and one Beat scheduler. The Lenovo cyber range is not on that public path. See `docs/deployment/PRODUCTION_CHECKLIST.md`.
 | 7 Cyber Range | Isolated lab systems generating authentic telemetry |
 
 ---
@@ -48,25 +52,24 @@ FastAPI Application API
   +------------------+------------------+
   |                  |                  |
 PostgreSQL       Job Queue         Object Storage
-                 / Redis             / R2 (prod)
-                                     / SeaweedFS S3 (local)
+                 / Redis             / SeaweedFS S3 (local)
   |
 Background Workers / Scheduled Jobs
   |
-External Intelligence + Lab Connector (outbound from lab)
+Verified offline intelligence imports + authorized local LAN sensors
 ```
 
-Tracked CVE intelligence refreshes once a day at 06:00 UTC. Celery Beat enqueues one task, the Celery worker executes it, and Valkey is the broker. The worker reads tracked CVEs, calls NVD once per CVE, downloads the CISA KEV catalog once, and requests FIRST EPSS in batches of at most 100. Results are written to the CVE tables. The run row in `intelligence_sync_runs` is the system record. A Valkey lock with a TTL prevents overlapping runs. The manual refresh endpoint remains for one vulnerability. This job does not change remediation, asset context, or `action_decision`, and it does not produce a combined score.
+**Legacy implementation pending migration (not supported in offline release):** tracked CVE intelligence refreshes once a day at 06:00 UTC. Celery Beat enqueues one task, the Celery worker executes it, and Valkey is the broker. The worker reads tracked CVEs, calls NVD once per CVE, downloads the CISA KEV catalog once, and requests FIRST EPSS in batches of at most 100. Results are written to the CVE tables. The run row in `intelligence_sync_runs` is the system record. A Valkey lock with a TTL prevents overlapping runs. The manual refresh endpoint remains for one vulnerability. This job does not change remediation, asset context, or `action_decision`, and it does not produce a combined score.
 
-ThreatFox and URLhaus indicators refresh every 6 hours, at 00:15, 06:15, 12:15, and 18:15 UTC. The task is `intelligence.sync_threat_intelligence_iocs`. It calls only the official abuse.ch endpoints, with the server `ABUSECH_AUTH_KEY` in the `Auth-Key` header. Each run keeps at most 500 indicators per source (`THREAT_INTEL_IOC_LIMIT`, hard cap 1000). ThreatFox asks for 1 day (`THREATFOX_DAYS`, clamped to 1–7). The same indicator from both sources stays as two rows. A failed source keeps its previous rows. Feed text is untrusted. A listed indicator is not a compromise, an ATT&CK mapping, or a block decision, and there is no aggregate IOC score. Historical rows are not deleted. The vulnerability job and its lock are unchanged.
+**Legacy online ingestion pending offline import migration:** ThreatFox and URLhaus indicators refresh every 6 hours, at 00:15, 06:15, 12:15, and 18:15 UTC. The task is `intelligence.sync_threat_intelligence_iocs`. It calls only the official abuse.ch endpoints, with the server `ABUSECH_AUTH_KEY` in the `Auth-Key` header. Each run keeps at most 500 indicators per source (`THREAT_INTEL_IOC_LIMIT`, hard cap 1000). ThreatFox asks for 1 day (`THREATFOX_DAYS`, clamped to 1–7). The same indicator from both sources stays as two rows. A failed source keeps its previous rows. Feed text is untrusted. A listed indicator is not a compromise, an ATT&CK mapping, or a block decision, and there is no aggregate IOC score. Historical rows are not deleted. The vulnerability job and its lock are unchanged.
 
 API readiness does not require the worker or Beat. Redis/Valkey stays an optional health check.
 
 MITRE ATT&CK Enterprise is loaded from a pinned STIX 2.1 bundle for release 20.0. Ingestion is a manual command, not a daily Beat job. The catalog stores tactics, techniques, sub-techniques, and tactic membership. Read APIs use `threat_intel.read`. Existing detection and indicator rows keep their string technique ids.
 
-Wazuh remains the SIEM. When `WAZUH_ENABLED` is set, Celery polls the Wazuh indexer every five minutes for a 15-minute lookback and stores selected alert metadata on the existing `alert_references` table. The manager API, raw events, agents, and active response are not part of this path. Credentials stay in server settings. The integration does nothing until that configuration is present. The Lenovo single-node stack is specified in `docs/lab/LENOVO_WAZUH_SETUP.md` and is not deployed. A future Lenovo lab bridge is outbound-only; the hosted API does not open a path into the lab.
+Wazuh remains the SIEM. When `WAZUH_ENABLED` is set, Celery polls the Wazuh indexer every five minutes for a 15-minute lookback and stores selected alert metadata on the existing `alert_references` table. The manager API, raw events, agents, and active response are not part of this path. Credentials stay in server settings. The integration does nothing until that configuration is present. Managed Wazuh and Linux/Windows endpoint telemetry have been demonstrated on the local Lenovo lab; latest real-device acceptance remains pending. No hosted bridge.
 
-Research datasets are versioned artifacts, not live feeds. The first approved source is the public Hugging Face dataset `phreshphish/phreshphish` (`DS-0006`). A manual command resolves that catalog id, pins the source commit, checks the declared size, and refuses the download when it exceeds `DATASET_MAX_DOWNLOAD_BYTES` (default 512 MiB). A download that fits the cap is hashed, validated as Parquet, profiled with a row cap, and stored through the private object-storage interface. PostgreSQL keeps the revision, SHA-256, and profile. It does not keep raw rows. Ingestion has no Beat schedule. Callers cannot supply a download URL.
+Research datasets are versioned artifacts, not live feeds. The following describes legacy acquisition; release processing imports locally acquired verified files without egress. The first approved source is the public Hugging Face dataset `phreshphish/phreshphish` (`DS-0006`). A manual command resolves that catalog id, pins the source commit, checks the declared size, and refuses the download when it exceeds `DATASET_MAX_DOWNLOAD_BYTES` (default 512 MiB). A download that fits the cap is hashed, validated as Parquet, profiled with a row cap, and stored through the private object-storage interface. PostgreSQL keeps the revision, SHA-256, and profile. It does not keep raw rows. Ingestion has no Beat schedule. Callers cannot supply a download URL.
 
 The full PhreshPhish artifact is about 36.6 GB, so it is not stored. `python -m app.datasets derive DS-0006 --profile phreshphish-url-baseline-v1` builds a separate derived version from the pinned revision `eca603e0ecd4f698f8d4d226c088659e72681239`. It reads only the `url` and `label` column chunks, samples 1,000 training rows from the official train split and 200 test rows (100 benign and 100 phish) from the official test split, and stores `train.parquet`, `test.parquet`, and a manifest. The derivation transfer cap is `DATASET_DERIVATION_MAX_DOWNLOAD_BYTES` (default 256 MiB). The catalog row stays `not_downloaded` because the full source was not ingested.
 
@@ -80,7 +83,7 @@ The full PhreshPhish artifact is about 36.6 GB, so it is not stored. `python -m 
 |---|---|---|
 | PostgreSQL | Assets, risks, controls, evidence metadata, vulns, detections, incidents, audit, integration snapshots, selected Wazuh alert metadata | Massive raw SIEM telemetry |
 | Wazuh | Raw security events / telemetry authority | AegisBridge business workflows |
-| Cloudflare R2 (hosted) / SeaweedFS S3 (local) | Evidence files, reports, screenshots, ingested research-dataset artifacts | Primary relational state, dataset credentials |
+| SeaweedFS S3 (local) | Evidence files, reports, screenshots, ingested research-dataset artifacts | Primary relational state, dataset credentials |
 | Local disk / lab | Temporary dataset downloads, PCAPs, VM disks | Permanent dataset copies, public demo content |
 
 ---
@@ -92,9 +95,9 @@ The full PhreshPhish artifact is about 36.6 GB, so it is not stored. `python -m 
 | Frontend | React 19.3, TypeScript, Vite 8, React Router, TanStack Query/Table, Tailwind, shadcn/ui, Recharts, Zod |
 | Backend | Python 3.14.x, FastAPI, Pydantic 2, SQLAlchemy 2, Alembic, HTTPX, Celery, psycopg, PyArrow, NumPy |
 | Database | PostgreSQL 18 |
-| Queue/cache | Redis-compatible (Render Key Value / Valkey hosted; Compose locally) |
-| Object storage | R2 hosted; SeaweedFS `weed mini` S3 locally (ADR-021) |
-| Hosting | Render (static web, API, worker, cron, Postgres, KV) |
+| Queue/cache | Redis-compatible (local Valkey / Compose) |
+| Object storage | SeaweedFS `weed mini` S3 locally (ADR-021) |
+| Hosting | local native installer/launcher with private services |
 | CI/CD | GitHub Actions |
 | Frontend PM | pnpm |
 | Python tooling | uv |
@@ -145,7 +148,7 @@ Details: `SECURITY_REQUIREMENTS.md`, ADR set.
 
 Every external client: timeouts, retries with jitter, rate-limit handling, schema validation, provenance timestamps, health status, idempotent upserts. External outages must not take down the core app.
 
-Lab connectivity is **outbound-only** via Aegis Lab Bridge (ADR-012). Never expose Wazuh 55000, dashboards, RDP, or SSH publicly.
+Lab and household connectivity is restricted to explicitly authorized local LAN peers; no cloud bridge. Never expose Wazuh 55000, dashboards, RDP, or SSH publicly.
 
 ---
 
@@ -155,8 +158,8 @@ Lab connectivity is **outbound-only** via Aegis Lab Bridge (ADR-012). Never expo
 |---|---|
 | Local development | Mac + Compose infra; host-run API/web early |
 | Automated test | Ephemeral CI services |
-| Staging | Separate Render + R2 staging |
-| Production / portfolio demo | Render + sanitized synthetic data + Demo Mode |
+| Staging | separate local disposable staging |
+| Local Live and offline Demo | isolated real and synthetic workspaces |
 | Cyber range | Private Lenovo VMs — not public production |
 
 ---

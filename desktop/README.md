@@ -1,5 +1,7 @@
 # AegisBridge desktop preview
 
+> **Historical preview — superseded by [ADR-022](../docs/decisions/ADR-022-local-only-distribution.md).** This document describes a legacy hosted-service workflow, not a supported release deployment path. Do not execute the hosted setup. The current native offline installer and local release acceptance requirements are in [ROADMAP.md](../ROADMAP.md).
+
 The Tauri client opens an existing AegisBridge web deployment in a native window. It requires network access and an account on that server. It does not install a server, collect endpoint data or grant the hosted page native commands.
 
 ## Build installers

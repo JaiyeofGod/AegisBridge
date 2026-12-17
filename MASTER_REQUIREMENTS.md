@@ -2,16 +2,21 @@
 
 ## Master Requirements, Architecture, Dataset, Hosting, Cyber-Range, and Development Specification
 
-**Document version:** 2.0  
+**Document version:** 3.0 (local-only revision, December 17, 2026)  
 **Planning baseline:** October 19, 2026  
 **Project type:** Enterprise Cybersecurity / SOC / GRC / Vulnerability Management / Detection Engineering / Incident Response / DevSecOps portfolio environment  
 **Primary development workstation:** macOS + Cursor IDE  
 **Primary cyber-range host:** Lenovo workstation/laptop (target 16–32 GB RAM, high-core-count CPU; exact hardware to be verified)  
-**Public application hosting:** Render  
-**Object/evidence storage:** Cloudflare R2  
+**Application hosting:** user's own local computer/VM; authorized local LAN endpoints only  
+**Object/evidence storage:** private local SeaweedFS S3-compatible storage  
 **Source control and CI/CD:** GitHub + GitHub Actions
 
 > **Purpose of this document:** This is the authoritative engineering and security plan for AegisBridge. Cursor should treat it as the design baseline and should not make major architectural changes without recording an Architecture Decision Record (ADR).
+
+
+> **Current product policy (2026-12-17):** [ADR-022](docs/decisions/ADR-022-local-only-distribution.md) and [ROADMAP.md](ROADMAP.md) supersede any earlier cloud hosting, external runtime feed, public demo or outbound lab-bridge plan. Those paths are historical/legacy, not supported release instructions. Offline-native distribution is a target, not yet shipped.
+
+No runtime cloud dependency or WAN data transfer is permitted. Prior design records remain in git history; the original domain requirements and quantitative acceptance targets remain applicable. The current 12-phase sequence is normative in ROADMAP.md.
 
 ---
 
@@ -19,7 +24,7 @@
 
 ## 1. Executive Decision
 
-AegisBridge will be built as a **browser-based enterprise cybersecurity platform** connected to a separate, isolated **cyber range**. It will not be a native desktop application in its primary form. A web application provides cross-platform access from macOS, Windows, and Linux while allowing one codebase, a proper API architecture, role-based access control, centralized data, and professional deployment practices.
+AegisBridge is a **locally installed security operations and governance platform** for households, researchers and organizations, with an optional isolated cyber range. A native application installer and launcher wrap the shared browser-based UI/API on Windows, macOS and Linux. Central services run on one local computer or VM; authorized LAN devices may report locally. No cloud account, public service, relay, telemetry, subscription or Internet dependency is allowed for installed operation. Household visibility uses supported router data or an authorized local sensor; it does not promise visibility into arbitrary encrypted or switched traffic.
 
 The solution has two tightly integrated components:
 
@@ -378,11 +383,11 @@ FastAPI Application API
    +-----------------------------+
    |              |              |
 PostgreSQL    Job Queue      Object Storage
-               / Redis          / R2
+               / Redis          / SeaweedFS
    |
 Background Workers / Scheduled Jobs
    |
-External Intelligence + Lab Connector
+Verified offline imports + authorized LAN sensors
 ```
 
 ---
@@ -438,7 +443,7 @@ AegisBridge PostgreSQL stores:
 
 Wazuh stores/query raw security events.
 
-Cloudflare R2 stores unstructured objects such as:
+Local SeaweedFS stores unstructured objects such as:
 
 - uploaded evidence
 - generated reports
@@ -496,28 +501,17 @@ Do not begin production on PostgreSQL 19 release candidates.
 ### Queue / Cache
 
 - Redis-compatible client
-- Render Key Value in hosted environment (currently Valkey-backed for new instances)
+- Local Valkey
 
 ### Object Storage
 
-- Cloudflare R2 (S3-compatible API)
-- MinIO locally for S3-compatible development/testing
+- Local SeaweedFS (S3-compatible API)
 
 ---
 
-## 20. Why Web App Instead of Native Desktop
+## 20. Native distribution of the shared web architecture
 
-A browser-based product is the primary implementation because it:
-
-- works on Mac, Windows, and Linux;
-- centralizes data and authorization;
-- avoids separate installer/update systems;
-- better reflects enterprise security software;
-- supports cloud deployment;
-- supports local deployment through Docker;
-- allows future desktop wrapping if desired.
-
-A desktop shell using Tauri may be explored later, but it must wrap the web application rather than fork the platform architecture.
+Keep one React/FastAPI codebase and use a native launcher and platform installers (Windows MSI/EXE, macOS PKG/DMG, supported Linux packages). Ordinary users must not need Git, Python, or a terminal. Include a guided installation, local dependency/runtime provisioning, first administrator, optional monitoring, local backup/recovery, updates and data-preserving uninstall. Verify signed/checksummed complete offline bundles and explicitly request elevation or virtualization prerequisites. RustDesk is a usability reference only, not an interface or remote-access design. See ROADMAP Phase 1 and ADR-022.
 
 ---
 
@@ -592,7 +586,7 @@ The application must remain portable across:
 - Linux development
 - Kali Linux
 - Ubuntu
-- hosted Render services
+- Windows local runtime
 
 Use Docker Compose and architecture-neutral source code. Where container images are published, support `linux/amd64` and `linux/arm64` when practical.
 
@@ -640,230 +634,49 @@ A fast external SSD (1–2 TB) is highly useful for:
 
 ---
 
-## 26. Software Environments
+## 26. Software environments
 
-Maintain four application environments plus one lab environment.
-
-### Local Development
-
-Mac + Docker Compose.
-
-### Automated Test
-
-Ephemeral services used by CI and local test suites.
-
-### Staging
-
-Separate Render services/database/object bucket used to test deployments when the project reaches hosting phase.
-
-### Production / Portfolio Demo
-
-Public Render deployment with sanitized/synthetic demo data.
-
-### Cyber Range
-
-Private Lenovo-hosted VMs. Never considered public production infrastructure.
+Local development; disposable automated test; local isolated staging; local Live and separate synthetic Demo; private cyber range. Hosted GitHub Actions are allowed exclusively for disposable development fixtures and public artifact verification; never for real user data, credentials or live monitoring.
 
 ---
 
-# Part V — Hosting and Public Deployment
+# Part V — Local installation and deployment
 
-## 27. Hosting Decision
+## 27. Hosting decision
 
-Use **Render** as the primary public application hosting platform.
+Only the user's local computer or VM hosts the platform. No cloud or external accounts, relay, public app or hosted storage.
 
-Render is selected because the AegisBridge architecture maps naturally to its service types:
+## 28. Local topology
 
-- static site for React
-- web service for FastAPI
-- background worker for Celery
-- cron jobs for periodic ingestion
-- managed PostgreSQL
-- Redis-compatible Key Value
-- Blueprint infrastructure-as-code through `render.yaml`
+Loopback UI, internal container networks, local PostgreSQL, Valkey, SeaweedFS, worker/scheduler and Wazuh. Opt-in authorized LAN agent/sensor telemetry only; management ports remain private.
 
-The goal is one coherent hosting model rather than splitting every service across unrelated vendors.
+## 29. Native application installation
 
----
+Provide native verified offline bundles, wizard, desktop launcher, automatic local setup, safe updates and uninstall; see Phase 1 and HOSTING_AND_DEPLOYMENT.md.
 
-## 28. Public Hosting Topology
+## 30. Object storage decision
 
-```text
-Internet
-   |
-   v
-Render Static Site — React
-   |
-   | HTTPS
-   v
-Render Web Service — FastAPI
-   |
-   +----------------------+----------------------+
-   |                      |                      |
-Render Postgres     Render Key Value      Cloudflare R2
-   |                      |                      |
-   +--------------- Render Worker ---------------+
-                          |
-                          +--> NVD
-                          +--> EPSS
-                          +--> CISA KEV
-                          +--> ATT&CK
-                          +--> OSV
-                          +--> Lab Sync Ingestion
-```
+Private local SeaweedFS; no R2 or remote object storage.
 
----
+## 31. Local object storage
 
-## 29. Render Service Layout
+Local S3-compatible interface with least-privilege permissions, integrity metadata, retention and backup.
 
-Initial hosted resources:
+## 32. Local transport security
 
-1. `aegis-web` — Render Static Site
-2. `aegis-api` — Render Web Service
-3. `aegis-worker` — Render Background Worker
-4. `aegis-postgres` — Render Postgres 18
-5. `aegis-kv` — Render Key Value
-6. `aegis-sync-kev` — Render Cron Job
-7. `aegis-sync-epss` — Render Cron Job
-8. `aegis-sync-nvd` — Render Cron Job or queued incremental worker
+Loopback only by default; authenticated TLS for non-loopback local services, local trust roots and explicit firewall rules. No public DNS/domain requirement.
 
-ATT&CK updates should be version-aware/manual rather than silently scheduled to newest.
+## 33. Offline Demo
 
-Use one `render.yaml` Blueprint to describe deployable resources.
+Separate disposable synthetic workspace, never real logs, and no hosted demo.
 
----
+## 34. Local network integration
 
-## 30. Object Storage Decision
+Only authorized enrolled devices/sensors on a user-selected private LAN; supported router exports and explicit scope. No WAN bridge or public inbound exposure.
 
-Use **Cloudflare R2** for hosted evidence and report objects.
+## 35. Local enrollment authentication
 
-Reasons:
-
-- S3-compatible API
-- easy Python SDK compatibility
-- avoids tying file objects to container disks
-- appropriate for unstructured evidence artifacts
-- independent from web-service lifecycle
-
-Use separate buckets:
-
-```text
-aegis-prod-evidence
-aegis-stage-evidence
-```
-
-Optional later:
-
-```text
-aegis-public-reports
-```
-
----
-
-## 31. Local Object Storage
-
-Use **MinIO** in local Docker Compose to emulate the S3-compatible object-storage interface.
-
-This allows the same backend storage abstraction to target:
-
-- MinIO locally
-- Cloudflare R2 in staging/production
-
-Do not hardcode Cloudflare-specific calls throughout the application.
-
----
-
-## 32. Custom Domain and TLS
-
-Future domain pattern:
-
-```text
-app.<domain>
-api.<domain>
-```
-
-or a single-origin deployment where `/api` is proxied to the backend.
-
-Preferred production behavior:
-
-- HTTPS only
-- HSTS after stable HTTPS configuration
-- secure cookies
-- no mixed content
-- restrictive CORS
-
-A custom domain is optional until the portfolio demo is mature.
-
----
-
-## 33. Public Demo Mode
-
-The public hosted application must have a **Demo Mode**.
-
-Demo Mode rules:
-
-- seeded fictional AegisBridge data only;
-- no personal information;
-- no live credentials;
-- no raw private lab logs;
-- no destructive actions for anonymous/read-only visitors;
-- obvious label that the organization is synthetic;
-- last-lab-sync and data-source labels shown clearly.
-
-The private administrator interface remains authenticated.
-
----
-
-## 34. Local Lab to Cloud Connectivity
-
-Do **not** expose Wazuh port 55000, the Wazuh dashboard, RDP, SSH, or lab subnets directly to the public internet.
-
-Instead build an `aegis-lab-bridge` service on the Lenovo.
-
-Workflow:
-
-```text
-Local Wazuh API
-      |
-      v
-Aegis Lab Bridge
-      |
-      | outbound HTTPS only
-      v
-Hosted Aegis API /api/v1/lab-sync
-```
-
-The bridge should:
-
-- query approved local Wazuh endpoints;
-- normalize only required data;
-- remove secrets/sensitive raw fields;
-- push summaries outbound;
-- sign/authenticate sync requests;
-- retry safely;
-- record last successful sync;
-- queue when the internet is unavailable if practical.
-
-The hosted application must continue working when the lab is powered off.
-
----
-
-## 35. Lab Bridge Authentication
-
-Initial design:
-
-- dedicated integration credential
-- rotated API token stored in secrets
-- HTTPS/TLS required
-- request timestamp
-- replay resistance
-- source integration ID
-
-Advanced option:
-
-- mutual TLS (mTLS)
-
-Do not reuse a human administrator password for machine-to-machine synchronization.
+Explicit approval, specific identity and private keys, local trust validation, least privilege, revocation and audit. No silent enrollment or remote execution.
 
 ---
 
@@ -907,70 +720,35 @@ FastAPI's OpenAPI schema will document the internal API.
 
 ---
 
-## 37. Required External API — NVD CVE API 2.0
+## 37. NVD CVE API 2.0 — verified offline snapshot
 
-Use NVD vulnerability APIs for:
+Use verified, versioned locally acquired files; no automatic external API requests in the installed product. Preserve provenance, source freshness, schema validation, license compliance and error handling. Preserve published/modified dates, CVSS vectors, affected products and reference metadata.
 
-- CVE records
-- CVSS vectors/scores
-- CWE references
-- affected product/configuration data
-- reference URLs
-
-Requirements:
-
-- optional NVD API key
-- caching
-- pagination
-- incremental synchronization
-- rate-limit awareness
-- retries/backoff
-- source timestamps
-
-Do not mirror the entire NVD into the repository.
+The prior integration-specific technical details are retained in [the version 2 baseline](https://github.com/JaiyeofGod/AegisBridge/blob/90ed76fc3309b76c9defea91b46efe5304ebff11/MASTER_REQUIREMENTS.md). Its external request schedules and hosted storage are superseded.
 
 ---
 
-## 38. Required External API — FIRST EPSS
+## 38. FIRST EPSS — verified offline snapshot
 
-Use FIRST EPSS for:
+Use verified, versioned locally acquired files; no automatic external API requests in the installed product. Preserve provenance, source freshness, schema validation, license compliance and error handling. Preserve probability, percentile and score date.
 
-- exploitation probability
-- percentile
-- historical date when required
-
-For bulk daily ingestion, prefer the daily EPSS data file instead of thousands of one-by-one requests.
+The prior integration-specific technical details are retained in [the version 2 baseline](https://github.com/JaiyeofGod/AegisBridge/blob/90ed76fc3309b76c9defea91b46efe5304ebff11/MASTER_REQUIREMENTS.md). Its external request schedules and hosted storage are superseded.
 
 ---
 
-## 39. Required External Source — CISA KEV
+## 39. CISA KEV — verified offline catalog
 
-Use the CISA Known Exploited Vulnerabilities Catalog in JSON/CSV form.
+Use verified, versioned locally acquired files; no automatic external API requests in the installed product. Preserve provenance, source freshness, schema validation, license compliance and error handling. Preserve due date, required action and catalog membership; failed imports must not clear membership.
 
-Store:
-
-- CVE
-- vendor/project
-- product
-- vulnerability name
-- date added
-- due date
-- required action
-- known ransomware campaign use when provided
-
-KEV status is a separate fact, not an additive risk score.
+The prior integration-specific technical details are retained in [the version 2 baseline](https://github.com/JaiyeofGod/AegisBridge/blob/90ed76fc3309b76c9defea91b46efe5304ebff11/MASTER_REQUIREMENTS.md). Its external request schedules and hosted storage are superseded.
 
 ---
 
-## 40. Required External Source — MITRE ATT&CK
+## 40. MITRE ATT&CK — pinned local STIX bundle
 
-Use official ATT&CK STIX 2.1 content as the reproducible primary source.
+Use verified, versioned locally acquired files; no automatic external API requests in the installed product. Preserve provenance, source freshness, schema validation, license compliance and error handling. Keep tactic and technique catalogs with version and deprecated/revoked state.
 
-Optional live access:
-
-- MITRE TAXII 2.1
-
-Store imported version metadata and do not automatically overwrite mappings when a new ATT&CK release appears.
+The prior integration-specific technical details are retained in [the version 2 baseline](https://github.com/JaiyeofGod/AegisBridge/blob/90ed76fc3309b76c9defea91b46efe5304ebff11/MASTER_REQUIREMENTS.md). Its external request schedules and hosted storage are superseded.
 
 ---
 
@@ -990,69 +768,39 @@ Use Wazuh Server API for selected defensive integration such as:
 
 Default manager API is accessed over HTTPS on TCP 55000.
 
-Do not use the cloud app to directly administer a home-lab Wazuh instance over the public internet.
+Only a local integration is allowed; keep the manager API private.
 
 ---
 
-## 42. Required DevSecOps API — OSV
+## 42. OSV — verified local snapshot
 
-Use **OSV.dev API** for open-source package vulnerability intelligence when building the DevSecOps module.
+Use verified, versioned locally acquired files; no automatic external API requests in the installed product. Preserve provenance, source freshness, schema validation, license compliance and error handling. Preserve package/version, advisory identity and affected range.
 
-Use cases:
-
-- query package + version
-- batch package queries
-- retrieve OSV vulnerability records
-
-OSV complements NVD for package-centric dependency analysis.
+The prior integration-specific technical details are retained in [the version 2 baseline](https://github.com/JaiyeofGod/AegisBridge/blob/90ed76fc3309b76c9defea91b46efe5304ebff11/MASTER_REQUIREMENTS.md). Its external request schedules and hosted storage are superseded.
 
 ---
 
-## 43. Required Hosted Storage API — R2 S3 Compatibility
+## 43. Local SeaweedFS S3 storage
 
-Use the Cloudflare R2 S3-compatible API for:
+Use verified, versioned locally acquired files; no automatic external API requests in the installed product. Preserve provenance, source freshness, schema validation, license compliance and error handling. Evidence and reports use private local SeaweedFS only.
 
-- evidence upload
-- report upload
-- object retrieval
-- presigned URLs
-- metadata
-
-The application should communicate through an internal storage abstraction so local MinIO and hosted R2 use the same interface pattern.
+The prior integration-specific technical details are retained in [the version 2 baseline](https://github.com/JaiyeofGod/AegisBridge/blob/90ed76fc3309b76c9defea91b46efe5304ebff11/MASTER_REQUIREMENTS.md). Its external request schedules and hosted storage are superseded.
 
 ---
 
-## 44. Optional API — GitHub REST API
+## 44. Import local DevSecOps findings
 
-Add later to enrich the DevSecOps module with repository security information where plan permissions allow:
+Use verified, versioned locally acquired files; no automatic external API requests in the installed product. Preserve provenance, source freshness, schema validation, license compliance and error handling. Import findings from local tools or separately obtained reports.
 
-- code-scanning alerts
-- dependency alerts
-- secret-scanning alerts
-- workflow status
-
-The project must still work without GitHub security APIs.
+The prior integration-specific technical details are retained in [the version 2 baseline](https://github.com/JaiyeofGod/AegisBridge/blob/90ed76fc3309b76c9defea91b46efe5304ebff11/MASTER_REQUIREMENTS.md). Its external request schedules and hosted storage are superseded.
 
 ---
 
-## 45. Optional Threat Intelligence APIs
+## 45. Optional offline IOC snapshots
 
-Later integrations may include:
+Use verified, versioned locally acquired files; no automatic external API requests in the installed product. Preserve provenance, source freshness, schema validation, license compliance and error handling. Optional URLhaus/ThreatFox IOC files are metadata only; never retrieve malware binaries.
 
-### URLhaus
-
-Purpose: malicious URL metadata.
-
-### ThreatFox
-
-Purpose: IOC metadata.
-
-Rules:
-
-- store indicators and metadata;
-- do not automatically retrieve malware binaries;
-- record source and retrieval timestamps;
-- respect source terms/licensing.
+The prior integration-specific technical details are retained in [the version 2 baseline](https://github.com/JaiyeofGod/AegisBridge/blob/90ed76fc3309b76c9defea91b46efe5304ebff11/MASTER_REQUIREMENTS.md). Its external request schedules and hosted storage are superseded.
 
 ---
 
@@ -1078,21 +826,9 @@ An external API outage must not make the whole AegisBridge application unavailab
 
 ---
 
-## 47. Synchronization Schedule
+## 47. Synchronization schedule
 
-Suggested lab schedule:
-
-| Source | Frequency | Method |
-|---|---:|---|
-| EPSS | Daily | bulk file/API |
-| CISA KEV | Every 6 hours or daily | JSON |
-| NVD | Incremental several times/day | API 2.0 |
-| ATT&CK | Manual/version-aware | STIX/TAXII |
-| OSV | On dependency scan / scheduled | API |
-| Wazuh agent state | Every 5 min while lab is online | local bridge |
-| Wazuh selected findings | Every 5–15 min | local bridge |
-
-These are AegisBridge operational choices, not mandates from the source organizations.
+Local Wazuh agent snapshots and alerts approximately every five minutes; local vulnerability findings every 5–15 minutes or as configured. Recover safely from delays and paginate large datasets. Offline intelligence snapshots are refreshed by explicit verified imports, not background Internet calls. Report source age, last success and failures.
 
 ---
 
@@ -2168,7 +1904,7 @@ Later options:
 
 - Windows Server domain controller on compatible x86 virtualization
 - Samba AD-compatible environment
-- remote/cloud lab if local architecture creates Windows Server limitations
+- additional compatible user-owned local VM if needed
 
 Directory services will be added when IAM/detection work needs domain-level telemetry.
 
@@ -2448,7 +2184,7 @@ Initial authentication:
 - Argon2id password hashing
 - server-side session handling or carefully designed secure cookie token model
 - HTTP-only cookies
-- Secure flag in hosted environment
+- Secure flag for TLS sessions
 - SameSite policy
 - CSRF defense
 - session expiration
@@ -2458,9 +2194,9 @@ Initial authentication:
 Later:
 
 - TOTP MFA
-- optional OIDC/OAuth
+- optional local identity integration (no external provider)
 
-No public self-registration in the primary portfolio deployment.
+No public self-registration; local first-time setup only.
 
 ---
 
@@ -2508,11 +2244,11 @@ Do not serve uploaded files directly from arbitrary local web paths.
 
 ### In Transit
 
-HTTPS/TLS for hosted app and APIs.
+Authenticated TLS for non-loopback local services; loopback access only by default.
 
 ### At Rest
 
-Use managed platform encryption where provided for:
+Use local disk encryption and supported encrypted backups for:
 
 - PostgreSQL storage
 - object storage
@@ -2537,11 +2273,7 @@ with committed:
 .env.example
 ```
 
-Hosted:
-
-- Render environment variables/environment groups
-- R2 access keys in hosted secrets
-- separate secrets per environment
+Local installation: generate private per-installation secrets, enforce filesystem permissions, keep recovery keys local and separate environments.
 
 Never commit:
 
@@ -2598,13 +2330,13 @@ Create a formal threat model for the application.
 
 Trust boundaries:
 
-- public browser ↔ frontend
+- local browser/desktop ↔ frontend
 - frontend ↔ API
 - API ↔ PostgreSQL
-- API/worker ↔ R2
-- worker ↔ external intelligence
-- lab bridge ↔ hosted API
-- lab bridge ↔ Wazuh
+- API/worker ↔ local SeaweedFS
+- verified local import ↔ worker
+- authorized local sensor ↔ local API
+- authorized endpoint ↔ Wazuh
 
 Threat areas to assess:
 
@@ -2630,7 +2362,7 @@ Use STRIDE as a practical modeling aid where helpful.
 
 ## 109. Privacy and Sanitization
 
-The portfolio deployment must use:
+The offline synthetic Demo workspace must use:
 
 - fictional names or clearly synthetic identities;
 - sanitized hostnames/IPs where needed;
@@ -2638,7 +2370,7 @@ The portfolio deployment must use:
 - no real company confidential information;
 - no raw credentials;
 - no private email exports;
-- no personally identifying security logs in the public demo.
+- no personally identifying security logs in the offline synthetic Demo.
 
 ---
 
@@ -2697,7 +2429,7 @@ Pull Request
    -> optional E2E
 ```
 
-Production deployment occurs only after required checks pass.
+Local release occurs only after required checks, real-device acceptance and WAN-denied installation/operation pass. Hosted tests use disposable fixtures only.
 
 ---
 
@@ -3062,7 +2794,7 @@ Initial:
 - worker job logs
 - health endpoints
 - integration-health table
-- Render logs
+- private local service logs
 
 Advanced later:
 
@@ -3092,353 +2824,9 @@ Do not make readiness dependent on optional external intelligence feeds.
 
 ---
 
-# Part XV — Project Phases and Acceptance Gates
+# Part XV — Project phases and acceptance gates
 
-## 125. Phase 0 — Requirements Freeze
-
-Create/refine:
-
-- master requirements
-- architecture
-- data architecture
-- hosting architecture
-- ADR system
-- threat model
-- data classification
-- security requirements
-- dataset catalog
-- roadmap
-
-No feature development.
-
-**Exit gate:** contradictions are documented and architectural decisions are approved.
-
----
-
-## 126. Phase 1 — Repository Bootstrap
-
-Create:
-
-- monorepo
-- React frontend skeleton
-- FastAPI skeleton
-- PostgreSQL
-- Key Value/Redis local service
-- MinIO local object storage
-- Docker Compose
-- Alembic
-- tests
-- CI skeleton
-- health checks
-
-**Exit gate:** all local services start cleanly on the Mac.
-
----
-
-## 127. Phase 2 — Authentication and RBAC
-
-Implement:
-
-- login/logout
-- sessions
-- users
-- roles
-- permissions
-- basic audit log
-
-**Exit gate:** authorization tests prove role separation.
-
----
-
-## 128. Phase 3 — Organization and Assets
-
-Implement:
-
-- organization
-- departments
-- business processes
-- assets
-- software
-- owners
-- data classification
-
-**Exit gate:** synthetic inventory works end-to-end.
-
----
-
-## 129. Phase 4 — Risk Management
-
-Implement:
-
-- risk register
-- inherent/residual scoring
-- treatment
-- ownership
-- reviews
-- dashboard widgets
-
-**Exit gate:** at least 20 synthetic risks are tracked.
-
----
-
-## 130. Phase 5 — Framework and Control Engine
-
-Implement:
-
-- NIST CSF profile
-- selected NIST 800-53 imports
-- control mappings
-- control implementation status
-- control tests
-- evidence linkage
-
-**Exit gate:** risk -> control -> test -> evidence traceability works.
-
----
-
-## 131. Phase 6 — Policy and IAM
-
-Implement:
-
-- policy library/versioning
-- fictional identities
-- access-review workflow
-- segregation-of-duties findings
-
-**Exit gate:** a formal access-review report can be generated.
-
----
-
-## 132. Phase 7 — Vulnerability Intelligence
-
-Implement:
-
-- NVD
-- EPSS
-- CISA KEV
-- OSV
-- SSVC
-- integration-health monitoring
-
-**Exit gate:** one CVE can be enriched end-to-end with source provenance.
-
----
-
-## 133. Phase 8 — Dataset Registry
-
-Implement:
-
-- manifests
-- license/provenance UI
-- downloader architecture
-- safe sample handling
-
-Download only Smishing IMC25 initially.
-
-**Exit gate:** provenance and licensing are visible and reproducible.
-
----
-
-## 134. Phase 9 — Local Hosting Parity
-
-Implement:
-
-- production-like Docker Compose
-- local MinIO
-- reverse proxy as needed
-- environment separation
-
-**Exit gate:** local environment matches hosted service boundaries closely enough to debug deployment issues.
-
----
-
-## 135. Phase 10 — Public Hosting Foundation
-
-Create Render staging deployment:
-
-- frontend
-- API
-- worker
-- PostgreSQL
-- Key Value
-- R2 staging bucket
-
-**Exit gate:** staging deployment passes health checks, migrations, and basic auth tests.
-
----
-
-## 136. Phase 11 — Cyber Range Foundation
-
-On Lenovo, deploy:
-
-- gateway
-- Wazuh
-- Windows
-- Linux server
-
-**Exit gate:** segmentation works and agents can reach Wazuh appropriately.
-
----
-
-## 137. Phase 12 — Endpoint Telemetry
-
-Configure:
-
-- Wazuh agents
-- Sysmon
-- Windows auditing
-- Linux audit/FIM
-
-**Exit gate:** real endpoint telemetry is visible in Wazuh.
-
----
-
-## 138. Phase 13 — Network Detection
-
-Deploy:
-
-- Suricata
-- EVE JSON
-- forwarding/integration
-
-**Exit gate:** controlled network events are observable in Wazuh.
-
----
-
-## 139. Phase 14 — Detection Engineering
-
-Implement 12 detections.
-
-**Exit gate:** at least 8 are validated successfully in the lab.
-
----
-
-## 140. Phase 15 — Lab Bridge
-
-Implement outbound connector:
-
-- Wazuh local queries
-- normalized snapshot schema
-- secure outbound sync
-- retry/offline behavior
-
-**Exit gate:** hosted staging app displays real lab state without public inbound access to the lab.
-
----
-
-## 141. Phase 16 — Vulnerability Management
-
-Map real lab assets to findings.
-
-Process at least five findings through:
-
-```text
-discover -> enrich -> prioritize -> remediate -> verify -> close
-```
-
----
-
-## 142. Phase 17 — Incident Response
-
-Conduct at least three complete investigations.
-
-Each must include:
-
-- timeline
-- evidence
-- ATT&CK mapping
-- business impact
-- containment
-- remediation
-- lessons learned
-- related control improvement
-
----
-
-## 143. Phase 18 — Research Analytics
-
-Use:
-
-- Smishing IMC25
-- selected CICAPT-IIoT2024 subset
-
-Optional:
-
-- Trap4Phish subset
-
-**Exit gate:** at least two reproducible research/analytics reports.
-
----
-
-## 144. Phase 19 — DevSecOps
-
-Add:
-
-- Gitleaks
-- Semgrep
-- Trivy
-- OSV-based package checks
-- CycloneDX SBOM
-- E2E tests
-
-**Exit gate:** CI catches intentionally seeded safe test failures/insecure fixtures.
-
----
-
-## 145. Phase 20 — Application Security Assessment
-
-Assess AegisBridge itself using:
-
-- OWASP ASVS 5.0.0
-- OWASP Top 10:2025
-
-Document:
-
-- finding
-- severity
-- evidence
-- remediation
-- retest
-
----
-
-## 146. Phase 21 — Recovery and Resilience
-
-Perform:
-
-- database backup
-- object/evidence recovery check
-- restore test
-
-**Exit gate:** successful documented recovery.
-
----
-
-## 147. Phase 22 — Production Portfolio Deployment
-
-Deploy sanitized public demo.
-
-Requirements:
-
-- Demo Mode
-- production secrets
-- HTTPS
-- no raw private lab data
-- database backups
-- error/health monitoring
-- documented architecture
-
----
-
-## 148. Phase 23 — Advanced DFIR
-
-Optional Velociraptor deployment and endpoint investigation.
-
----
-
-## 149. Phase 24 — Advanced Identity / Directory Services
-
-Optional domain environment and domain-focused IAM/detections.
+The canonical phase plan is [ROADMAP.md](ROADMAP.md), version 3.0: twelve phases with individual checkpoints, exit gates and historical phase crosswalk. Do not use the earlier 0–24 sequence for new work. The original requirements and acceptance targets are preserved where compatible with the local-only decision.
 
 ---
 
@@ -3497,14 +2885,14 @@ Optional domain environment and domain-focused IAM/detections.
 The finished project should contain at minimum:
 
 - 1 functioning full-stack web platform
-- 1 hosted portfolio/demo deployment
+- 1 native offline installation on each supported OS, plus a separated synthetic local Demo
 - 1 segmented cyber range
 - 1 Wazuh environment
 - 1 Suricata NIDS
 - 1 Windows monitored endpoint
 - 1 Linux monitored server
 - 1 Kali authorized validation endpoint
-- 1 secure outbound lab bridge
+- 1 secure authorized local LAN integration
 - 20+ enterprise risks
 - 20+ mapped controls
 - 10+ pieces of real control evidence
@@ -3545,7 +2933,7 @@ Maintain a project risk register including:
 - noisy detections
 - framework version drift
 - API schema/rate-limit changes
-- hosted free-tier limitations
+- offline bundle size and local storage/resource limitations
 - evidence containing sensitive data
 - dependency vulnerabilities
 - AI-generated code not understood by the maintainer
@@ -3563,10 +2951,10 @@ Use:
 - open-source security tooling
 - local Lenovo compute for the cyber range
 - local Docker during development
-- free/public intelligence APIs where permitted
+- locally imported verified intelligence files
 - small/sampled research datasets
 
-For public hosting, begin with the smallest practical Render/R2 configuration. Do not depend on ephemeral/free database behavior for the long-term production demo. Exact vendor pricing must be checked at deployment time because plans change.
+No recurring cloud hosting or service subscription is required. Budget local storage and compute; document resource limits.
 
 ---
 
@@ -3630,11 +3018,9 @@ with the initial ADR set.
 
 ---
 
-## 156. First Cursor Instruction
+## 156. Engineering handoff
 
-Paste this into Cursor only after the repository contains this master specification:
-
-> Read `MASTER_REQUIREMENTS.md` completely before doing anything. Treat it as the authoritative product and security architecture specification. We are beginning **Phase 0 only**. Review the specification for contradictions; derive functional, non-functional, security, data, hosting, integration, and lab requirements; create the architecture documents listed in the master plan; create the initial ADRs; create the proposed repository tree; create a dependency manifest without installing unnecessary packages; create a project risk/issues register; and create `PROJECT_STATUS.md`. Do not build application features, install Wazuh, configure Kali, download datasets, or fabricate security evidence. Stop after Phase 0 and report files created, decisions recorded, unresolved risks, prerequisites, and the proposed Phase 1 implementation sequence.
+Read this specification, ADR-022, ROADMAP.md, PROJECT_STATUS.md and AGENTS.md. Work on the next open checkpoint, preserve local data, run relevant tests and the deployment suite after each implementation, and verify exact push and pull-request checks. Preserve original design and engineering safeguards. Do not mark a phase complete without exit-gate evidence.
 
 ---
 
@@ -3686,21 +3072,19 @@ Every public claim in the portfolio should be supported by actual project eviden
 
 ---
 
-# Appendix A — Required API Matrix
+# Appendix A — Local integration matrix
 
-| Integration | Required? | Auth | Stored Data | Notes |
-|---|---|---|---|---|
-| NVD CVE API 2.0 | Yes | optional API key | CVE/CVSS/CWE/config refs | cache + incremental sync |
-| FIRST EPSS | Yes | public | score/percentile/date | use daily bulk data for batch |
-| CISA KEV | Yes | public | exploited CVE facts | JSON/CSV |
-| MITRE ATT&CK STIX 2.1 | Yes | public | tactics/techniques/etc. | pin version 20.0 |
-| MITRE TAXII | Optional | public | live ATT&CK query | do not replace pinned baseline silently |
-| Wazuh Server API | Yes for lab | local credential/JWT | selected agent/security state | access through local bridge |
-| OSV API | Yes for DevSecOps | public | package vulnerabilities | complement NVD |
-| Cloudflare R2 S3 API | Yes for hosted files | access key | evidence/report objects | presigned access |
-| GitHub REST security APIs | Optional | token | repo security findings | depends on plan/permissions |
-| URLhaus | Optional | source-specific | IOC/URL metadata | no malware download |
-| ThreatFox | Optional | source-specific | IOC metadata | no malware download |
+| Integration | Required? | Method | Stored data |
+|---|---|---|---|
+| NVD | Yes | Verified local snapshot | CVE/CVSS/CWE/config references |
+| FIRST EPSS | Yes | Verified local bulk file | Score/percentile/date |
+| CISA KEV | Yes | Verified local catalog | Exploited CVE facts |
+| MITRE ATT&CK | Yes | Pinned local STIX | Tactics/techniques |
+| Wazuh | Yes for endpoint monitoring | Authorized local API/indexer | Selected alerts/agent state/findings |
+| OSV | Yes for DevSecOps | Verified local snapshot | Package vulnerabilities |
+| SeaweedFS | Yes | Private local S3 credentials | Evidence/report objects |
+| DevSecOps findings | Yes | Local scan/report import | Security findings |
+| URLhaus/ThreatFox | Optional | Verified local IOC files | IOC metadata; no malware downloads |
 
 ---
 
@@ -3719,22 +3103,21 @@ Every public claim in the portfolio should be supported by actual project eviden
 
 ---
 
-# Appendix C — Hosting Component Matrix
+# Appendix C — Local component matrix
 
 | Need | Technology | Location |
 |---|---|---|
-| Frontend | React static build | Render Static Site |
-| Backend API | FastAPI | Render Web Service |
-| Async jobs | Celery | Render Background Worker |
-| Schedules | Render Cron + worker tasks | Render |
-| Relational data | PostgreSQL 18 | Render Postgres |
-| Queue/cache | Render Key Value | Render |
-| Evidence/report objects | S3-compatible storage | Cloudflare R2 |
-| Local S3 emulation | MinIO | Mac Docker |
-| CI/CD | GitHub Actions | GitHub |
-| Raw telemetry | Wazuh | Lenovo lab |
-| Network telemetry | Suricata | Lenovo lab |
-| Lab sync | Aegis Lab Bridge | Lenovo -> Render outbound HTTPS |
+| Native installer and launcher | Platform package and guided wizard | Owner's machine |
+| Frontend | React static build / local web | Owner's machine |
+| Backend API | FastAPI | Local private network |
+| Async jobs and schedules | Celery / Beat | Local |
+| Relational data | PostgreSQL 18 | Local |
+| Queue/cache | Valkey | Local |
+| Evidence/report objects | SeaweedFS S3 | Local |
+| CI | Local tests; GitHub Actions disposable only | Development only |
+| Raw telemetry | Wazuh | Local host |
+| Network telemetry | Suricata / supported router | Authorized local LAN |
+| Lab sync | Authorized local integration | No WAN bridge |
 
 ---
 
@@ -3754,8 +3137,8 @@ The plan should be periodically revalidated against primary sources. Important o
 10. Suricata — https://suricata.io/
 11. OWASP ASVS — https://owasp.org/www-project-application-security-verification-standard/
 12. OWASP Top 10 — https://owasp.org/www-project-top-ten/
-13. Render documentation — https://render.com/docs
-14. Cloudflare R2 — https://developers.cloudflare.com/r2/
+13. Render documentation (historical baseline only) — https://render.com/docs
+14. Cloudflare R2 (historical baseline only) — https://developers.cloudflare.com/r2/
 15. OSV API — https://google.github.io/osv.dev/api/
 16. UNB Canadian Institute for Cybersecurity datasets — https://www.unb.ca/cic/datasets/
 17. Smishing IMC25 repository — https://github.com/reportsmishing/Smishing-Dataset-IMC25

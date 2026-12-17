@@ -1,5 +1,7 @@
 # First production launch
 
+> **ARCHIVED — DO NOT EXECUTE.** This is the historical public-hosting runbook, superseded by [ADR-022](../decisions/ADR-022-local-only-distribution.md). It is not a supported deployment path. Use [local deployment requirements](../../HOSTING_AND_DEPLOYMENT.md) and [ROADMAP Phase 12](../../ROADMAP.md). Existing public deployment configuration is legacy and must not be deployed.
+
 This is the operator sequence for the first public portfolio deployment. It does not create accounts, buckets, databases, or users by itself. Importing `render.yaml` is the step that creates Render resources. Do that only when this runbook is being executed on purpose.
 
 The blueprint is the source for service shape. This file is the source for order, secrets, and checks.

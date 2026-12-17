@@ -1,5 +1,28 @@
 # AegisBridge Project Status
 
+**Updated:** December 17, 2026. **Active work:** feature/local-live-recovery, draft PR #2.  
+**Current planning authority:** [ROADMAP.md](ROADMAP.md) and [ADR-022](docs/decisions/ADR-022-local-only-distribution.md).
+
+## Verified baseline
+
+- Local Kali VM: live app UI/API/storage/access passed; Wazuh alerts, recent agent snapshots and vulnerability index passed, after TLS/permissions fixes.
+- Real Kali 001 and Windows 10 002 agents active; real Kali endpoint alert ingestion confirmed by local SQL existence check. Windows shown active in Asset Inventory. These are earlier lab observations, not a fresh acceptance run of the latest commit.
+- Last implementation baseline `90ed76fc3309b76c9defea91b46efe5304ebff11`: 42 fast deployment tests passed; hosted push and PR each passed Linux deployment smoke, Windows and macOS checks (six jobs). Fixtures only. Vulnerability pagination fixture 1,251 records, monitoring history/freshness, cached restart and SOC normalization covered. Native endpoint scripts exist; fresh native end-to-end installation on physical Windows/macOS not yet verified.
+- No main merge; PR remains draft until local acceptance.
+
+## Immediate checkpoints
+
+1. Phase 2: agent inventory pagination, readiness/retry, revocation and actual fresh native endpoint onboarding/authorization.
+2. Phase 3: alert backlog pagination and recovery; full latest-commit local multi-endpoint acceptance, alerts, vulnerability refresh, restart and failure handling. Verify checks before merge.
+3. Phase 1 remaining: native application installer/wizard and complete offline bundles, local upgrade/rollback/uninstall. Existing initial downloads and optional external feed paths are legacy gaps, not compliant with final offline policy.
+4. Phase 4 onward: home Wi-Fi/network discovery and supported sensor/router monitoring, offline intelligence, SOC/DFIR, GRC/IAM, research, DevSecOps and local production readiness as gated in ROADMAP.
+
+No cloud/public service or outbound customer telemetry is permitted; public hosting and outbound hosted bridge are superseded. Hosted Actions are development testing only. Do not mark phases complete based on implementation or synthetic CI alone.
+
+## Historical Phase 0 status (original numbering)
+
+The below is retained for architectural provenance only, not current work sequencing.
+
 **Last updated:** October 24, 2026  
 **Current phase:** Phase 2 — auth + domain GET RBAC + CSRF-protected writes, including evidence objects and policy lifecycle/versioning/acknowledgement  
 **Next:** Remaining mutations (integrations, reports). MFA, SSO, password reset, rate limiting, and Cyber Range remote control remain out of scope. Documented catalog relationship create, update, and delete are implemented.

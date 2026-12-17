@@ -8,9 +8,13 @@
 
 ---
 
+> **Current product policy (2026-12-17):** [ADR-022](docs/decisions/ADR-022-local-only-distribution.md) and [ROADMAP.md](ROADMAP.md) supersede any earlier cloud hosting, external runtime feed, public demo or outbound lab-bridge plan. Those paths are historical/legacy, not supported release instructions. Offline-native distribution is a target, not yet shipped.
+
+Additional threat cases: poisoned offline package/import, unauthorized LAN enrollment or collection, secret-bearing backups, hidden egress from dependencies, updater rollback, malicious local peer, excessive packet capture. Test tamper rejection, scope, revocation and WAN denial before release.
+
 ## 1. Scope
 
-In scope: AegisBridge web UI, API, workers, PostgreSQL, object storage, CI/CD, hosted Render deployment, outbound lab bridge, and integrations with public intelligence APIs.
+In scope: AegisBridge web UI, API, workers, PostgreSQL, object storage, CI/CD, native installers, offline imports, authorized local LAN enrollment and network sensors.
 
 Out of scope for this document’s deep detail: full cyber-range host hardening (tracked in lab docs later), but lab exposure to the internet is explicitly in scope as a critical risk.
 
@@ -52,13 +56,13 @@ The first public deployment trusts the hosting proxy to terminate TLS and to set
 Public browser  <->  Frontend (static)
 Frontend        <->  API (REST/JSON)
 API             <->  PostgreSQL
-API / worker    <->  Object storage (SeaweedFS S3 local / R2 hosted)
+API / worker    <->  Object storage (local SeaweedFS S3)
 Worker          <->  External intelligence APIs
 API (on demand) <->  NVD CVE 2.0, CISA KEV JSON, FIRST EPSS
 Worker (daily)  <->  Valkey broker. JSON task name only; no credentials or source URLs
 Worker (daily)  <->  NVD per tracked CVE, one CISA KEV catalog, batched FIRST EPSS
 API (manual)    <->  Pinned MITRE ATT&CK Enterprise STIX 2.1 release 20.0. No caller-supplied URL.
-Lab bridge      <->  Hosted API (/api/v1/lab-sync)
+Lab bridge      <->  local API (authorized LAN only)
 Lab bridge      <->  Local Wazuh API
 ```
 
@@ -68,7 +72,7 @@ Lab bridge      <->  Local Wazuh API
 
 | Actor | Intent |
 |---|---|
-| Anonymous internet user | Probe demo / attack hosted surface |
+| Unauthorized local network peer | Probe exposed local surface |
 | Authenticated user (any role) | Legitimate use; possible privilege abuse |
 | Malicious insider / stolen session | Escalate, exfiltrate evidence |
 | Compromised dependency / CI | Supply-chain implant |
@@ -110,7 +114,7 @@ Lab bridge      <->  Local Wazuh API
 | T-11 | Replayed lab-sync | Timestamp + replay resistance + dedicated credential + TLS |
 | T-12 | Audit tampering | Append-oriented events; restrict DB roles later |
 | T-13 | Object-storage ACL mistakes | Private buckets, presigned URLs, least-privilege keys |
-| T-14 | Exposing home lab publicly | Outbound-only bridge; no public Wazuh/RDP/SSH |
+| T-14 | Exposing home lab publicly | No WAN bridge; no public Wazuh/RDP/SSH |
 | T-15 | Demo auth bypass | No production bypass; Demo Mode rules for synthetic data |
 
 ---
@@ -118,9 +122,9 @@ Lab bridge      <->  Local Wazuh API
 ## 7. Assumptions
 
 - Mac developer machine is trusted relative to production
-- Lenovo lab network is private. The specified Wazuh stack binds to loopback and is not installed yet. No inbound path from the hosted app into the lab exists
-- Render and Cloudflare provide baseline platform controls. The public API trusts Render's proxy with `FORWARDED_ALLOW_IPS=*` because public clients cannot bypass that proxy. The worker and Beat are the private-network peers. HSTS does not include subdomains or preload.
-- Public demo uses only synthetic data
+- Lenovo lab uses private networking; managed Wazuh has been demonstrated; exact current local acceptance remains open.
+- No hosted service or trusted public proxy; loopback default, explicit narrow LAN exposure and local TLS.
+- Offline Demo uses only synthetic data
 
 ---
 
@@ -136,4 +140,4 @@ Future work, not this slice: indicator provenance in the UI, a source-health das
 
 - Deep-dive data-flow diagrams for evidence download and lab-sync (Phase 2 / Phase 15)
 - Formal abuse cases per role after RBAC lands
-- Update after first Render staging deploy
+- Update after first offline native installation and router/sensor validation
