@@ -57,6 +57,16 @@ class Asset(UUIDMixin, TimestampMixin, Base):
     data_links: Mapped[list[AssetDataRelationship]] = relationship(back_populates="asset")
 
 
+class AssetHealthObservation(Base):
+    """Bounded changes in endpoint-reported health, not inferred uptime."""
+
+    __tablename__ = "asset_health_observations"
+
+    asset_id: Mapped[UUID] = mapped_column(ForeignKey("assets.id", ondelete="CASCADE"), primary_key=True)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    status: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
 class AssetOwner(UUIDMixin, TimestampMixin, Base):
     __tablename__ = "asset_owners"
     __table_args__ = (UniqueConstraint("asset_id", "owner_role", name="asset_owner_role"),)

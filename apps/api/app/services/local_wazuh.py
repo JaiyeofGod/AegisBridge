@@ -1,5 +1,6 @@
 """Read-only synchronization for a single user's local Wazuh deployment."""
 
+import hashlib
 import json
 import logging
 import os
@@ -9,14 +10,15 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import delete, select, text
 
 from app.core.config import get_settings
 from app.core.db import SessionLocal
-from app.models.integration import IntegrationSyncRun
+from app.models.assets import AssetHealthObservation
+from app.models.integration import IntegrationSyncRun, LocalFindingCheckpoint
 from app.models.organization import Organization
 from app.services.local_inventory import add_findings, device
-from app.services.local_reports import HOST, parse_report
+from app.services.local_reports import CVE, HOST, parse_report
 
 logger = logging.getLogger(__name__)
 
@@ -118,19 +120,31 @@ def search_payload(response):
     return data
 
 
-def fetch_findings(client: httpx.Client, *, limit: int) -> tuple[list, bool]:
-    """Page distinct endpoint/CVE pairs, not individual vulnerable packages."""
-    if not 1 <= limit <= 1000:
+FINDINGS_LIMIT = 1000
+HISTORY_LIMIT = 100
+
+
+def cursor_pair(value):
+    if not isinstance(value, dict) or set(value) != {"host", "cve"}:
+        raise ValueError("Invalid findings cursor.")
+    host, cve = value["host"], value["cve"]
+    if not isinstance(host, str) or not HOST.fullmatch(host) or not isinstance(cve, str) or not CVE.fullmatch(cve):
+        raise ValueError("Invalid findings key.")
+    return host, cve
+
+
+def fetch_findings_batch(client: httpx.Client, *, limit: int, after=None):
+    """Use the indexer's actual continuation token; never advance beyond saved rows."""
+    if not 1 <= limit <= FINDINGS_LIMIT:
         raise ValueError("Invalid findings limit.")
     settings = get_settings()
     base = endpoint(settings.wazuh_indexer_url or "")
     rows = []
-    after = None
-    seen = set()
-    # At most 1001 unique pairs, five requests of up to 250 plus a final probe.
+    previous = cursor_pair(after) if after is not None else None
+    # A bounded number of requests per poll, including sparse/empty pages.
     for _ in range(6):
         composite = {
-            "size": min(250, limit + 1 - len(rows)),
+            "size": min(250, limit - len(rows)),
             "sources": [
                 {"host": {"terms": {"field": "agent.name"}}},
                 {"cve": {"terms": {"field": "vulnerability.id"}}},
@@ -149,21 +163,57 @@ def fetch_findings(client: httpx.Client, *, limit: int) -> tuple[list, bool]:
         if not isinstance(buckets, list) or len(buckets) > composite["size"]:
             raise ValueError("Unexpected findings buckets.")
         for bucket in buckets:
-            host, cve = bucket["key"]["host"], bucket["key"]["cve"]
-            if not isinstance(host, str) or not isinstance(cve, str) or (host, cve) in seen:
-                raise ValueError("Invalid or repeated findings bucket.")
-            seen.add((host, cve))
+            host, cve = cursor_pair(bucket["key"])
+            pair = (host, cve)
+            if previous is not None and pair <= previous:
+                raise ValueError("Non-advancing findings bucket.")
+            previous = pair
             rows.append({"_source": {"agent": {"name": host}, "vulnerability": {"id": cve}}})
-        if len(rows) > limit:
-            return rows[:limit], True
         cursor = result.get("after_key")
         if not buckets or cursor is None:
-            return rows, False
-        if (not isinstance(cursor, dict) or set(cursor) != {"host", "cve"}
-                or not all(isinstance(v, str) for v in cursor.values()) or cursor == after):
-            raise ValueError("Invalid findings cursor.")
-        after = cursor
-    return rows, True
+            return rows, None
+        key = cursor_pair(cursor)
+        if key < previous or (after is not None and key <= cursor_pair(after)):
+            raise ValueError("Non-advancing findings cursor.")
+        after, previous = cursor, key
+        if len(rows) == limit:
+            return rows, after
+    return rows, after
+
+
+def fetch_findings(client: httpx.Client, *, limit: int) -> tuple[list, bool]:
+    rows, cursor = fetch_findings_batch(client, limit=limit)
+    return rows, cursor is not None
+
+
+def sync_findings(db, client, org, run):
+    # Separate transaction-level lock serializes checkpoint readers, including
+    # concurrent worker starts. Data, checkpoint and run are one transaction.
+    if not db.scalar(text("SELECT pg_try_advisory_xact_lock(18882144)")):
+        run.status, run.summary = "skipped", "Another findings poll is running"
+        return
+    settings = get_settings()
+    source_key = hashlib.sha256(json.dumps([
+        endpoint(settings.wazuh_indexer_url or ""), settings.wazuh_username or "",
+        "wazuh-states-vulnerabilities:host-cve:v1",
+    ]).encode()).hexdigest()
+    checkpoint = db.get(LocalFindingCheckpoint, org.id)
+    after = None
+    if checkpoint and checkpoint.source_key == source_key:
+        if checkpoint.after_host is not None or checkpoint.after_cve is not None:
+            after = {"host": checkpoint.after_host, "cve": checkpoint.after_cve}
+    rows, next_cursor = fetch_findings_batch(client, limit=FINDINGS_LIMIT, after=after)
+    if rows:
+        run.inserted_count = add_findings(db, org.id, parse_report(json.dumps(rows)))
+    run.received_count = len(rows)
+    if checkpoint is None:
+        checkpoint = LocalFindingCheckpoint(organization_id=org.id, source_key=source_key)
+        db.add(checkpoint)
+    checkpoint.source_key = source_key
+    checkpoint.after_host = next_cursor["host"] if next_cursor else None
+    checkpoint.after_cve = next_cursor["cve"] if next_cursor else None
+    run.status = "partial" if next_cursor else "completed"
+    run.summary = "Continuation saved; next poll resumes the scan" if next_cursor else "Scan reached end; next poll starts a new scan"
 
 
 def utc_stamp(value):
@@ -175,10 +225,12 @@ def update_agent_health(asset, row, now):
     if observed.tzinfo is None or observed > now + timedelta(seconds=30):
         raise ValueError("Invalid observation timestamp.")
     if asset.telemetry_observed_at and observed <= utc_stamp(asset.telemetry_observed_at):
-        return
+        return False
     state = row["status"]
     if state not in {"active", "disconnected", "never_connected", "pending"}:
         state = "unknown"
+    changed = (asset.telemetry_observed_at is None or asset.telemetry_status != state
+               or observed - utc_stamp(asset.telemetry_observed_at) > timedelta(minutes=30))
     asset.telemetry_status = state
     asset.telemetry_observed_at = observed
     platform = row.get("os") or {}
@@ -192,6 +244,23 @@ def update_agent_health(asset, row, now):
             not asset.last_seen_at or seen > utc_stamp(asset.last_seen_at)
         ):
             asset.last_seen_at = seen
+    return changed
+
+
+def observe_agent(db, asset, row, now):
+    old_stamp = asset.telemetry_observed_at
+    changed = update_agent_health(asset, row, now)
+    if asset.telemetry_observed_at == old_stamp:
+        return
+    if not changed and db.scalar(select(AssetHealthObservation.observed_at).where(
+        AssetHealthObservation.asset_id == asset.id
+    ).limit(1)) is not None:
+        return
+    db.add(AssetHealthObservation(asset_id=asset.id, observed_at=asset.telemetry_observed_at, status=asset.telemetry_status))
+    db.flush()
+    # Preserve the most recent 100 actual reported transitions per asset.
+    keep = select(AssetHealthObservation.observed_at).where(AssetHealthObservation.asset_id == asset.id).order_by(AssetHealthObservation.observed_at.desc()).limit(HISTORY_LIMIT)
+    db.execute(delete(AssetHealthObservation).where(AssetHealthObservation.asset_id == asset.id, AssetHealthObservation.observed_at.not_in(keep)))
 
 
 def synchronize(kind: str) -> None:
@@ -199,38 +268,43 @@ def synchronize(kind: str) -> None:
     run = IntegrationSyncRun(integration=kind, started_at=now, status="failed")
     try:
         with httpx.Client(verify=local_tls(), timeout=20, trust_env=False) as client:
-            rows, truncated = fetch(client, kind)
-        if not isinstance(rows, list) or len(rows) > 1000:
-            raise ValueError("Unexpected response")
-        with SessionLocal.begin() as db:
-            org = db.scalars(
-                select(Organization).where(Organization.data_origin == "operator")
-            ).one()
-            if kind == "agents":
-                for row in rows:
-                    if row["id"] == "000":
-                        continue
-                    name = row["name"].lower()
-                    if not HOST.fullmatch(name):
-                        raise ValueError("Invalid agent name")
-                    asset = device(db, org.id, name)
-                    update_agent_health(asset, row, datetime.now(UTC))
-            elif rows:
-                run.inserted_count = add_findings(db, org.id, parse_report(json.dumps(rows)))
-        run.status = "partial" if truncated else "completed"
-        if truncated:
-            run.summary = "Bounded synchronization limit reached; results are incomplete"
-        if kind == "agents" and os.getenv("LOCAL_MONITORING") == "true" and not rows:
-            run.status = "skipped"
-            run.summary = "No recent agent snapshots"
-        run.received_count = len(rows)
+            with SessionLocal.begin() as db:
+                org = db.scalars(
+                    select(Organization).where(Organization.data_origin == "operator")
+                ).one()
+                if kind == "findings":
+                    sync_findings(db, client, org, run)
+                elif kind == "agents":
+                    rows, truncated = fetch(client, kind)
+                    if not isinstance(rows, list) or len(rows) > 1000:
+                        raise ValueError("Unexpected response")
+                    for row in rows:
+                        if row["id"] == "000":
+                            continue
+                        name = row["name"].lower()
+                        if not HOST.fullmatch(name):
+                            raise ValueError("Invalid agent name")
+                        asset = device(db, org.id, name)
+                        observe_agent(db, asset, row, datetime.now(UTC))
+                    run.status = "partial" if truncated else "completed"
+                    if truncated:
+                        run.summary = "Bounded synchronization limit reached; results are incomplete"
+                    if os.getenv("LOCAL_MONITORING") == "true" and not rows:
+                        run.status = "skipped"
+                        run.summary = "No recent agent snapshots"
+                    run.received_count = len(rows)
+                else:
+                    raise ValueError("Unknown Wazuh source.")
+                run.finished_at = datetime.now(UTC)
+                db.add(run)
     except Exception:
         logger.warning(
             "Local Wazuh %s sync failed. Check TLS, permissions and response format.", kind
         )
-    run.finished_at = datetime.now(UTC)
-    with SessionLocal.begin() as db:
-        db.add(run)
+        # Rollback the data and checkpoint; write a separate sanitized failure.
+        with SessionLocal.begin() as db:
+            db.add(IntegrationSyncRun(integration=kind, started_at=now,
+                   finished_at=datetime.now(UTC), status="failed"))
 
 
 def check_connection() -> bool:

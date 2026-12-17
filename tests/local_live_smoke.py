@@ -20,12 +20,14 @@ from app.api.errors import register_exception_handlers
 from app.core.config import Settings
 from app.core.db import SessionLocal
 from app.models import Asset, AssetVulnerability, Base
+from app.models.assets import AssetHealthObservation
+from app.models.integration import LocalFindingCheckpoint
 from app.models.integration import IntegrationSyncRun
 from app.services import local_wazuh
 from app.services.assets import effective_health, health_status_expression
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event, select
+from sqlalchemy import create_engine, event, func, select
 from sqlalchemy.pool import StaticPool
 
 engine = create_engine(
@@ -38,6 +40,7 @@ def conn(c, _):
     c.create_function("gen_random_uuid", 0, lambda: uuid4().hex)
     c.create_function("now", 0, lambda: datetime.now().isoformat())
     c.create_function("pg_advisory_xact_lock", 1, lambda v: 1)
+    c.create_function("pg_try_advisory_xact_lock", 1, lambda v: 1)
 
 
 names = [
@@ -59,6 +62,8 @@ names = [
     "asset_vulnerabilities",
     "integration_sync_runs",
     "sync_states",
+    "local_finding_checkpoints",
+    "asset_health_observations",
 ]
 Base.metadata.create_all(engine, tables=[Base.metadata.tables[n] for n in names])
 SessionLocal.configure(bind=engine)
@@ -103,6 +108,8 @@ report = {
     "content": "hostname,cve\nmac,CVE-2026-1234\nmac,CVE-2026-1234\npc,CVE-2026-1234"
 }
 assert client.post(url, json=report).status_code == 401
+assert client.get("/api/v1/local/monitoring").status_code == 401
+assert client.get("/api/v1/local/assets/unknown/health").status_code == 401
 r = login()
 assert r.status_code == 200, r.text
 assert client.post(url, json=report).status_code == 403
@@ -303,3 +310,105 @@ with patch.object(local_wazuh, "get_settings", return_value=settings):
         else:
             raise AssertionError("Incomplete query accepted")
 print("PASS device health freshness, out-of-order protection and paginated unique CVEs")
+
+# Check real 1,000-pair request boundary without creating 1,000 DB records.
+def large_page(request):
+    body = json.loads(request.content)["aggs"]["findings"]["composite"]
+    i = int(body["after"]["cve"].split("-")[-1]) if "after" in body else 1000
+    keys = [{"host": "large", "cve": f"CVE-2026-{n}"} for n in range(i+1, min(i+1+body["size"], 2252))]
+    result = {"buckets": [{"key": k, "doc_count": 2} for k in keys]}
+    if keys:
+        result["after_key"] = keys[-1]
+    return httpx.Response(200, json={"aggregations": {"findings": result}})
+
+with patch.object(local_wazuh, "get_settings", return_value=settings):
+    with real_client(transport=httpx.MockTransport(large_page)) as source:
+        first, cursor = local_wazuh.fetch_findings_batch(source, limit=1000)
+        assert len(first) == 1000 and cursor == {"host": "large", "cve": "CVE-2026-2000"}
+        second, cursor = local_wazuh.fetch_findings_batch(source, limit=1000, after=cursor)
+        assert len(second) == 251 and cursor is None
+        assert len({r["_source"]["vulnerability"]["id"] for r in first + second}) == 1251
+
+# Lower the per-poll budget to exercise persistence, rollbacks and wraparound.
+def small_page(request):
+    body = json.loads(request.content)["aggs"]["findings"]["composite"]
+    i = int(body["after"]["cve"].split("-")[-1]) if "after" in body else 3000
+    keys = [{"host": "resume", "cve": f"CVE-2026-{n}"} for n in range(i+1, min(i+1+body["size"], 3014))]
+    result = {"buckets": [{"key": k, "doc_count": 1} for k in keys]}
+    if keys:
+        result["after_key"] = keys[-1]
+    return httpx.Response(200, json={"aggregations": {"findings": result}})
+
+def fake_pages(**kwargs):
+    return real_client(transport=httpx.MockTransport(small_page))
+
+def checkpoint_state():
+    with SessionLocal() as db:
+        checkpoint = db.scalars(select(LocalFindingCheckpoint)).one()
+        return checkpoint.after_host, checkpoint.after_cve, db.scalar(select(func.count()).select_from(AssetVulnerability))
+
+with (
+    patch.object(local_wazuh, "get_settings", return_value=settings),
+    patch.object(httpx, "Client", fake_pages),
+    patch.object(local_wazuh, "FINDINGS_LIMIT", 5),
+):
+    local_wazuh.synchronize("findings")
+    assert checkpoint_state() == ("resume", "CVE-2026-3005", 8)
+    original_add = local_wazuh.add_findings
+    def fail_after_write(db, org, rows):
+        original_add(db, org, rows)
+        db.flush()
+        raise RuntimeError("private simulated failure")
+    with patch.object(local_wazuh, "add_findings", side_effect=fail_after_write):
+        local_wazuh.synchronize("findings")
+    assert checkpoint_state() == ("resume", "CVE-2026-3005", 8)
+    local_wazuh.synchronize("findings")
+    assert checkpoint_state() == ("resume", "CVE-2026-3010", 13)
+    local_wazuh.synchronize("findings")
+    assert checkpoint_state() == (None, None, 16)
+    local_wazuh.synchronize("findings")
+    assert checkpoint_state() == ("resume", "CVE-2026-3005", 16)
+
+# Changing the configured source resets the continuation, never skips the new source.
+with (
+    patch.object(local_wazuh, "get_settings", return_value=settings.model_copy(update={"wazuh_indexer_url": "https://other-indexer.test"})),
+    patch.object(httpx, "Client", fake_pages),
+    patch.object(local_wazuh, "FINDINGS_LIMIT", 5),
+):
+    local_wazuh.synchronize("findings")
+    assert checkpoint_state() == ("resume", "CVE-2026-3005", 16)
+
+# History only records real changes/new observations after a gap, is bounded,
+# and never accepts an older observation as a new transition.
+with SessionLocal.begin() as db:
+    d = db.scalars(select(Asset).where(Asset.hostname == "device")).one()
+    asset_id = d.human_id
+    now = datetime.now(UTC)
+    d.telemetry_observed_at = now - timedelta(minutes=200)
+    for i in range(105):
+        sample = now - timedelta(minutes=106-i)
+        local_wazuh.observe_agent(db, d, {"timestamp": sample.isoformat(), "status": "active" if i % 2 else "disconnected"}, now)
+    local_wazuh.observe_agent(db, d, {"timestamp": (now - timedelta(minutes=3)).isoformat(), "status": "active"}, now)
+    local_wazuh.observe_agent(db, d, {"timestamp": (now - timedelta(minutes=1)).isoformat(), "status": "disconnected"}, now)
+    assert db.scalar(select(func.count()).select_from(AssetHealthObservation).where(AssetHealthObservation.asset_id == d.id)) == 100
+    before = db.scalar(select(func.count()).select_from(AssetHealthObservation))
+    local_wazuh.observe_agent(db, d, {"timestamp": now.isoformat(), "status": "disconnected"}, now)
+    assert db.scalar(select(func.count()).select_from(AssetHealthObservation)) == before
+
+r = client.get(f"/api/v1/local/assets/{asset_id}/health")
+assert r.status_code == 200 and len(r.json()) == 100 and r.json()[0]["status"] == "disconnected", r.text
+assert client.get("/api/v1/local/assets/not-a-real-asset/health").status_code == 404
+with patch.object(app.api.v1.local, "get_settings", return_value=settings), patch.dict(os.environ, {"LOCAL_FINDINGS": "true"}):
+    polls = client.get("/api/v1/local/monitoring")
+    assert polls.status_code == 200, polls.text
+    finding = next(x for x in polls.json() if x["source"] == "findings")
+    assert finding["state"] == "partial" and finding["last_completed_at"]
+    assert "cursor" not in polls.text and "resume" not in polls.text
+    with SessionLocal.begin() as db:
+        db.add(IntegrationSyncRun(integration="agents", started_at=datetime.now(UTC)-timedelta(minutes=20), finished_at=datetime.now(UTC)-timedelta(minutes=20), status="failed"))
+        # Make the existing agent poll older so the latest failure is overdue.
+        for run in db.scalars(select(IntegrationSyncRun).where(IntegrationSyncRun.integration == "agents")):
+            run.started_at -= timedelta(hours=1)
+    agent = next(x for x in client.get("/api/v1/local/monitoring").json() if x["source"] == "agents")
+    assert agent["state"] == "overdue" and agent["latest_result"] == "failed"
+print("PASS resumable findings >1000, atomic rollback, source reset, bounded health history and monitoring status")

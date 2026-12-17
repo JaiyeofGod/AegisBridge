@@ -227,6 +227,9 @@ def browser_test(pw, password):
             page.get_by_test_id(route + "-page").wait_for()
             page.get_by_test_id("last-successful-fetch").first.wait_for()
             if route == "assets":
+                page.get_by_test_id("monitoring-status").wait_for()
+                page.get_by_text("Device monitoring", exact=True).wait_for()
+                page.get_by_test_id("health-history").wait_for()
                 page.get_by_text("Add device", exact=True).click()
                 name = page.get_by_label("Unique device name")
                 consent = page.get_by_role("checkbox", name="I own or administer", exact=False)
@@ -240,6 +243,8 @@ def browser_test(pw, password):
                 consent.check()
                 check("--name ci-endpoint --apply" in page.get_by_test_id("device-register-command").inner_text(),
                       "Registration command missing")
+                page.get_by_role("button", name="Copy registration command").wait_for()
+                page.get_by_role("button", name="Copy enrollment command").wait_for()
                 check("ci-endpoint.key" in page.get_by_test_id("device-enroll-command").inner_text(),
                       "Linux key import command missing")
                 page.get_by_label("Device operating system").select_option("windows")
@@ -258,6 +263,8 @@ def browser_test(pw, password):
                 consent.check()
                 check("agent setup --download" in page.get_by_test_id("device-enroll-command").inner_text(),
                       "macOS setup command missing")
+                check("read -r KEY_FILE" in page.get_by_test_id("device-enroll-command").inner_text(),
+                      "Local key file prompt missing")
                 check("--manager-ip 192.168.56.10" in page.get_by_test_id("device-enroll-command").inner_text(),
                       "macOS remote manager argument missing")
             if route == "soc":
