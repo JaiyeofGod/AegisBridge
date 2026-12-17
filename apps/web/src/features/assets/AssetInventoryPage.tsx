@@ -238,24 +238,40 @@ export function AssetInventoryPage() {
   );
 }
 
+function privateLabIp(value: string) {
+  const parts = value.split(".");
+  if (parts.length !== 4 || parts.some((part) => !/^(0|[1-9][0-9]{0,2})$/.test(part) || Number(part) > 255)) return false;
+  const [a, b] = parts.map(Number);
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+
 function AddDeviceGuide() {
   const [name, setName] = useState("");
   const [platform, setPlatform] = useState("linux");
+  const [remote, setRemote] = useState(false);
+  const [manager, setManager] = useState("");
+  const [endpoint, setEndpoint] = useState("");
+  const [authorized, setAuthorized] = useState(false);
   const valid = /^[a-z0-9][a-z0-9-]{0,62}$/.test(name);
+  const networkValid = !remote || (privateLabIp(manager) && privateLabIp(endpoint) && manager !== endpoint);
+  const managerFlag = remote ? " --manager-ip " + manager : "";
+  const windowsManagerFlag = remote ? " -ManagerIp " + manager : "";
+  const register = "python3 -m deploy.local.wazuh register --name " + name + (remote ? " --agent-ip " + endpoint : "") + " --apply";
   return (
     <details className="w-full max-w-xl rounded-[var(--radius-control)] border border-[var(--border)] p-3 text-sm">
       <summary className="cursor-pointer font-semibold">Add device</summary>
       <div className="mt-3 space-y-3">
-        <p>
-          For an authorized device on the same host as managed Wazuh. Run the commands in
-          your local AegisBridge checkout. Enrollment keys never enter the browser.
-        </p>
+        <p>Enroll a new authorized endpoint. Run commands locally; enrollment keys never enter the browser.</p>
         <label className="block">
           Device operating system
           <select
             className="mt-1 block w-full rounded border border-[var(--border)] bg-[var(--raised)] p-2"
             value={platform}
-            onChange={(event) => setPlatform(event.target.value)}
+            onChange={(event) => {
+              setPlatform(event.target.value);
+              setRemote(event.target.value !== "linux");
+              setAuthorized(false);
+            }}
           >
             <option value="linux">Linux</option>
             <option value="macos">macOS</option>
@@ -263,46 +279,59 @@ function AddDeviceGuide() {
           </select>
         </label>
         <label className="block">
+          Connection
+          <select className="mt-1 block w-full rounded border border-[var(--border)] bg-[var(--raised)] p-2"
+            value={remote ? "remote" : "local"} onChange={(event) => { setRemote(event.target.value === "remote"); setAuthorized(false); }}>
+            {platform === "linux" ? <option value="local">Same Linux host</option> : null}
+            <option value="remote">Separate isolated lab device</option>
+          </select>
+        </label>
+        {remote ? (
+          <>
+            <p>Enable the isolated lab listener on the managed server using the README first. No default gateway on the lab adapter.</p>
+            <label className="block">Manager lab IPv4
+              <input className="mt-1 block w-full rounded border border-[var(--border)] bg-[var(--raised)] p-2" value={manager} onChange={(event) => { setManager(event.target.value); setAuthorized(false); }} placeholder="192.168.56.10" />
+            </label>
+            <label className="block">Endpoint lab IPv4
+              <input className="mt-1 block w-full rounded border border-[var(--border)] bg-[var(--raised)] p-2" value={endpoint} onChange={(event) => { setEndpoint(event.target.value); setAuthorized(false); }} placeholder="192.168.56.11" />
+            </label>
+            {!networkValid ? <p className="text-xs text-[var(--muted)]">Use two different private IPv4 addresses.</p> : null}
+          </>
+        ) : null}
+        <label className="block">
           Unique device name
           <input
             className="mt-1 block w-full rounded border border-[var(--border)] bg-[var(--raised)] p-2"
             value={name}
             maxLength={63}
             placeholder="lab-endpoint"
-            onChange={(event) => setName(event.target.value)}
+            onChange={(event) => { setName(event.target.value); setAuthorized(false); }}
           />
         </label>
         <p className="text-xs text-[var(--muted)]">Lowercase letters, digits and hyphens only.</p>
-        {valid ? (
+        <label className="flex items-start gap-2">
+          <input type="checkbox" checked={authorized} onChange={(event) => setAuthorized(event.target.checked)} />
+          <span>I own or administer this new endpoint and have verified the network is isolated.</span>
+        </label>
+        {valid && networkValid && authorized ? (
           <div className="space-y-2">
             <p className="font-semibold">1. Register on the managed server</p>
-            <pre className="overflow-x-auto whitespace-pre-wrap rounded bg-[var(--raised)] p-2" data-testid="device-register-command">
-              {("python3 -m deploy.local.wazuh register --name " + name + " --apply")}
-            </pre>
-            <p className="font-semibold">2. Install the verified agent package</p>
-            <pre className="overflow-x-auto whitespace-pre-wrap rounded bg-[var(--raised)] p-2">
-              {platform === "windows" ? "py -3 -m deploy.local.agent plan" : "python3 -m deploy.local.agent plan"}
-            </pre>
-            <p>Follow the README to verify the vendor SHA-512 and install the pinned package.</p>
-            {platform === "linux" ? (
-              <>
-                <p className="font-semibold">3. Import the private key and start the agent</p>
-                <pre className="overflow-x-auto whitespace-pre-wrap rounded bg-[var(--raised)] p-2" data-testid="device-enroll-command">
-                  {('sudo python3 -m deploy.local.agent enroll --key-file "$HOME/.aegisbridge/enrollment/' + name + '.key" --apply')}
-                </pre>
-                <p>Use only on a new, inactive agent on this same Linux host.</p>
-              </>
+            <pre className="overflow-x-auto whitespace-pre-wrap rounded bg-[var(--raised)] p-2" data-testid="device-register-command">{register}</pre>
+            <p>Transfer the private key file securely to the endpoint {remote ? "and restrict its file permissions to administrators." : "if needed."} Never paste the key here.</p>
+            <p className="font-semibold">2. Install and enroll on the endpoint</p>
+            <p>Download the official Wazuh 4.14.9 package and published SHA-512. Open an administrator terminal in the local AegisBridge checkout.</p>
+            {platform === "windows" ? (
+              <pre className="overflow-x-auto whitespace-pre-wrap rounded bg-[var(--raised)] p-2" data-testid="device-enroll-command">{'.\\deploy\\local\\windows-agent.ps1 -Package (Read-Host "MSI path") -Sha512 (Read-Host "Vendor SHA-512") -KeyFile (Read-Host "Private key file path")' + windowsManagerFlag + " -Apply"}</pre>
             ) : (
-              <p>
-                Automatic key import is not yet supported for this OS. Follow the manual
-                vendor instructions. Remote devices require a separate network setup.
-              </p>
+              <>
+                <pre className="overflow-x-auto whitespace-pre-wrap rounded bg-[var(--raised)] p-2">python3 -m deploy.local.agent plan</pre>
+                <pre className="overflow-x-auto whitespace-pre-wrap rounded bg-[var(--raised)] p-2" data-testid="device-enroll-command">{'sudo python3 -m deploy.local.agent setup --package "/path/to/package" --sha512 VENDOR_SHA512 --key-file "' + (remote ? "/private/path/" : "$HOME/.aegisbridge/enrollment/") + name + '.key"' + managerFlag + " --apply"}</pre>
+              </>
             )}
-            <p className="font-semibold">Check registration and connection</p>
-            <pre className="overflow-x-auto whitespace-pre-wrap rounded bg-[var(--raised)] p-2">
-              python3 -m deploy.local.wazuh agents
-            </pre>
-            <p>Wait for Active status. The inventory updates from received alerts or configured manager polling.</p>
+            <p>For an already installed but unenrolled agent, follow the README's enrollment-only command. Existing identities are never overwritten.</p>
+            <p className="font-semibold">3. Verify connection on the managed server</p>
+            <pre className="overflow-x-auto whitespace-pre-wrap rounded bg-[var(--raised)] p-2">python3 -m deploy.local.wazuh agents</pre>
+            <p>Wait for Active status. Asset inventory updates from received alerts or configured polling.</p>
           </div>
         ) : null}
       </div>

@@ -174,20 +174,42 @@ def require_pinned_linux_agent():
     raise ValueError("Install the verified pinned Wazuh agent package first.")
 
 
-def enroll_linux(path, system, approved, root=Path("/var/ossec"), *, manager="127.0.0.1"):
-    if system != "Linux":
-        raise ValueError("Automatic key import is currently supported on Linux only.")
-    if not approved or not elevated(system):
-        raise ValueError("Use --apply in an administrator terminal on your authorized endpoint.")
-    require_pinned_linux_agent()
-    state = subprocess.run(["systemctl", "is-active", "wazuh-agent"], text=True,
-                           capture_output=True, timeout=15)
-    if state.returncode != 3 or state.stdout.strip() != "inactive":
-        raise ValueError("The agent must be installed and inactive; existing service retained.")
-    keys, config = root / "etc/client.keys", root / "etc/ossec.conf"
-    if (keys.is_symlink() or config.is_symlink() or not keys.is_file() or not config.is_file()
-            or keys.stat().st_size > 0):
-        raise ValueError("Existing agent identity or unexpected configuration; refusing to overwrite.")
+def verify_macos_endpoint(manager, source):
+    """Require a directly attached private adapter with no default route."""
+    import ipaddress
+    from deploy.local.lab_network import PRIVATE, private_ip
+
+    def output(*args):
+        return subprocess.run(args, check=True, text=True, capture_output=True, timeout=15).stdout
+
+    local, peer = private_ip(source), private_ip(manager)
+    route = output("/sbin/route", "-n", "get", str(peer))
+    devs = re.findall(r"^\s*interface:\s*(\w+)\s*$", route, re.M)
+    flags = re.search(r"^\s*flags:\s*<([^>]+)>", route, re.M)
+    if len(devs) != 1 or not flags or "GATEWAY" in flags[1].split(",") or not devs[0].startswith("en"):
+        raise ValueError("Manager must use a directly attached isolated macOS adapter.")
+    dev = devs[0]
+    config = output("/sbin/ifconfig", dev)
+    if not re.search(r"flags=\d+<[^>]*\bUP\b", config):
+        raise ValueError("Lab adapter is not up.")
+    addresses = re.findall(r"^\s*inet (\d+\.\d+\.\d+\.\d+) netmask (0x[0-9a-fA-F]+)", config, re.M)
+    networks = [ipaddress.IPv4Interface(f"{addr}/{ipaddress.IPv4Address(int(mask, 16))}")
+                for addr, mask in addresses if addr == str(local)]
+    if len(networks) != 1:
+        raise ValueError("The key's assigned IPv4 is not on the manager-facing adapter.")
+    network = networks[0].network
+    if (not any(network.subnet_of(block) for block in PRIVATE) or network.prefixlen > 30
+            or peer not in network or peer in (local, network.network_address, network.broadcast_address)
+            or local in (network.network_address, network.broadcast_address)):
+        raise ValueError("Manager and endpoint must be distinct hosts on the isolated private subnet.")
+    for family in ("inet", "inet6"):
+        routes = output("/usr/sbin/netstat", "-rn", "-f", family)
+        if any(line.split() and line.split()[0] == "default" and dev in line.split()
+               for line in routes.splitlines()):
+            raise ValueError("The lab adapter must not carry a default route.")
+
+
+def endpoint_key(path, system, manager):
     token, fields = read_local_key(path)
     from deploy.local.lab_network import key_ip, verify_endpoint
     source = key_ip(fields[2])
@@ -197,7 +219,49 @@ def enroll_linux(path, system, approved, root=Path("/var/ossec"), *, manager="12
     else:
         if source == "any":
             raise ValueError("A remote endpoint requires an IP-restricted key.")
-        verify_endpoint(manager, source)
+        (verify_macos_endpoint if system == "Darwin" else verify_endpoint)(manager, source)
+    return token, fields
+
+
+def require_inactive_macos_agent(root):
+    control = str(root / "bin/wazuh-control")
+    info = subprocess.run([control, "info"], check=True, text=True, capture_output=True, timeout=15).stdout
+    if f'WAZUH_VERSION="v{VERSION}"' not in info.splitlines() or 'WAZUH_TYPE="agent"' not in info.splitlines():
+        raise ValueError("Install the verified pinned Wazuh agent package first.")
+    status = subprocess.run([control, "status"], text=True, capture_output=True, timeout=15).stdout
+    if "wazuh-agentd not running" not in status or any(" is running" in line for line in status.splitlines()):
+        raise ValueError("The agent must be inactive; existing service retained.")
+    loaded = subprocess.run(["/bin/launchctl", "print", "system/com.wazuh.agent"], text=True,
+                            capture_output=True, timeout=15)
+    if loaded.returncode == 0:
+        raise ValueError("The Wazuh launch daemon is already loaded; inspect it before enrollment.")
+
+
+def enroll_linux(path, system, approved, root=Path("/var/ossec"), *, manager="127.0.0.1"):
+    if system != "Linux":
+        raise ValueError("Use the matching native endpoint enrollment command.")
+    enroll_posix(path, system, approved, root, manager=manager)
+
+
+def enroll_posix(path, system, approved, root, *, manager="127.0.0.1"):
+
+    if system not in ("Linux", "Darwin"):
+        raise ValueError("Use the native Windows PowerShell installer on Windows.")
+    if not approved or not elevated(system):
+        raise ValueError("Use --apply in an administrator terminal on your authorized endpoint.")
+    if system == "Darwin":
+        require_inactive_macos_agent(root)
+    else:
+        require_pinned_linux_agent()
+        state = subprocess.run(["systemctl", "is-active", "wazuh-agent"], text=True,
+                               capture_output=True, timeout=15)
+        if state.returncode != 3 or state.stdout.strip() != "inactive":
+            raise ValueError("The agent must be installed and inactive; existing service retained.")
+    keys, config = root / "etc/client.keys", root / "etc/ossec.conf"
+    if (keys.is_symlink() or config.is_symlink() or not keys.is_file() or not config.is_file()
+            or keys.stat().st_size > 0):
+        raise ValueError("Existing agent identity or unexpected configuration; refusing to overwrite.")
+    token, fields = endpoint_key(path, system, manager)
     original = config.read_text()
     updated = local_agent_config(original, manager)
     backup = config.with_name("ossec.conf.aegis-enrollment.bak")
@@ -231,8 +295,9 @@ def enroll_linux(path, system, approved, root=Path("/var/ossec"), *, manager="12
                 os.replace(temp, config)
             finally:
                 Path(temp).unlink(missing_ok=True)
-        subprocess.run(["systemctl", "enable", "--now", "wazuh-agent"],
-                       check=True, capture_output=True, timeout=120)
+        command = (["/bin/launchctl", "bootstrap", "system", "/Library/LaunchDaemons/com.wazuh.agent.plist"]
+                   if system == "Darwin" else ["systemctl", "enable", "--now", "wazuh-agent"])
+        subprocess.run(command, check=True, capture_output=True, timeout=120)
     except (OSError, subprocess.SubprocessError):
         raise ValueError("Enrollment did not complete. Inspect the local agent; identity and backup were retained.") from None
     print("Agent key imported and service started. Verify Active status on the managed server.")
@@ -240,7 +305,7 @@ def enroll_linux(path, system, approved, root=Path("/var/ossec"), *, manager="12
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["plan", "install", "enroll"])
+    parser.add_argument("action", choices=["plan", "install", "enroll", "setup"])
     parser.add_argument("--package", type=Path)
     parser.add_argument("--sha512")
     parser.add_argument("--key-file", type=Path)
@@ -253,10 +318,18 @@ def main():
             for name in package_names(system, machine):
                 print(name)
             print("Obtain the pinned package and SHA-512 from the official Wazuh distribution.")
-        elif args.action == "enroll":
+        elif args.action in ("enroll", "setup"):
             if not args.key_file:
                 raise ValueError("Supply --key-file pointing to the private local enrollment file.")
-            enroll_linux(args.key_file, system, args.apply, manager=args.manager_ip)
+            if system not in ("Linux", "Darwin"):
+                raise ValueError("Use deploy/local/windows-agent.ps1 on Windows.")
+            if args.action == "setup":
+                if not args.apply or not elevated(system) or not args.package:
+                    raise ValueError("Setup requires administrator approval and a verified package.")
+                endpoint_key(args.key_file, system, args.manager_ip)
+                install(args.package, args.sha512, system, machine, args.apply)
+            root = Path("/Library/Ossec" if system == "Darwin" else "/var/ossec")
+            enroll_posix(args.key_file, system, args.apply, root, manager=args.manager_ip)
         else:
             if not args.package:
                 raise ValueError("Supply --package and --sha512.")

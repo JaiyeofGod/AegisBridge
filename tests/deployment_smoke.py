@@ -229,17 +229,37 @@ def browser_test(pw, password):
             if route == "assets":
                 page.get_by_text("Add device", exact=True).click()
                 name = page.get_by_label("Unique device name")
+                consent = page.get_by_role("checkbox", name="I own or administer", exact=False)
                 name.fill("unsafe;name")
+                consent.check()
                 check(page.get_by_test_id("device-register-command").count() == 0,
                       "Unsafe name produced a registration command")
                 name.fill("ci-endpoint")
+                check(page.get_by_test_id("device-register-command").count() == 0,
+                      "Registration command without approval")
+                consent.check()
                 check("--name ci-endpoint --apply" in page.get_by_test_id("device-register-command").inner_text(),
                       "Registration command missing")
                 check("ci-endpoint.key" in page.get_by_test_id("device-enroll-command").inner_text(),
                       "Linux key import command missing")
                 page.get_by_label("Device operating system").select_option("windows")
+                page.get_by_label("Manager lab IPv4").fill("192.168.56.10;bad")
+                page.get_by_label("Endpoint lab IPv4").fill("192.168.56.11")
+                consent.check()
                 check(page.get_by_test_id("device-enroll-command").count() == 0,
-                      "Unsupported Windows automatic import exposed")
+                      "Invalid remote manager generated a command")
+                page.get_by_label("Manager lab IPv4").fill("192.168.56.10")
+                consent.check()
+                check("--agent-ip 192.168.56.11" in page.get_by_test_id("device-register-command").inner_text(),
+                      "Remote registration missing source address")
+                check("windows-agent.ps1" in page.get_by_test_id("device-enroll-command").inner_text(),
+                      "Native PowerShell setup command missing")
+                page.get_by_label("Device operating system").select_option("macos")
+                consent.check()
+                check("agent setup" in page.get_by_test_id("device-enroll-command").inner_text(),
+                      "macOS setup command missing")
+                check("--manager-ip 192.168.56.10" in page.get_by_test_id("device-enroll-command").inner_text(),
+                      "macOS remote manager argument missing")
             if route == "soc":
                 page.get_by_text("Wazuh level 7", exact=True).first.wait_for()
                 page.get_by_text("CI disposable authentication event", exact=True).first.wait_for()

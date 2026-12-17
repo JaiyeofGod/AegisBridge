@@ -84,11 +84,11 @@ sudo python3 -m deploy.local.agent enroll --key-file "$HOME/.aegisbridge/enrollm
 python3 -m deploy.local.wazuh agents
 ```
 
-This requires explicit administrator approval, refuses existing agent identities, accepts only the default local TCP listener, preserves a configuration backup, and starts the agent only after reading back the imported identity. If anything fails, inspect the local agent before retrying. The Live asset inventory's Add device guide builds these commands without accessing the manager, Docker socket or enrollment key. macOS and Windows still require manual import. Remote Linux devices require the explicit isolated lab network option below.
+This requires explicit administrator approval, refuses existing agent identities, accepts only the default local TCP listener, preserves a configuration backup, and starts the agent only after reading back the imported identity. If anything fails, inspect the local agent before retrying. The Live asset inventory's Add device guide builds these commands without accessing the manager, Docker socket or enrollment key. Windows and macOS also have native setup paths below. All remote devices require an explicitly configured isolated lab network.
 
-Manager API credential hardening, automatic macOS/Windows key import and broader telemetry validation remain separate steps. Do not open enrollment ports or install a monitoring agent on someone else's endpoint. See the [dedicated lab runbook](docs/lab/LENOVO_WAZUH_SETUP.md) for the version-pinned manual checkpoint.
+Manager API credential hardening and broader telemetry validation remain separate steps. Do not open enrollment ports or install a monitoring agent on someone else's endpoint. See the [dedicated lab runbook](docs/lab/LENOVO_WAZUH_SETUP.md) for the version-pinned manual checkpoint.
 
-## Isolated multi-VM Linux enrollment (preview)
+## Isolated multi-VM enrollment (preview)
 
 Use a separate VirtualBox **Internal Network** adapter on each authorized VM, with unique static private IPv4 addresses on the same subnet and no gateway or default route on that adapter. Do not use a bridged, public, corporate, or NAT adapter for this listener. The CLI checks the adapter and direct subnet but cannot prove the hypervisor's isolation: you must verify it. Keep the existing NAT adapter for software updates if needed. Example addresses below are illustrative, not your actual addresses.
 
@@ -108,6 +108,29 @@ sudo python3 -m deploy.local.agent enroll --key-file /private/path/linux-lab-02.
 ```
 
 The installer verifies that the key's assigned IPv4 and manager are directly attached through the isolated adapter. Check `python3 -m deploy.local.wazuh agents` on the manager. Never reuse an existing agent identity. To return to loopback-only operation, stop managed Wazuh, run `python3 -m deploy.local.wazuh disable-lab-network --apply`, then start it again. No volumes or keys are deleted; remote agents will lose reachability.
+
+## Guided Windows and macOS setup (preview)
+
+Use **Assets → Add device** in Live mode to select the endpoint OS, enter its unique name, enter the manager and endpoint lab IPv4 addresses, confirm authorization, and copy the generated local commands. The display never receives or transfers enrollment keys. Confirm the isolated VM adapter and source-restricted registration using the previous section. Keep existing active agents unchanged.
+
+On the new endpoint, obtain the matching pinned vendor package and SHA-512 from the official Wazuh distribution. Verify the publisher independently. Use a local AegisBridge checkout and an administrator terminal. The scripts refuse existing identities, refuse a different configured manager, validate direct private routing, and do not use remote execution.
+
+**Windows x64 — PowerShell (no Python needed):**
+
+```powershell
+.\deploy\local\windows-agent.ps1 -Package (Read-Host "MSI path") -Sha512 (Read-Host "Vendor SHA-512") -KeyFile (Read-Host "Private key file path") -ManagerIp 192.168.56.10 -Apply
+```
+
+The official filename is `wazuh-agent-4.14.9-1.msi`. The script verifies a staged copy's SHA-512 and Windows Authenticode publisher, opens the vendor installer for review, imports the private key locally, preserves the configuration backup, and starts the service. On an already installed but stopped, unenrolled pinned agent, omit `-Package` and `-Sha512`. Restrict the transferred key file ACL to your account, SYSTEM and Administrators. The installed empty client.keys file must also have a private ACL. If a safety check fails, inspect the local installation; do not delete keys or change permissions broadly. No execution-policy bypass is required or recommended.
+
+**macOS — Terminal with Python 3.9+** (Intel or Apple Silicon):
+
+```sh
+python3 -m deploy.local.agent plan
+sudo python3 -m deploy.local.agent setup --package /private/path/PACKAGE.pkg --sha512 VENDOR_SHA512 --key-file /private/path/endpoint.key --manager-ip 192.168.56.10 --apply
+```
+
+Use the package filename printed by `plan`. The script checks the official package checksum and trusted signature, requires an inactive pinned agent, imports the private key via vendor tooling without command-line secrets, and bootstraps the vendor launch daemon. For an already installed but inactive, unenrolled agent use `enroll` instead of `setup` and omit the package and checksum arguments. Use mode 0600 for the private transferred key. Linux also supports the same combined `setup` command. For all platforms, use your actual lab IPv4 addresses, then verify **Active** via `python3 -m deploy.local.wazuh agents` on the server. A running service does not prove connectivity. The Windows and macOS automation is a preview pending real endpoint validation; CI uses disposable fixtures and does not install real agents on those runners.
 
 ## Enable managed inventory and vulnerability synchronization
 
