@@ -219,13 +219,12 @@ def _persist(
                     select(AlertReference).where(
                         AlertReference.organization_id == integration.organization_id,
                         AlertReference.wazuh_alert_id.in_(identifiers),
-                        AlertReference.data_origin == INTEGRATION_NAME,
                     )
                 ).all()
             }
         for alert in alerts:
             record = existing.get(alert.source_alert_id)
-            if record is not None:
+            if record is not None and record.data_origin == INTEGRATION_NAME:
                 _recover_metadata(record, alert, moment)
         fresh = [alert for alert in alerts if alert.source_alert_id not in existing]
         human_ids = _allocate_ids(session, len(fresh))

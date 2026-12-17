@@ -27,6 +27,16 @@ class AlertListItem(BaseModel):
     investigation_id: str | None
     assignee: PersonRef | None = None
     data_origin: str
+    source_rule_id: str | None = None
+    source_rule_level: int | None = None
+    source_agent_id: str | None = None
+    source_agent_name: str | None = None
+    source_fetched_at: datetime | None = None
+    source_src_ip: str | None = None
+    source_dst_ip: str | None = None
+    source_username: str | None = None
+    source_attack_technique_ids: list[str] = []
+    source_attack_tactics: list[str] = []
 
 
 class SourceTechniqueRef(BaseModel):
@@ -43,12 +53,4 @@ class AlertDetail(AlertListItem):
     attack_version: str | None
     investigation_status: str | None
     investigation_summary: str | None
-    source_rule_id: str | None = None
-    source_rule_level: int | None = None
-    source_agent_id: str | None = None
-    source_agent_name: str | None = None
-    source_fetched_at: datetime | None = None
-    source_src_ip: str | None = None
-    source_dst_ip: str | None = None
-    source_username: str | None = None
     attack_technique_ids: list[SourceTechniqueRef] = []

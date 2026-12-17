@@ -12,7 +12,7 @@ import { PageContainer } from "@/components/navigation/PageContainer";
 import { PageHeader } from "@/components/navigation/PageHeader";
 import { StatusBadge } from "@/components/status/StatusBadge";
 import { StaleDataIndicator } from "@/components/status/StaleDataIndicator";
-import { SEEDED_DATA_LABEL, SEEDED_DATA_NOTE } from "@/features/data-origin";
+import { localLive, SEEDED_DATA_LABEL, SEEDED_DATA_NOTE } from "@/features/data-origin";
 import {
   SocAlertTable,
   type SocFilterOption,
@@ -72,19 +72,16 @@ export function SocPage() {
   const techniqueOptions: SocFilterOption[] = Array.from(
     new Map(
       (catalog.data?.items ?? [])
-        .filter((item) => item.attack_technique_id)
-        .map((item) => [
-          item.attack_technique_id ?? "",
-          {
-            value: item.attack_technique_id ?? "",
-            label: `${item.attack_tactic ?? "ATT&CK"} · ${item.attack_technique_id}`,
-          },
-        ]),
+        .flatMap((item) => [
+          ...(item.attack_technique_id ? [item.attack_technique_id] : []),
+          ...(item.source_attack_technique_ids ?? []),
+        ])
+        .map((id) => [id, { value: id, label: `ATT&CK · ${id}` }] as const),
     ).values(),
   );
 
   return (
-    <AppShell environmentLabel="Development · Seeded">
+    <AppShell environmentLabel={localLive ? "Local · Live" : "Development · Seeded"}>
       <PageContainer data-testid="soc-page">
         <PageHeader
           title="SOC operations"
@@ -140,7 +137,7 @@ export function SocPage() {
         {catalog.isError ? (
           <ErrorState
             title="SOC queue unavailable"
-            description="The development alerts API did not respond. Retry to load the seeded queue. Fixture rows are not substituted."
+            description={localLive ? "The alerts API did not respond. Retry to load local records." : "The development alerts API did not respond. Retry to load the seeded queue. Fixture rows are not substituted."}
             onRetry={() => void catalog.refetch()}
           />
         ) : null}
@@ -154,7 +151,7 @@ export function SocPage() {
         {catalog.isSuccess && (catalog.isFetching || filtered.isFetching || detail.isFetching) ? (
           <div className="mb-6">
             <StaleDataIndicator
-              message="Refreshing development alert queue"
+              message={localLive ? "Refreshing local alert queue" : "Refreshing development alert queue"}
               lastSuccessfulAt={generatedAt}
             />
           </div>
@@ -187,7 +184,7 @@ export function SocPage() {
 
                 <Panel
                   title="Alert triage queue"
-                  description="Development records returned by the alerts API. Selected metadata only. Not a raw Wazuh event index."
+                  description={localLive ? "Local alert references. Selected metadata only, not a raw event index." : "Development records returned by the alerts API. Selected metadata only. Not a raw Wazuh event index."}
                 >
                   <SocAlertTable
                     alerts={visible}
@@ -450,6 +447,18 @@ function TriageContext({ alert }: { alert: SocAlert }) {
           {alert.severity} · {alert.timestampLabel} · {alert.freshness}
         </p>
       </div>
+      {alert.sourceRuleId != null || alert.sourceRuleLevel != null ? (
+        <div>
+          <p className="text-[var(--muted)]">Wazuh rule (source classification, not analyst severity)</p>
+          <p className="mt-1 text-[var(--text)]">{alert.sourceRuleId ?? "Unknown rule"} · Level {alert.sourceRuleLevel ?? "unknown"}</p>
+        </div>
+      ) : null}
+      {alert.sourceIp || alert.destinationIp ? (
+        <div>
+          <p className="text-[var(--muted)]">Source / destination IP</p>
+          <p className="mt-1 text-[var(--text)]">{alert.sourceIp ?? "Not recorded"} / {alert.destinationIp ?? "Not recorded"}</p>
+        </div>
+      ) : null}
       <div>
         <p className="text-[var(--muted)]">Observed behavior</p>
         <p className="mt-1 text-[var(--text)]">{alert.observedBehavior}</p>

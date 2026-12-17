@@ -95,8 +95,11 @@ def main():
         choices=["start", "stop", "logs", "status", "password", "reset", "test", "check-wazuh"],
     )
     parser.add_argument("--mode", choices=["live", "demo"])
+    parser.add_argument("--offline", action="store_true", help="Start using existing local images only; do not rebuild or pull.")
     args = parser.parse_args()
     action = args.action
+    if args.offline and action != "start":
+        parser.error("--offline is only supported for start")
     mode = args.mode
     if mode is None and action == "start" and sys.stdin.isatty():
         mode = input("Choose workspace [live/demo] (live): ").strip().lower() or "live"
@@ -189,7 +192,10 @@ def main():
                 ensure_ca_directory(ROOT)
             except (OSError, CertificateConnectionError):
                 sys.exit("Cannot create the local Live CA directory; check deploy/local/certs permissions.")
-        run(["up", "--build", "--wait", "--wait-timeout", "480"])
+        build = ["--no-build", "--pull", "never"] if args.offline else ["--build"]
+        if args.offline:
+            print("Offline startup: using existing images without checking for updates.")
+        run(["up", *build, "--wait", "--wait-timeout", "480"])
         if live:
             account(run)
         post_deploy(mode, run)

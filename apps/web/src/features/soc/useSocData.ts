@@ -29,6 +29,7 @@ export function useAlertList(query: AlertQuery, enabled: boolean) {
 
 export function useAlertDetail(alertId: string) {
   return useQuery({
+    refetchInterval: import.meta.env.VITE_LOCAL_LIVE === "true" ? 60000 : false,
     queryKey: ["alerts", "detail", alertId],
     queryFn: () => fetchAlert(alertId),
     enabled: alertId.length > 0,

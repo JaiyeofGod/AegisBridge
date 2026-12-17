@@ -283,6 +283,16 @@ export type AlertListItem = {
   attack_tactic: string | null;
   investigation_id: string | null;
   assignee: PersonRef | null;
+  data_origin?: string;
+  source_rule_id?: string | null;
+  source_rule_level?: number | null;
+  source_agent_name?: string | null;
+  source_fetched_at?: string | null;
+  source_username?: string | null;
+  source_src_ip?: string | null;
+  source_dst_ip?: string | null;
+  source_attack_technique_ids?: string[];
+  source_attack_tactics?: string[];
 };
 
 export type AlertDetailResponse = AlertListItem & {

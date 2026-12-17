@@ -55,6 +55,24 @@ class LauncherTests(unittest.TestCase):
         ):
             start.main()
 
+    def test_offline_start_never_builds_or_pulls(self):
+        for mode in ("live", "demo"):
+            with (
+                self.subTest(mode=mode),
+                tempfile.TemporaryDirectory() as tmp,
+                patch.object(start, "ROOT", Path(tmp)),
+                patch.object(start, "LIVE", Path(tmp) / "live"),
+                patch.object(start, "DEMO", Path(tmp) / "demo"),
+                patch.object(start.sys, "argv", ["start.py", "--mode", mode, "--offline"]),
+                patch.object(start.subprocess, "run", return_value=SimpleNamespace(stdout="ready")) as run,
+                patch.object(start, "post_deploy") as verify,
+            ):
+                start.main()
+                args = run.call_args_list[0].args[0]
+                self.assertEqual(args[-6:], ["--no-build", "--pull", "never", "--wait", "--wait-timeout", "480"])
+                self.assertNotIn("--build", args)
+                verify.assert_called_once()
+
     def test_first_live_launch_still_requires_local_owner(self):
         with (
             patch.object(start.sys.stdin, "isatty", return_value=False),

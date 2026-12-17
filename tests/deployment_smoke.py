@@ -240,6 +240,9 @@ def browser_test(pw, password):
                 page.get_by_label("Device operating system").select_option("windows")
                 check(page.get_by_test_id("device-enroll-command").count() == 0,
                       "Unsupported Windows automatic import exposed")
+            if route == "soc":
+                page.get_by_text("Wazuh level 7", exact=True).first.wait_for()
+                page.get_by_text("CI disposable authentication event", exact=True).first.wait_for()
             if route == "vulnerabilities":
                 page.get_by_text("CVE-2025-1234", exact=False).first.wait_for()
         for route in (
@@ -336,6 +339,15 @@ def suite(pw, folder):
             live.run(
                 ["exec", "-T", "api", "/app/apps/api/.venv/bin/python", "-"],
                 input=(ROOT / "tests/local_live_smoke.py").read_text(),
+            )
+        with step("Cached Live startup without rebuild or registry pull"):
+            live.run(["down"])
+            live.run(["up", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "480"])
+            post_deploy("live", live.run)
+        with step("Wazuh metadata recovery and alert deduplication"):
+            live.run(
+                ["exec", "-T", "api", "/app/apps/api/.venv/bin/python", "-"],
+                input=(ROOT / "tests/wazuh_metadata_smoke.py").read_text(),
             )
         with step("Chromium sign-in, dashboard, findings and navigation"):
             browser_test(pw, new)

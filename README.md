@@ -19,6 +19,8 @@ On Windows replace `python3` with `py -3`. Choose a workspace at the Terminal pr
 | Live | `python3 start.py --mode live` | [Local workspace](http://127.0.0.1:8788) |
 | Demo | `python3 start.py --mode demo` | [Sample workspace](http://127.0.0.1:8787) |
 
+After an initial successful build, use `python3 start.py --mode live --offline` (or `--mode demo --offline`) to start cached images without registry access. This does not install updates; run normal startup when online to build current source. If required images are missing, offline startup fails rather than downloading them.
+
 **Live** starts empty. Enter your administrator email, display name, organization and password in Terminal. On later starts the launcher skips setup. Keep the recovery file private. Monitoring stays off until you connect a source.
 
 **Demo** uses simulated records. Sign in as `amara.okonkwo@aegisbridge.example` with the password from `python3 start.py password`. Previous demo installs retain their data and credentials.
