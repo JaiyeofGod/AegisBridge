@@ -32,6 +32,7 @@ class DesktopPreviewTests(unittest.TestCase):
         self.assertEqual(set(page.links), {"http://127.0.0.1:8787", "http://127.0.0.1:8788"})
         self.assertFalse(page.resources)
         self.assertEqual(config["app"]["security"]["capabilities"], [])
+        self.assertEqual(config["bundle"]["windows"]["webviewInstallMode"]["type"], "offlineInstaller")
 
     def test_no_hosted_origin_build_override(self):
         source = (ROOT / "desktop/src/main.rs").read_text()

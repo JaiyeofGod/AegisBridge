@@ -87,6 +87,41 @@ def account(run, reset=False):
         print("Previous key invalidated and sessions revoked.")
 
 
+def verify_offline_config(mode, run, docker, managed):
+    """Validate Compose's effective values, not the raw dotenv spelling."""
+    try:
+        config = json.loads(run(["config", "--format", "json"], capture_output=True).stdout)
+        if config["networks"]["default"].get("internal") is not True:
+            raise ValueError("backend network is not internal")
+        for service in ("api", "worker", "scheduler") if mode == "live" else ("api", "worker"):
+            settings = config["services"][service]["environment"]
+            if any(settings.get(key) != "false" for key in (
+                "VULNERABILITY_SYNC_ENABLED", "THREAT_INTEL_SYNC_ENABLED"
+            )):
+                raise ValueError("public intelligence is enabled")
+            if mode == "live":
+                if settings.get("LOCAL_MANAGER"):
+                    raise ValueError("unmanaged Wazuh manager")
+                enabled = settings.get("WAZUH_ENABLED")
+                if enabled not in ("true", "false"):
+                    raise ValueError("ambiguous Wazuh configuration")
+                if enabled == "true" and (
+                    not managed
+                    or settings.get("WAZUH_INDEXER_URL") != "https://wazuh.indexer:9200"
+                    or settings.get("WAZUH_VERIFY_TLS") != "true"
+                ):
+                    raise ValueError("Wazuh is not the managed local indexer")
+        if managed:
+            network = json.loads(docker.run("network", "inspect", "aegisbridge-wazuh-link"))[0]
+            if network.get("Internal") is not True or (network.get("Labels") or {}).get(
+                "aegisbridge.managed"
+            ) != "true":
+                raise ValueError("managed connection is not internal")
+    except (ValueError, KeyError, TypeError, IndexError, subprocess.CalledProcessError):
+        # Compose config contains secrets; never print the resolved configuration.
+        sys.exit("Offline startup refused: effective networking or integration settings are not local-only.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -204,6 +239,8 @@ def main():
                 ensure_ca_directory(ROOT)
             except (OSError, CertificateConnectionError):
                 sys.exit("Cannot create the local Live CA directory; check deploy/local/certs permissions.")
+        if args.offline:
+            verify_offline_config(mode, run, offline_docker, managed if live else False)
         build = ["--no-build", "--pull", "never"] if args.offline else ["--build"]
         if args.offline:
             print("Offline startup: using existing images without checking for updates.")

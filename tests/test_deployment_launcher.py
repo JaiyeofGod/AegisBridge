@@ -68,8 +68,10 @@ class LauncherTests(unittest.TestCase):
                     command=["docker", "--host", "unix:///var/run/docker.sock"], env={})),
                 patch.object(start.subprocess, "run", return_value=SimpleNamespace(stdout="ready")) as run,
                 patch.object(start, "post_deploy") as verify,
+                patch.object(start, "verify_offline_config") as guard,
             ):
                 start.main()
+                guard.assert_called_once()
                 args = run.call_args_list[0].args[0]
                 self.assertEqual(args[-6:], ["--no-build", "--pull", "never", "--wait", "--wait-timeout", "480"])
                 self.assertNotIn("--build", args)
@@ -104,6 +106,44 @@ class LauncherTests(unittest.TestCase):
                 start.main()
             finally:
                 self.assertFalse(start.LIVE.exists())
+
+    def test_effective_offline_config_rejects_quoted_and_external_settings(self):
+        from copy import deepcopy
+        from unittest.mock import Mock
+        env = {"VULNERABILITY_SYNC_ENABLED": "false", "THREAT_INTEL_SYNC_ENABLED": "false",
+               "WAZUH_ENABLED": "false", "LOCAL_MANAGER": ""}
+        base = {"networks": {"default": {"internal": True}},
+                "services": {key: {"environment": dict(env)}
+                             for key in ("api", "worker", "scheduler")}}
+        docker = Mock()
+        def verify(config, managed=False):
+            run = Mock(return_value=SimpleNamespace(stdout=json.dumps(config)))
+            start.verify_offline_config("live", run, docker, managed)
+            run.assert_called_once_with(["config", "--format", "json"], capture_output=True)
+        verify(base)
+        for key, value in (
+            ("VULNERABILITY_SYNC_ENABLED", "true"),
+            ("THREAT_INTEL_SYNC_ENABLED", "true"),
+            ("WAZUH_ENABLED", "true"),
+            ("LOCAL_MANAGER", "https://external.invalid"),
+        ):
+            cfg = deepcopy(base)
+            cfg["services"]["worker"]["environment"][key] = value
+            with self.assertRaisesRegex(SystemExit, "Offline startup refused"):
+                verify(cfg)
+        cfg = deepcopy(base)
+        cfg["networks"]["default"]["internal"] = False
+        with self.assertRaisesRegex(SystemExit, "Offline startup refused"):
+            verify(cfg)
+        cfg = deepcopy(base)
+        for service in cfg["services"].values():
+            service["environment"].update(WAZUH_ENABLED="true", WAZUH_VERIFY_TLS="true",
+                                           WAZUH_INDEXER_URL="https://wazuh.indexer:9200")
+        docker.run.return_value = json.dumps([{"Internal": True, "Labels": {"aegisbridge.managed": "true"}}])
+        verify(cfg, True)
+        cfg["services"]["worker"]["environment"]["WAZUH_INDEXER_URL"] = "https://external.invalid"
+        with self.assertRaisesRegex(SystemExit, "Offline startup refused"):
+            verify(cfg, True)
 
     def test_first_live_launch_still_requires_local_owner(self):
         with (
