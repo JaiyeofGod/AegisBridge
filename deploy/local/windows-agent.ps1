@@ -135,9 +135,14 @@ function Assert-LabRoute([string]$Manager, [string]$Source) {
 }
 
 function Read-VendorChecksum([string]$Text, [string]$Name) {
-    $pattern = '\A([0-9a-fA-F]{128})[ \t]+\*?' + [regex]::Escape($Name) + '\s*\z'
-    if ($Text -cnotmatch $pattern) { throw 'Invalid vendor checksum.' }
-    return $Matches[1]
+    # The fixed per-package HTTPS checksum URL may publish a digest alone,
+    # GNU sha512sum output, or BSD tagged output. Reject other filenames.
+    $Text = $Text.Trim().TrimStart([char]0xFEFF)
+    $plain = '\A([0-9a-fA-F]{128})\z'
+    $gnu = '\A([0-9a-fA-F]{128})[ \t]+\*?' + [regex]::Escape($Name) + '\z'
+    $bsd = '\ASHA512\s*\(' + [regex]::Escape($Name) + '\)\s*=\s*([0-9a-fA-F]{128})\z'
+    if ($Text -match $plain -or $Text -match $gnu -or $Text -match $bsd) { return $Matches[1] }
+    throw 'Invalid vendor checksum.'
 }
 
 function Save-VendorFile([string]$Url, [string]$Path, [long]$Maximum) {

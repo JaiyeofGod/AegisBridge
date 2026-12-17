@@ -51,6 +51,8 @@ Write-Host 'PASS native Windows route policy fixtures'
 $name = 'wazuh-agent-4.14.9-1.msi'
 $digest = 'a' * 128
 Assert-Equal (Read-VendorChecksum "$digest  $name" $name) $digest
+Assert-Equal (Read-VendorChecksum "$digest" $name) $digest
+Assert-Equal (Read-VendorChecksum "SHA512 ($name) = $digest" $name) $digest
 Assert-Rejected { Read-VendorChecksum "$digest  other.msi" $name }
 Assert-Rejected { Read-VendorChecksum "bad  $name" $name }
 Write-Host 'PASS native Windows vendor checksum validation'
