@@ -34,7 +34,8 @@ Status is not a certification: a phase closes only when all mandatory checkpoint
 - [x] Local React/FastAPI, PostgreSQL, Valkey, SeaweedFS, worker and scheduler deployment; separate Demo/Live.
 - [x] Local first-time administrator/organization setup and local account recovery foundation.
 - [x] Managed Wazuh provisioning and connection demonstrated in the Kali lab.
-- [x] Local desktop launcher preview: bundled workspace selector and loopback-only navigation, no hosted URL override.\n- [ ] Native **application** installer: Windows MSI/EXE, macOS PKG/DMG, supported Linux packages; desktop icon/launcher, graphical setup and start/stop/status.
+- [x] Local desktop launcher preview: bundled workspace selector and loopback-only navigation, no hosted URL override.\n- [x] Graphical setup preview: verified application images, local account creation, recovery file and service checks (existing local Docker required; final packaging/acceptance separate).
+- [ ] Native **application** installer: Windows MSI/EXE, macOS PKG/DMG, supported Linux packages; desktop icon/launcher, graphical setup and start/stop/status.
 - [ ] Guided prerequisites/resource checks, explicit elevation, supported virtualization/runtime, local credentials and database initialization, service readiness and actionable recovery. No Git/Python/terminal required of ordinary users.
 - [x] Application-image transfer preview: explicit tags, separately trusted manifest digest, archive/platform/configuration checks, local daemon, conflict rejection and offline cached startup.\n- [ ] Versioned offline bundles with all required runtime images, software, dependencies and verification material; no first-run image pull, CDN, license activation or external font.
 - [ ] Local secure upgrades, rollback, backup and data-preserving uninstall; explicitly choose destructive removal.
@@ -173,3 +174,4 @@ The [original roadmap](https://github.com/JaiyeofGod/AegisBridge/blob/90ed76fc33
 | 24 Advanced identity/directory | 9 |
 
 Retain the approved Figma design, sign-in/overview, reduced-motion/accessibility work and original non-goals: no second SIEM, malware execution platform, full scanner from scratch, IAM provider replacement, unlicensed framework republishing or offensive activity outside authorized lab.
+

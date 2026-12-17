@@ -1,0 +1,39 @@
+name: Local setup wizard packaging
+on:
+  workflow_dispatch:
+  push:
+    branches: ['**']
+    paths: ['setup_gui.py', 'start.py', 'deploy/local/**', '.github/workflows/install-wizard.yml', 'tests/test_deployment_install_wizard.py']
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+
+jobs:
+  wizard:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test source and package standalone setup preview
+        run: |
+          python -m pip install pyinstaller==6.12.0
+          python setup_gui.py --self-test
+          python -m PyInstaller --noconfirm --clean --onedir --windowed --name AegisBridgeSetup --add-data "deploy/local/compose.yaml:deploy/local" --add-data "deploy/local/live.yaml:deploy/local" --add-data "deploy/local/managed-wazuh.yaml:deploy/local" setup_gui.py
+      - name: Verify frozen application configuration and Tk runtime
+        run: python -c "import subprocess,sys; from pathlib import Path; p=Path('dist/AegisBridgeSetup.app/Contents/MacOS/AegisBridgeSetup' if sys.platform=='darwin' else 'dist/AegisBridgeSetup/AegisBridgeSetup.exe' if sys.platform=='win32' else 'dist/AegisBridgeSetup/AegisBridgeSetup'); subprocess.run([str(p.resolve()), '--self-test'], check=True)"
+      - name: Exercise frozen graphical interface under Linux display
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth
+          xvfb-run -a dist/AegisBridgeSetup/AegisBridgeSetup --ui-test

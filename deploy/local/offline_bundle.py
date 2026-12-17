@@ -51,23 +51,30 @@ def local_host(endpoint):
 
 
 class LocalDocker:
-    def __init__(self):
+    def __init__(self, executable="docker"):
         if any(os.environ.get(k) for k in ("DOCKER_HOST", "DOCKER_CONTEXT")):
             raise ValueError("Select a local Docker context first; unset DOCKER_HOST and DOCKER_CONTEXT.")
         self.env = {k: v for k, v in os.environ.items()
                     if k not in ("DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_TLS", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH")}
+        if getattr(sys, "frozen", False) and sys.platform.startswith("linux"):
+            original = self.env.pop("LD_LIBRARY_PATH_ORIG", None)
+            if original is None:
+                self.env.pop("LD_LIBRARY_PATH", None)
+            else:
+                self.env["LD_LIBRARY_PATH"] = original
+        self.process_options = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
         raw = subprocess.run(
-            ["docker", "context", "inspect", "--format", "{{json .Endpoints.docker.Host}}"],
-            env=self.env, check=True, text=True, capture_output=True,
+            [executable, "context", "inspect", "--format", "{{json .Endpoints.docker.Host}}"],
+            env=self.env, check=True, text=True, capture_output=True, **self.process_options,
         ).stdout
         self.host = json.loads(raw)
         if not local_host(self.host):
             raise ValueError("A local Docker socket or local Windows Docker named pipe is required.")
-        self.command = ["docker", "--host", self.host]
+        self.command = [executable, "--host", self.host]
 
     def run(self, *parts):
         return subprocess.run([*self.command, *parts], env=self.env, check=True,
-                              text=True, capture_output=True).stdout
+                              text=True, capture_output=True, **self.process_options).stdout
 
     def platform(self):
         info = json.loads(self.run("info", "--format", "{{json .}}"))

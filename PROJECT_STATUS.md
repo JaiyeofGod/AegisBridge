@@ -12,7 +12,7 @@
 
 ## Phase 1 work (new priority)
 
-Finish Phase 1 before resuming Phase 2/3. An application-image transfer preview now exports only explicit local application/dependency tags and checks separately trusted manifest SHA-512, archive checksum, platform, Compose configuration and exact identities before/after loading. Offline startup rejects remote Docker contexts, enabled public feeds and unmanaged Wazuh. Fast local tests passed (55), including effective Compose settings and desktop launcher checks; exact-commit hosted checks and real offline installation acceptance tracked separately. The native desktop preview now selects local Live/Demo, rejects external navigation and removes hosted-origin configuration. Windows preview is configured to embed offline WebView2; verify native install on real Windows before acceptance. Demo and Live backend network and effective offline Compose settings are checked before offline launch. It does not provision the service stack. The complete native installer, Wazuh bundle, signed release, graphical first-run flow and upgrade mechanism are still open.
+Finish Phase 1 before resuming Phase 2/3. An application-image transfer preview now exports only explicit local application/dependency tags and checks separately trusted manifest SHA-512, archive checksum, platform, Compose configuration and exact identities before/after loading. Offline startup rejects remote Docker contexts, enabled public feeds and unmanaged Wazuh. Fast local tests passed (55), including effective Compose settings and desktop launcher checks; exact-commit hosted checks and real offline installation acceptance tracked separately. The native desktop preview now selects local Live/Demo, rejects external navigation and removes hosted-origin configuration. Windows preview is configured to embed offline WebView2; verify native install on real Windows before acceptance. Demo and Live backend network and effective offline Compose settings are checked before offline launch. The desktop launcher remains separate from the graphical setup preview. The setup wizard checks a local Docker engine and a trusted application-image manifest, uses private installation state, creates the first Live account and recovery file, and verifies local services without image pulls. Native installer integration, full offline engine/Wazuh provisioning, graphical recovery, signing, upgrades and physical-device acceptance remain open.
 
 ## Immediate checkpoints
 
@@ -116,3 +116,4 @@ Still verify at Phase 1 start:
 - Do not scaffold React or FastAPI until Phase 1 authorization
 - Do not install application packages during Phase 0
 - Do not download datasets, install Wazuh, or fabricate evidence
+

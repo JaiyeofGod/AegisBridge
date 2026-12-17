@@ -1,7 +1,5 @@
 # AegisBridge
 
-**Product roadmap:** [12-phase roadmap](ROADMAP.md) · [Local-only decision](docs/decisions/ADR-022-local-only-distribution.md) · [Current status](PROJECT_STATUS.md). AegisBridge's target is an offline installable app for personal, research and organizational use, with an easy native installation experience (Windows/macOS/Linux), no cloud accounts or runtime dependencies. The commands below describe the current source-based preview, not the finished offline installer. Initial downloads and legacy optional public feeds are gaps to eliminate before release. Real monitoring stays local; use only authorized LAN devices.
-
 AegisBridge helps security teams track assets, investigate alerts, prioritize vulnerabilities and collect evidence for audits. It brings security operations and governance, risk and compliance (GRC) into one workspace. A separate cyber range catalog maps lab systems and their relationships.
 
 ## Run locally
@@ -29,24 +27,24 @@ After an initial successful build, use `python3 start.py --mode live --offline` 
 
 Use `python3 start.py stop --mode live` to stop without deleting data. Substitute `status` or `logs` to troubleshoot. Switch by stopping one workspace and starting the other. Each has separate database and file volumes, cookies, local configuration and ports. Keep both `.env.aegis-*.local` files private and backed up with their respective volumes.
 
-## Transfer application images for offline startup (Phase 1 preview)
+### Graphical local setup (preview)
 
-On a trusted build machine, build both Demo and Live using the matching checkout. Export only the ten application and dependency image tags (no containers, volumes, account data, keys or environment files):
+For a fresh installation, with a trusted local Linux-container Docker engine and
+Compose already running, launch the source preview with `python setup_gui.py`
+(Python with Tk required). The standalone Windows, macOS and Linux packaging
+workflow builds the same wizard with its Python/Tk runtime included; these are
+preview builds, not signed end-user installers.
 
-```sh
-python3 -m deploy.local.offline_bundle export /path/to/new-image-bundle
-```
-
-Transfer the resulting directory locally, and communicate the printed manifest SHA-512 through a separately trusted channel. On the target machine use the same checkout and a local Linux container engine of the same architecture:
-
-```sh
-python3 -m deploy.local.offline_bundle import /path/to/image-bundle --manifest-sha512 TRUSTED_DIGEST --apply
-python3 start.py --mode live --offline
-```
-
-The importer validates configuration hashes, platform, the complete image set, archive integrity and exact image identities. It refuses conflicting existing tags, remote Docker contexts and unapproved imports; it stages a private copy of the archive, so allow disk room for both that copy and imported images. A digest only authenticates the bundle if obtained independently from a trusted source. The offline launcher validates effective Compose configuration before startup, refusing public feeds, unmanaged Wazuh configuration and non-internal backend networks. Demo and Live backend networks are internal; the loopback web service uses a separate browser network. Managed Wazuh's own update behavior still requires separate offline validation. No registry pulls during offline startup.
-
-This is a source-based **application-image transfer preview**, not the finished offline installation bundle: Python, Docker/Compose, matching checkout, interactive first account setup, Wazuh provisioning and OS-specific dependencies remain separate. Actual offline Wazuh operation and native desktop installation still require acceptance testing.
+Select Live or Demo, the local application image bundle folder and its separately
+trusted manifest SHA-512. For Live, enter the first local administrator details.
+The wizard verifies exact image identities and configuration, starts without
+pulling or building, and checks service health before offering the local URL.
+It refuses an existing source-launcher workspace; do not use it to migrate your
+existing lab. Private configuration and recovery files remain in
+`~/.aegisbridge/desktop-install`. Back up the recovery file offline. Graphical
+password recovery, upgrades, full offline Wazuh and container engine
+provisioning, native installer signing and real-device acceptance are pending.
+Windows file protection uses the user's existing home directory ACLs.
 
 ## Recover the local administrator account
 
@@ -69,7 +67,7 @@ python3 -m deploy.local.wazuh start
 python3 -m deploy.local.wazuh status
 ```
 
-The first preparation downloads the pinned upstream Docker configuration and images, generates local credentials and certificates, and keeps everything under your private home directory, outside the AegisBridge repository. The resource check requires four Docker CPUs, 8 GiB Docker RAM, 50 GiB free host storage, and the indexer kernel limit. Docker Desktop also needs enough space in its disk image. Prefer the dedicated lab host, not a memory-constrained laptop. The current Wazuh software and vulnerability update paths require outbound connections; the offline release must replace these with supported verified local artifacts or explicitly report unavailable/stale coverage. Only the agent telemetry listener and dashboard bind to loopback; manager API and enrollment ports are not published. The manager's automatic enrollment is disabled. Do not expose the dashboard or any manager port to LAN or internet. This is a preview, not a hardened production Wazuh deployment; the manager API built-in accounts require separate review before any broader access.
+The first preparation downloads the pinned upstream Docker configuration and images, generates local credentials and certificates, and keeps everything under your private home directory, outside the AegisBridge repository. The resource check requires four Docker CPUs, 8 GiB Docker RAM, 50 GiB free host storage, and the indexer kernel limit. Docker Desktop also needs enough space in its disk image. Prefer the dedicated lab host, not a memory-constrained laptop. Wazuh's own software and vulnerability updates require outbound connections. Only the agent telemetry listener and dashboard bind to loopback; manager API and enrollment ports are not published. The manager's automatic enrollment is disabled. Do not expose the dashboard or any manager port to LAN or internet. This is a preview, not a hardened production Wazuh deployment; the manager API built-in accounts require separate review before any broader access.
 
 After initializing Live once, stop it without removing volumes. Connect the managed read-only indexer and restart Live:
 
@@ -180,12 +178,12 @@ Each five-minute poll handles up to 500 recent alerts, the first 1,000 agents an
 
 ## Optional public CVE updates
 
-**Legacy preview capability; not supported under the new release policy.** Leave `LIVE_FEEDS` disabled. The current worker can query external services when enabled, potentially disclosing tracked CVE IDs. Offline verified snapshot imports are planned; test WAN-denied operation before claiming release readiness. Use managed local Wazuh only; verify local network configuration.
+Live starts with an internal backend network. Enabling Wazuh or setting `LIVE_FEEDS=true` allows outbound networking. Only enable feeds if you permit external CVE queries. The existing daily worker uses NVD, CISA KEV and FIRST EPSS at 06:00 UTC. Queries can disclose tracked CVE IDs. Leave feeds disabled to use local records alone. Stop and restart Live after changing these settings.
 
 ## Other installation options
 
-- [Local desktop preview](desktop/README.md): bundled workspace selection opens only local Live/Demo. It still requires separately started services; complete native application setup and offline packages are pending.
-- [Historical Coolify deployment](docs/deployment/COOLIFY_DEPLOYMENT.md) is archived; do not use as a supported release path.
+- [Desktop preview](desktop/README.md) for an existing hosted service. Package manager releases are pending.
+- [Production deployment with Coolify](docs/deployment/COOLIFY_DEPLOYMENT.md) for a shared server.
 
 ## Verify an installation
 
