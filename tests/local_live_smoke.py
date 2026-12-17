@@ -268,11 +268,13 @@ with SessionLocal.begin() as db:
     d.telemetry_status = "active"
     d.telemetry_observed_at = now - timedelta(minutes=31)
     assert effective_health(d, now) == "stale"
+    db.flush()  # SessionLocal disables autoflush; query the persisted observation.
     assert db.scalar(select(health_status_expression(now)).where(Asset.id == d.id)) == "stale"
     local_wazuh.update_agent_health(d, {"status": "active", "timestamp": now.isoformat()}, now)
     local_wazuh.update_agent_health(d, {"status": "disconnected", "timestamp": (now - timedelta(minutes=1)).isoformat()}, now)
     assert effective_health(d, now) == "active"
     assert d.platform == "macOS"
+    db.flush()
     assert db.scalar(select(health_status_expression(now)).where(Asset.id == d.id)) == "active"
 
 # Distinct results across composite pages, and incomplete query is not committed.
