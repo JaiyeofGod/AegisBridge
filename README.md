@@ -41,10 +41,69 @@ The wizard verifies exact image identities and configuration, starts without
 pulling or building, and checks service health before offering the local URL.
 It refuses an existing source-launcher workspace; do not use it to migrate your
 existing lab. Private configuration and recovery files remain in
-`~/.aegisbridge/desktop-install`. Back up the recovery file offline. Graphical
-password recovery, upgrades, full offline Wazuh and container engine
-provisioning, native installer signing and real-device acceptance are pending.
+`~/.aegisbridge/desktop-install`. Back up the recovery file offline. Graphical password recovery and data-preserving service controls are available.
+The preview does not automatically migrate existing installations. Signed native
+release integration, transactional upgrades/rollback and real-device acceptance
+remain pending.
 Windows file protection uses the user's existing home directory ACLs.
+
+### Local Docker prerequisite installer
+
+Choose **Install Docker** in the setup wizard. Supply an independently obtained
+vendor runtime folder and the separately trusted SHA-512 of its `runtime.json`:
+
+```json
+{"format":1,"platform":"windows/amd64","files":{"Docker Desktop Installer.exe":"<128 hex SHA-512>"}}
+```
+
+For macOS use `macos/amd64` or `macos/arm64` with `Docker.dmg`; for supported
+Debian/Ubuntu hosts use `linux/amd64` or `linux/arm64` with the Docker Engine,
+CLI, containerd, Compose DEBs and every required offline dependency. Obtain
+vendor software and verification material from a trusted build computer.
+The wizard stages and checks each file before execution. It never downloads
+a runtime, accepts vendor terms, silently enables virtualization, or grants
+root-equivalent Docker group membership. Windows WSL2, OS virtualization and
+vendor prerequisites may require separate approval or reboot. The installer
+invocation is a preview, not yet a validated native offline installation.
+
+### Local maintenance and backups
+
+The GUI can start/stop/status, remove service containers without volumes,
+reset the Live account with the current recovery key, and create a cold
+application backup after stopping the workspace. Private backups are under
+`~/.aegisbridge/backups` and include database, object storage, environment
+and recovery files. Keep them offline and private; they contain sensitive
+credentials and data. Save the displayed manifest SHA-512 separately.
+Restore only into an unused workspace with matching verified cached images.
+The restore refuses existing application resources, verifies file hashes and
+rejects unsafe tar entries before creating volumes. It does not restore Wazuh
+data or perform a schema upgrade; failed partial restores require explicit
+local intervention. Do not use the wizard to modify an existing source-based lab.
+
+### Offline managed Wazuh preview (Linux host)
+
+On a trusted connected build host, obtain the Wazuh Docker source at pinned
+commit `56ece955b1107b7b62823afae5b7057e1dab9d98`, pull the pinned manager,
+indexer, dashboard and certificate generator images, then:
+
+```sh
+python3 -m deploy.local.offline_wazuh export --directory ./wazuh-media --upstream-checkout /path/to/wazuh-docker
+```
+
+Carry the media and separately authenticated manifest SHA-512 to the local host.
+On a fresh Linux installation, explicitly run:
+
+```sh
+python3 -m deploy.local.offline_wazuh prepare --directory /path/to/wazuh-media --manifest-sha512 TRUSTED_SHA512 --apply
+python3 -m deploy.local.offline_wazuh start --apply
+```
+
+The target needs no Git checkout or downloaded certificate script. It generates
+new private certificate keys with bundled OpenSSL in a network-disabled
+container, uses verified cached images, and keeps the Wazuh backend network
+internal. Existing managed resources are refused. The offline profile disables
+online vulnerability feed refresh; verified offline CTI feeds, full graphical
+Wazuh integration and cross-platform physical acceptance remain pending.
 
 ## Recover the local administrator account
 

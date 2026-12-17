@@ -205,6 +205,8 @@ def install(root, mode, image_dir, digest, credentials, progress=lambda _: None,
             raise SetupError("Image bundle does not match the local engine.")
         # Verify exact identities immediately before starting services.
         docker.verify_images(manifest["images"], manifest["platform"])
+        from deploy.local.workspace_lifecycle import remember
+        remember(root, manifest)
         path = state_env(root, mode, docker)
         run = compose_runner(root, mode, path, docker)
         try:

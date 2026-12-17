@@ -98,21 +98,23 @@ class LocalDocker:
                 raise ValueError("Image identity or platform mismatch: " + name)
 
 
-def export_bundle(destination, docker):
+def export_bundle(destination, docker, *, images=None, configuration=None):
     """Save only explicit image tags, never containers, volumes or configuration."""
     platform = docker.platform()
     existing = docker.images()
-    expected = {name: existing.get(name) for name in IMAGES}
+    images = IMAGES if images is None else images
+    configuration = config_hashes() if configuration is None else configuration
+    expected = {name: existing.get(name) for name in images}
     if any(not IMAGE_ID.fullmatch(identity or "") for identity in expected.values()):
         raise ValueError("Required application images are missing. Build both workspaces in a trusted build environment first.")
     docker.verify_images(expected, platform)
     destination.mkdir(mode=0o700)
     try:
         archive = destination / ARCHIVE
-        docker.run("image", "save", "--output", str(archive.resolve()), *IMAGES)
+        docker.run("image", "save", "--output", str(archive.resolve()), *images)
         docker.verify_images(expected, platform)
         manifest = {"format": 1, "platform": platform, "images": expected,
-                    "configuration": config_hashes(),
+                    "configuration": configuration,
                     "archive_sha512": sha512(archive), "archive_bytes": archive.stat().st_size}
         (destination / MANIFEST).write_text(json.dumps(manifest, sort_keys=True, indent=2) + "\n", encoding="utf-8")
         return sha512(destination / MANIFEST)
@@ -121,7 +123,9 @@ def export_bundle(destination, docker):
         raise
 
 
-def read_manifest(bundle, trusted_sha512):
+def read_manifest(bundle, trusted_sha512, *, images=None, configuration=None):
+    required_images = IMAGES if images is None else images
+    configuration = config_hashes() if configuration is None else configuration
     if not DIGEST.fullmatch(trusted_sha512.lower()):
         raise ValueError("Supply a separately trusted SHA-512 for the manifest.")
     path = bundle / MANIFEST
@@ -139,10 +143,10 @@ def read_manifest(bundle, trusted_sha512):
     if type(manifest["format"]) is not int or manifest["format"] != 1:
         raise ValueError("Unsupported bundle format.")
     images = manifest["images"]
-    if (not isinstance(images, dict) or set(images) != set(IMAGES)
+    if (not isinstance(images, dict) or set(images) != set(required_images)
             or any(not isinstance(v, str) or not IMAGE_ID.fullmatch(v) for v in images.values())):
         raise ValueError("Incomplete or unexpected application image set.")
-    if manifest["platform"] not in ("linux/amd64", "linux/arm64") or manifest["configuration"] != config_hashes():
+    if manifest["platform"] not in ("linux/amd64", "linux/arm64") or manifest["configuration"] != configuration:
         raise ValueError("Bundle platform or deployment configuration is incompatible.")
     if (not isinstance(manifest["archive_sha512"], str) or not DIGEST.fullmatch(manifest["archive_sha512"])
             or type(manifest["archive_bytes"]) is not int or manifest["archive_bytes"] <= 0):
@@ -150,13 +154,13 @@ def read_manifest(bundle, trusted_sha512):
     return manifest
 
 
-def import_bundle(bundle, trusted_sha512, docker):
+def import_bundle(bundle, trusted_sha512, docker, *, images=None, configuration=None):
     """Verify before load, refuse conflicting tags, and recheck exact image identities.
 
     Copy into private staging before hashing so a removable source cannot swap the
     archive between verification and load. No existing image upgrades are attempted.
     """
-    manifest = read_manifest(bundle, trusted_sha512)
+    manifest = read_manifest(bundle, trusted_sha512, images=images, configuration=configuration)
     if docker.platform() != manifest["platform"]:
         raise ValueError("Bundle does not match the local Docker engine platform.")
     expected = manifest["images"]

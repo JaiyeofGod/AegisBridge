@@ -397,6 +397,11 @@ def ensure_network():
 
 def start():
     stack = validated_home()
+    if (stack / "offline-images.json").exists():
+        from deploy.local import offline_wazuh, offline_bundle
+        offline_wazuh.start(offline_bundle.LocalDocker(), stack)
+        print("Started verified offline Wazuh. Check readiness before connection.")
+        return
     check_resources()
     from deploy.local.lab_network import verify_binding
     verify_binding(stack)

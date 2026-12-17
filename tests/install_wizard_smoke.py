@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from deploy.local import install_wizard as wizard, offline_bundle as bundle
+from deploy.local import install_wizard as wizard, offline_bundle as bundle, workspace_lifecycle as life
 from deploy.local.wazuh import ensure_ca_directory
 from playwright.sync_api import sync_playwright
 
@@ -63,6 +63,34 @@ def main():
                     finally:
                         client.dispose()
                     print("PASS wizard " + mode + " startup and authentication")
+                    if mode == "live":
+                        key = Path(result["recovery"]).read_text().strip()
+                        password = secrets.token_hex(32)
+                        life.execute(root, mode, "reset", docker,
+                                     dict(email=email, password=password, key=key))
+                    life.execute(root, mode, "stop", docker)
+                    life.execute(root, mode, "backup", docker)
+                    media = next((temp / "backups").glob(mode + "-*"))
+                    digest2 = bundle.sha512(media / "backup.json")
+                    life.execute(root, mode, "uninstall", docker)
+                    # Explicit disposable CI only: remove original volumes to model a fresh host.
+                    wizard.compose_runner(root, mode, root / (".env.aegis-" + mode + ".local"), docker)(
+                        ["down", "--volumes", "--remove-orphans"])
+                    restored = temp / ("restored-" + mode)
+                    try:
+                        life.restore(restored, media, digest2, docker)
+                        life.execute(restored, mode, "start", docker)
+                        client = pw.request.new_context(base_url=result["url"])
+                        try:
+                            response = client.post("/api/v1/auth/login", data={"email": email, "password": password})
+                            assert response.status == 200, "Restored account sign-in failed"
+                        finally:
+                            client.dispose()
+                        print("PASS wizard " + mode + " backup, restore and authentication")
+                    finally:
+                        restored_env = restored / (".env.aegis-" + mode + ".local")
+                        if restored_env.is_file():
+                            wizard.compose_runner(restored, mode, restored_env, docker)(["down", "--volumes", "--remove-orphans"])
                 finally:
                     path = root / (".env.aegis-" + mode + ".local")
                     if path.is_file():
