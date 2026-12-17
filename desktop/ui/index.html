@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>AegisBridge Local</title>
+<style>
+:root { color-scheme: dark; font-family: system-ui, sans-serif; background: #101722; color: #eaf0f8; }
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 32px; }
+main { width: min(100%, 680px); }
+header { margin-bottom: 32px; }
+h1 { font-size: clamp(2rem, 5vw, 3rem); letter-spacing: -.035em; margin: 0 0 8px; }
+p { color: #aab9cc; line-height: 1.6; }
+section { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+a { display: block; background: #172333; border: 1px solid #34465d; border-radius: 12px; padding: 24px; text-decoration: none; color: inherit; }
+a:hover { border-color: #60d5e6; background: #1c3041; }
+a:focus-visible { outline: 3px solid #60d5e6; outline-offset: 4px; }
+strong { display: block; font-size: 1.16rem; margin-bottom: 6px; }
+a span { color: #aab9cc; display: block; line-height: 1.5; }
+aside { margin-top: 24px; padding: 18px; border-left: 3px solid #60d5e6; background: #14202d; }
+aside p { margin: 0; }
+small { display: block; color: #aab9cc; margin-top: 24px; line-height: 1.5; }
+</style>
+</head>
+<body>
+<main>
+<header><h1>AegisBridge</h1><p>Choose your local security workspace.</p></header>
+<section aria-label="Workspaces">
+<a href="http://127.0.0.1:8788"><strong>Open Live</strong><span>Monitor your authorized devices and review real security events.</span></a>
+<a href="http://127.0.0.1:8787"><strong>Open Demo</strong><span>Explore the platform using an isolated synthetic workspace.</span></a>
+</section>
+<aside><p>Application services must already be running. First-time service installation and account setup are still handled by the local launcher in this preview. If a workspace cannot open, restart this desktop preview after starting the local services.</p></aside>
+<small>No external sign-in or hosted server is used by this desktop preview.</small>
+</main>
+</body>
+</html>

@@ -184,7 +184,7 @@ Each five-minute poll handles up to 500 recent alerts, the first 1,000 agents an
 
 ## Other installation options
 
-- [Desktop preview](desktop/README.md) is historical; native local application packages are pending. Do not configure a hosted service.
+- [Local desktop preview](desktop/README.md): bundled workspace selection opens only local Live/Demo. It still requires separately started services; complete native application setup and offline packages are pending.
 - [Historical Coolify deployment](docs/deployment/COOLIFY_DEPLOYMENT.md) is archived; do not use as a supported release path.
 
 ## Verify an installation
