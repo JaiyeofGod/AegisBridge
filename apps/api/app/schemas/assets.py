@@ -17,6 +17,8 @@ class AssetListItem(BaseModel):
     exposure: str
     environment: str
     telemetry_status: str
+    telemetry_reported_status: str | None = None
+    telemetry_observed_at: datetime | None = None
     lifecycle: str
     platform: str | None
     last_seen_at: datetime | None

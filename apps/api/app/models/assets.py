@@ -47,6 +47,7 @@ class Asset(UUIDMixin, TimestampMixin, Base):
     os_version: Mapped[str | None] = mapped_column(String(120))
     ip_address: Mapped[str | None] = mapped_column(String(64))
     telemetry_status: Mapped[str] = mapped_column(String(64), nullable=False)
+    telemetry_observed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     organization: Mapped[Organization] = relationship()

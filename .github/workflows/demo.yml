@@ -20,6 +20,9 @@ jobs:
       - name: Native PowerShell enrollment validation (disposable fixtures)
         shell: powershell
         run: .\tests\windows_agent_smoke.ps1
+      - name: Verify official Windows MSI download (no install)
+        shell: powershell
+        run: .\tests\windows_agent_download.ps1
   macos-enrollment:
     runs-on: macos-latest
     timeout-minutes: 10
@@ -32,6 +35,8 @@ jobs:
           python-version: '3.12'
       - name: Native macOS enrollment regression (mocked vendor services)
         run: python3 -m unittest discover -s tests -p 'test_deployment_macos.py' -v
+      - name: Verify official macOS package downloads (no install)
+        run: python3 tests/vendor_package_smoke.py macos
   smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -47,6 +52,8 @@ jobs:
           python-version: '3.12'
       - name: Check launcher and deployment verification
         run: python3 -m unittest discover -s tests -p 'test_deployment*.py' -v
+      - name: Verify official Linux package downloads (no install)
+        run: python3 tests/vendor_package_smoke.py linux
       - name: Verify pinned Wazuh image password hashing
         run: python3 -c 'from deploy.local.wazuh import bcrypt, password; bcrypt(password()); print("PASS vendor image bcrypt")'
       - name: Verify real Wazuh certificate preparation and local enrollment

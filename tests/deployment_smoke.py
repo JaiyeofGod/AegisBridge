@@ -252,11 +252,11 @@ def browser_test(pw, password):
                 consent.check()
                 check("--agent-ip 192.168.56.11" in page.get_by_test_id("device-register-command").inner_text(),
                       "Remote registration missing source address")
-                check("windows-agent.ps1" in page.get_by_test_id("device-enroll-command").inner_text(),
+                check("windows-agent.ps1" in page.get_by_test_id("device-enroll-command").inner_text() and "-Download" in page.get_by_test_id("device-enroll-command").inner_text(),
                       "Native PowerShell setup command missing")
                 page.get_by_label("Device operating system").select_option("macos")
                 consent.check()
-                check("agent setup" in page.get_by_test_id("device-enroll-command").inner_text(),
+                check("agent setup --download" in page.get_by_test_id("device-enroll-command").inner_text(),
                       "macOS setup command missing")
                 check("--manager-ip 192.168.56.10" in page.get_by_test_id("device-enroll-command").inner_text(),
                       "macOS remote manager argument missing")

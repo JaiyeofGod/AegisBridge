@@ -47,3 +47,10 @@ $script:DefaultRoute = $false
 $script:NextHop = '192.168.56.1'
 Assert-Rejected { Assert-LabRoute '192.168.56.10' '192.168.56.11' }
 Write-Host 'PASS native Windows route policy fixtures'
+
+$name = 'wazuh-agent-4.14.9-1.msi'
+$digest = 'a' * 128
+Assert-Equal (Read-VendorChecksum "$digest  $name" $name) $digest
+Assert-Rejected { Read-VendorChecksum "$digest  other.msi" $name }
+Assert-Rejected { Read-VendorChecksum "bad  $name" $name }
+Write-Host 'PASS native Windows vendor checksum validation'

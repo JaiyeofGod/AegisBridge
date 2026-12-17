@@ -1,6 +1,9 @@
 """Asset read queries."""
 
-from sqlalchemy import func, or_, select
+import os
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.errors import not_found
@@ -15,6 +18,30 @@ from app.schemas.common import Page, PersonRef, RelatedRecord
 from app.services.support import PageParams, like_pattern, page, paginate, person
 
 
+OBSERVED_STATES = ("active", "disconnected", "pending", "never_connected", "unknown")
+
+
+def health_status_expression(now):
+    if os.getenv("AEGIS_LOCAL_LIVE") != "1":
+        return Asset.telemetry_status
+    return case(
+        (and_(Asset.telemetry_status.in_(OBSERVED_STATES),
+              or_(Asset.telemetry_observed_at.is_(None),
+                  Asset.telemetry_observed_at < now - timedelta(minutes=30))), "stale"),
+        else_=Asset.telemetry_status,
+    )
+
+
+def effective_health(asset, now):
+    stamp = asset.telemetry_observed_at
+    if stamp is not None and stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=UTC)
+    if (os.getenv("AEGIS_LOCAL_LIVE") == "1" and asset.telemetry_status in OBSERVED_STATES
+            and (stamp is None or stamp < now - timedelta(minutes=30))):
+        return "stale"
+    return asset.telemetry_status
+
+
 def list_assets(
     session: Session,
     page_params: PageParams,
@@ -25,6 +52,7 @@ def list_assets(
     environment: str | None = None,
     telemetry_status: str | None = None,
 ) -> Page[AssetListItem]:
+    now = datetime.now(UTC)
     statement = (
         select(Asset)
         .join(Asset.asset_type)
@@ -56,10 +84,10 @@ def list_assets(
         )
     if telemetry_status:
         statement = statement.where(
-            func.lower(Asset.telemetry_status) == telemetry_status.strip().lower()
+            func.lower(health_status_expression(now)) == telemetry_status.strip().lower()
         )
     total, rows = paginate(session, statement, page_params)
-    return page(page_params, total, [_list_item(row) for row in rows])
+    return page(page_params, total, [_list_item(row, now) for row in rows])
 
 
 def get_asset(session: Session, asset_id: str) -> AssetDetail:
@@ -158,7 +186,7 @@ def get_asset(session: Session, asset_id: str) -> AssetDetail:
     )
 
 
-def _list_item(asset: Asset) -> AssetListItem:
+def _list_item(asset: Asset, now: datetime | None = None) -> AssetListItem:
     primary = next((owner for owner in asset.owners if owner.owner_role == "business"), None)
     if primary is None and asset.owners:
         primary = asset.owners[0]
@@ -176,7 +204,9 @@ def _list_item(asset: Asset) -> AssetListItem:
         criticality=asset.criticality,
         exposure=asset.exposure,
         environment=asset.environment_name,
-        telemetry_status=asset.telemetry_status,
+        telemetry_status=effective_health(asset, now or datetime.now(UTC)),
+        telemetry_reported_status=asset.telemetry_status,
+        telemetry_observed_at=asset.telemetry_observed_at,
         lifecycle=asset.lifecycle,
         platform=asset.platform,
         last_seen_at=asset.last_seen_at,

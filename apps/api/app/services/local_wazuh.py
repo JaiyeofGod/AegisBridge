@@ -67,7 +67,7 @@ def fetch_monitoring(client: httpx.Client, *, limit: int) -> tuple[list, bool]:
             }},
         },
     )
-    buckets = response.raise_for_status().json()["aggregations"]["agents"]["buckets"]
+    buckets = search_payload(response)["aggregations"]["agents"]["buckets"]
     if not isinstance(buckets, list) or len(buckets) > limit + 1:
         raise ValueError("Unexpected agent buckets.")
     rows = []
@@ -108,23 +108,90 @@ def fetch(client: httpx.Client, kind: str, *, limit: int = 1000) -> tuple[list, 
         return items, data["total_affected_items"] > len(items)
     if kind != "findings":
         raise ValueError("Unknown Wazuh source.")
+    return fetch_findings(client, limit=limit)
+
+
+def search_payload(response):
+    data = response.raise_for_status().json()
+    if data.get("timed_out") or data.get("_shards", {}).get("failed", 0):
+        raise ValueError("Incomplete indexer search.")
+    return data
+
+
+def fetch_findings(client: httpx.Client, *, limit: int) -> tuple[list, bool]:
+    """Page distinct endpoint/CVE pairs, not individual vulnerable packages."""
+    if not 1 <= limit <= 1000:
+        raise ValueError("Invalid findings limit.")
+    settings = get_settings()
     base = endpoint(settings.wazuh_indexer_url or "")
-    response = client.post(
-        base + "/wazuh-states-vulnerabilities*/_search",
-        auth=(settings.wazuh_username or "", settings.wazuh_password or ""),
-        json={
-            "size": limit,
-            "track_total_hits": True,
-            "_source": ["agent.name", "vulnerability.id"],
-            "query": {"prefix": {"vulnerability.id": "CVE-"}},
-        },
-    )
-    data = response.raise_for_status().json()["hits"]
-    hits = data["hits"]
-    total = data["total"]
-    if isinstance(total, dict):
-        total = total["value"]
-    return hits, total > len(hits)
+    rows = []
+    after = None
+    seen = set()
+    # At most 1001 unique pairs, five requests of up to 250 plus a final probe.
+    for _ in range(6):
+        composite = {
+            "size": min(250, limit + 1 - len(rows)),
+            "sources": [
+                {"host": {"terms": {"field": "agent.name"}}},
+                {"cve": {"terms": {"field": "vulnerability.id"}}},
+            ],
+        }
+        if after is not None:
+            composite["after"] = after
+        response = client.post(
+            base + "/wazuh-states-vulnerabilities*/_search",
+            auth=(settings.wazuh_username or "", settings.wazuh_password or ""),
+            json={"size": 0, "query": {"prefix": {"vulnerability.id": "CVE-"}},
+                  "aggs": {"findings": {"composite": composite}}},
+        )
+        result = search_payload(response)["aggregations"]["findings"]
+        buckets = result["buckets"]
+        if not isinstance(buckets, list) or len(buckets) > composite["size"]:
+            raise ValueError("Unexpected findings buckets.")
+        for bucket in buckets:
+            host, cve = bucket["key"]["host"], bucket["key"]["cve"]
+            if not isinstance(host, str) or not isinstance(cve, str) or (host, cve) in seen:
+                raise ValueError("Invalid or repeated findings bucket.")
+            seen.add((host, cve))
+            rows.append({"_source": {"agent": {"name": host}, "vulnerability": {"id": cve}}})
+        if len(rows) > limit:
+            return rows[:limit], True
+        cursor = result.get("after_key")
+        if not buckets or cursor is None:
+            return rows, False
+        if (not isinstance(cursor, dict) or set(cursor) != {"host", "cve"}
+                or not all(isinstance(v, str) for v in cursor.values()) or cursor == after):
+            raise ValueError("Invalid findings cursor.")
+        after = cursor
+    return rows, True
+
+
+def utc_stamp(value):
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value
+
+
+def update_agent_health(asset, row, now):
+    observed = datetime.fromisoformat(row["timestamp"]) if "timestamp" in row else now
+    if observed.tzinfo is None or observed > now + timedelta(seconds=30):
+        raise ValueError("Invalid observation timestamp.")
+    if asset.telemetry_observed_at and observed <= utc_stamp(asset.telemetry_observed_at):
+        return
+    state = row["status"]
+    if state not in {"active", "disconnected", "never_connected", "pending"}:
+        state = "unknown"
+    asset.telemetry_status = state
+    asset.telemetry_observed_at = observed
+    platform = row.get("os") or {}
+    if platform.get("name"):
+        asset.platform = str(platform["name"])[:64]
+    if platform.get("version"):
+        asset.os_version = str(platform["version"])[:120]
+    if row.get("lastKeepAlive"):
+        seen = datetime.fromisoformat(row["lastKeepAlive"])
+        if seen.tzinfo and seen <= now and (
+            not asset.last_seen_at or seen > utc_stamp(asset.last_seen_at)
+        ):
+            asset.last_seen_at = seen
 
 
 def synchronize(kind: str) -> None:
@@ -147,20 +214,12 @@ def synchronize(kind: str) -> None:
                     if not HOST.fullmatch(name):
                         raise ValueError("Invalid agent name")
                     asset = device(db, org.id, name)
-                    state = row["status"]
-                    if state not in {"active", "disconnected", "never_connected", "pending"}:
-                        state = "unknown"
-                    asset.telemetry_status = state
-                    platform = row.get("os") or {}
-                    asset.platform = str(platform.get("name") or "")[:64] or None
-                    asset.os_version = str(platform.get("version") or "")[:120] or None
-                    if row.get("lastKeepAlive"):
-                        seen = datetime.fromisoformat(row["lastKeepAlive"])
-                        if seen.tzinfo and (not asset.last_seen_at or seen > asset.last_seen_at):
-                            asset.last_seen_at = seen
+                    update_agent_health(asset, row, datetime.now(UTC))
             elif rows:
                 run.inserted_count = add_findings(db, org.id, parse_report(json.dumps(rows)))
         run.status = "partial" if truncated else "completed"
+        if truncated:
+            run.summary = "Bounded synchronization limit reached; results are incomplete"
         if kind == "agents" and os.getenv("LOCAL_MONITORING") == "true" and not rows:
             run.status = "skipped"
             run.summary = "No recent agent snapshots"

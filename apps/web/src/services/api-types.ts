@@ -63,6 +63,8 @@ export type AssetListItem = {
   exposure: string;
   environment: string;
   telemetry_status: string;
+  telemetry_reported_status?: string | null;
+  telemetry_observed_at?: string | null;
   lifecycle: string;
   platform: string | null;
   last_seen_at: string | null;

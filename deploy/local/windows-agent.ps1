@@ -6,6 +6,7 @@ param(
     [string]$ManagerIp = '127.0.0.1',
     [string]$Package,
     [string]$Sha512,
+    [switch]$Download,
     [switch]$Apply
 )
 Set-StrictMode -Version Latest
@@ -133,6 +134,59 @@ function Assert-LabRoute([string]$Manager, [string]$Source) {
     if ($hostAllZero -or $hostAllOne -or $sourceAllZero -or $sourceAllOne) { throw 'Use distinct usable host IPv4 addresses.' }
 }
 
+function Read-VendorChecksum([string]$Text, [string]$Name) {
+    $pattern = '\A([0-9a-fA-F]{128})[ \t]+\*?' + [regex]::Escape($Name) + '\s*\z'
+    if ($Text -cnotmatch $pattern) { throw 'Invalid vendor checksum.' }
+    return $Matches[1]
+}
+
+function Save-VendorFile([string]$Url, [string]$Path, [long]$Maximum) {
+    Add-Type -AssemblyName System.Net.Http
+    $handler = [Net.Http.HttpClientHandler]::new()
+    $handler.AllowAutoRedirect = $false
+    $handler.UseProxy = $false
+    $client = [Net.Http.HttpClient]::new($handler)
+    $deadline = [Threading.CancellationTokenSource]::new(180000)
+    try {
+        $response = $client.GetAsync($Url, [Net.Http.HttpCompletionOption]::ResponseHeadersRead, $deadline.Token).GetAwaiter().GetResult()
+        try {
+            if ([int]$response.StatusCode -ne 200) { throw 'Vendor download failed.' }
+            $length = $response.Content.Headers.ContentLength
+            if ($null -ne $length -and ($length -le 0 -or $length -gt $Maximum)) { throw 'Invalid download size.' }
+            $inputStream = $response.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
+            try {
+                $output = [IO.File]::Open($Path, 'CreateNew', 'Write', 'None')
+                try {
+                    $buffer = New-Object byte[] 65536
+                    $total = 0L
+                    while (($n = $inputStream.ReadAsync($buffer, 0, $buffer.Length, $deadline.Token).GetAwaiter().GetResult()) -gt 0) {
+                        $total += $n
+                        if ($total -gt $Maximum) { throw 'Download exceeds size limit.' }
+                        $output.Write($buffer, 0, $n)
+                    }
+                    if ($total -eq 0 -or ($null -ne $length -and $length -ne $total)) { throw 'Incomplete download.' }
+                } finally { $output.Dispose() }
+            } finally { $inputStream.Dispose() }
+        } finally { $response.Dispose() }
+    } finally { $deadline.Dispose(); $client.Dispose() }
+}
+
+function Install-DownloadedAgent([string]$Root) {
+    if ((Test-Path -LiteralPath $Root) -or (Get-Service WazuhSvc -ErrorAction SilentlyContinue)) { throw 'Existing Wazuh installation detected.' }
+    $name = "wazuh-agent-$script:AgentVersion-1.msi"
+    $base = 'https://packages.wazuh.com/4.x/'
+    $stage = Join-Path (Split-Path $Root -Parent) ('AegisBridge-download-' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $stage | Out-Null
+    try {
+        $checksum = Join-Path $stage "$name.sha512"
+        $file = Join-Path $stage $name
+        Save-VendorFile ($base + "checksums/wazuh/$script:AgentVersion/$name.sha512") $checksum 4096
+        $expected = Read-VendorChecksum ([IO.File]::ReadAllText($checksum)) $name
+        Save-VendorFile ($base + "windows/$name") $file 268435456
+        Install-PinnedAgent $file $expected $Root
+    } finally { Remove-Item -LiteralPath $stage -Recurse -Force }
+}
+
 function Install-PinnedAgent([string]$Path, [string]$Expected, [string]$Root) {
     if ((Test-Path -LiteralPath $Root) -or (Get-Service WazuhSvc -ErrorAction SilentlyContinue)) { throw 'Existing Wazuh installation detected.' }
     $item = Assert-RegularFile $Path
@@ -160,7 +214,9 @@ function Invoke-LocalEnrollment {
     $key = Read-PrivateKey $KeyFile
     Assert-LabRoute $ManagerIp $key.Source
     $root = Join-Path ${env:ProgramFiles(x86)} 'ossec-agent'
-    if ($Package -or $Sha512) {
+    if ($Download -and ($Package -or $Sha512)) { throw '-Download replaces -Package and -Sha512.' }
+    if ($Download) { Install-DownloadedAgent $root }
+    elseif ($Package -or $Sha512) {
         if (-not $Package -or -not $Sha512) { throw 'Supply both package path and official SHA-512.' }
         Install-PinnedAgent $Package $Sha512 $root
     }

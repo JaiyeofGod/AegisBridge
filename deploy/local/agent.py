@@ -13,6 +13,8 @@ import re
 import shutil
 import subprocess
 import sys
+import time
+import urllib.request
 import tempfile
 from pathlib import Path
 
@@ -33,6 +35,92 @@ def package_names(system, machine):
             f"wazuh-agent-{VERSION}-1.{'x86_64' if x86 else 'aarch64'}.rpm",
         ]
     raise ValueError("Unsupported endpoint OS or architecture.")
+
+
+VENDOR = "https://packages.wazuh.com/4.x/"
+MAX_PACKAGE = 256 * 1024 * 1024
+
+
+def package_urls(name):
+    # Derive only known, pinned native filenames, never an operator-supplied URL.
+    allowed = {n for system, machine in (("Linux", "amd64"), ("Linux", "arm64"),
+        ("Darwin", "amd64"), ("Darwin", "arm64"), ("Windows", "amd64"))
+        for n in package_names(system, machine)}
+    if name not in allowed:
+        raise ValueError("Unknown pinned agent package.")
+    directory = {".deb": "apt/pool/main/w/wazuh-agent/", ".rpm": "yum/",
+                 ".pkg": "macos/", ".msi": "windows/"}[Path(name).suffix]
+    return VENDOR + directory + name, VENDOR + f"checksums/wazuh/{VERSION}/{name}.sha512"
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise ValueError("Unexpected vendor download redirect.")
+
+
+def vendor_download(url, destination, maximum):
+    # System CA trust, no ambient proxies or redirects. No credentials or key
+    # material are sent. Bound both bytes and elapsed time.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    deadline = time.monotonic() + 180
+    with opener.open(url, timeout=15) as response, destination.open("xb") as target:
+        if response.status != 200 or response.geturl() != url:
+            raise ValueError("Unexpected vendor download response.")
+        declared = response.headers.get("Content-Length")
+        if declared is not None and (not declared.isdigit() or not 0 < int(declared) <= maximum):
+            raise ValueError("Unexpected vendor download size.")
+        size = 0
+        while True:
+            if time.monotonic() > deadline:
+                raise ValueError("Vendor download timed out.")
+            block = response.read(min(65536, maximum - size + 1))
+            if not block:
+                break
+            size += len(block)
+            if size > maximum:
+                raise ValueError("Vendor download exceeds size limit.")
+            target.write(block)
+        if not size or (declared is not None and size != int(declared)):
+            raise ValueError("Incomplete vendor download.")
+
+
+def checksum_digest(raw, name):
+    match = re.fullmatch(r"([a-fA-F0-9]{128})[ \t]+\*?([^\r\n]+)[\r\n]*", raw)
+    if not match or match[2] != name:
+        raise ValueError("Vendor checksum does not identify the pinned package.")
+    return match[1].lower()
+
+
+def selected_package(system, machine):
+    names = package_names(system, machine)
+    if len(names) == 1:
+        return names[0]
+    if shutil.which("dpkg"):
+        return names[0]
+    if shutil.which("rpm"):
+        return names[1]
+    raise ValueError("No supported native Linux package manager found.")
+
+
+def download_package(directory, name):
+    package_url, checksum_url = package_urls(name)
+    checksum = directory / (name + ".sha512")
+    package = directory / name
+    vendor_download(checksum_url, checksum, 4096)
+    expected = checksum_digest(checksum.read_text(encoding="ascii"), name)
+    vendor_download(package_url, package, MAX_PACKAGE)
+    verify_package(package, expected, [name])
+    return package, expected
+
+
+def install_downloaded(system, machine, approved):
+    if not approved or not elevated(system):
+        raise ValueError("Download and installation require explicit administrator approval.")
+    if existing_agent(system):
+        raise ValueError("Existing Wazuh installation detected. Do not overwrite it.")
+    with tempfile.TemporaryDirectory(prefix="aegis-download-") as directory:
+        package, expected = download_package(Path(directory), selected_package(system, machine))
+        install(package, expected, system, machine, approved)
 
 
 def verify_package(path, expected, names):
@@ -307,6 +395,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["plan", "install", "enroll", "setup"])
     parser.add_argument("--package", type=Path)
+    parser.add_argument("--download", action="store_true", help="Download and verify the official pinned package on this endpoint.")
     parser.add_argument("--sha512")
     parser.add_argument("--key-file", type=Path)
     parser.add_argument("--manager-ip", default="127.0.0.1")
@@ -314,6 +403,8 @@ def main():
     args = parser.parse_args()
     system, machine = platform.system(), platform.machine()
     try:
+        if args.download and (args.action not in ("setup", "install") or args.package or args.sha512):
+            raise ValueError("--download replaces --package and --sha512 for setup or install.")
         if args.action == "plan":
             for name in package_names(system, machine):
                 print(name)
@@ -324,12 +415,19 @@ def main():
             if system not in ("Linux", "Darwin"):
                 raise ValueError("Use deploy/local/windows-agent.ps1 on Windows.")
             if args.action == "setup":
-                if not args.apply or not elevated(system) or not args.package:
+                if not args.apply or not elevated(system) or not (args.package or args.download):
                     raise ValueError("Setup requires administrator approval and a verified package.")
                 endpoint_key(args.key_file, system, args.manager_ip)
-                install(args.package, args.sha512, system, machine, args.apply)
+                if args.download:
+                    install_downloaded(system, machine, args.apply)
+                else:
+                    install(args.package, args.sha512, system, machine, args.apply)
             root = Path("/Library/Ossec" if system == "Darwin" else "/var/ossec")
             enroll_posix(args.key_file, system, args.apply, root, manager=args.manager_ip)
+        elif args.download:
+            if system == "Windows":
+                raise ValueError("Use deploy/local/windows-agent.ps1 on Windows.")
+            install_downloaded(system, machine, args.apply)
         else:
             if not args.package:
                 raise ValueError("Supply --package and --sha512.")

@@ -113,24 +113,24 @@ The installer verifies that the key's assigned IPv4 and manager are directly att
 
 Use **Assets → Add device** in Live mode to select the endpoint OS, enter its unique name, enter the manager and endpoint lab IPv4 addresses, confirm authorization, and copy the generated local commands. The display never receives or transfers enrollment keys. Confirm the isolated VM adapter and source-restricted registration using the previous section. Keep existing active agents unchanged.
 
-On the new endpoint, obtain the matching pinned vendor package and SHA-512 from the official Wazuh distribution. Verify the publisher independently. Use a local AegisBridge checkout and an administrator terminal. The scripts refuse existing identities, refuse a different configured manager, validate direct private routing, and do not use remote execution.
+On the new endpoint, the setup command downloads the pinned vendor package and published SHA-512 over HTTPS from the official distribution. No enrollment key or monitoring data is sent in these requests. For offline setup, supply the package and independently obtained checksum instead. Use a local AegisBridge checkout and an administrator terminal. The scripts refuse existing identities, refuse a different configured manager, validate direct private routing, and do not use remote execution.
 
 **Windows x64 — PowerShell (no Python needed):**
 
 ```powershell
-.\deploy\local\windows-agent.ps1 -Package (Read-Host "MSI path") -Sha512 (Read-Host "Vendor SHA-512") -KeyFile (Read-Host "Private key file path") -ManagerIp 192.168.56.10 -Apply
+.\deploy\local\windows-agent.ps1 -Download -KeyFile (Read-Host "Private key file path") -ManagerIp 192.168.56.10 -Apply
 ```
 
-The official filename is `wazuh-agent-4.14.9-1.msi`. The script verifies a staged copy's SHA-512 and Windows Authenticode publisher, opens the vendor installer for review, imports the private key locally, preserves the configuration backup, and starts the service. On an already installed but stopped, unenrolled pinned agent, omit `-Package` and `-Sha512`. Restrict the transferred key file ACL to your account, SYSTEM and Administrators. The installed empty client.keys file must also have a private ACL. If a safety check fails, inspect the local installation; do not delete keys or change permissions broadly. No execution-policy bypass is required or recommended.
+The official filename is `wazuh-agent-4.14.9-1.msi`. The script verifies a staged copy's SHA-512 and Windows Authenticode publisher, opens the vendor installer for review, imports the private key locally, preserves the configuration backup, and starts the service. On an already installed but stopped, unenrolled pinned agent, omit `-Download` and any manual package arguments. Restrict the transferred key file ACL to your account, SYSTEM and Administrators. The installed empty client.keys file must also have a private ACL. If a safety check fails, inspect the local installation; do not delete keys or change permissions broadly. No execution-policy bypass is required or recommended.
 
 **macOS — Terminal with Python 3.9+** (Intel or Apple Silicon):
 
 ```sh
 python3 -m deploy.local.agent plan
-sudo python3 -m deploy.local.agent setup --package /private/path/PACKAGE.pkg --sha512 VENDOR_SHA512 --key-file /private/path/endpoint.key --manager-ip 192.168.56.10 --apply
+sudo python3 -m deploy.local.agent setup --download --key-file /private/path/endpoint.key --manager-ip 192.168.56.10 --apply
 ```
 
-Use the package filename printed by `plan`. The script checks the official package checksum and trusted signature, requires an inactive pinned agent, imports the private key via vendor tooling without command-line secrets, and bootstraps the vendor launch daemon. For an already installed but inactive, unenrolled agent use `enroll` instead of `setup` and omit the package and checksum arguments. Use mode 0600 for the private transferred key. Linux also supports the same combined `setup` command. For all platforms, use your actual lab IPv4 addresses, then verify **Active** via `python3 -m deploy.local.wazuh agents` on the server. A running service does not prove connectivity. The Windows and macOS automation is a preview pending real endpoint validation; CI uses disposable fixtures and does not install real agents on those runners.
+For offline installation replace `--download` with `--package PATH --sha512 VENDOR_SHA512` (Windows: `-Package PATH -Sha512 VENDOR_SHA512`). Use the package filename printed by `plan`. The script checks the official package checksum and trusted signature, requires an inactive pinned agent, imports the private key via vendor tooling without command-line secrets, and bootstraps the vendor launch daemon. For an already installed but inactive, unenrolled agent use `enroll` instead of `setup` and omit the package and checksum arguments. Use mode 0600 for the private transferred key. Linux also supports the same combined `setup` command. For all platforms, use your actual lab IPv4 addresses, then verify **Active** via `python3 -m deploy.local.wazuh agents` on the server. A running service does not prove connectivity. The Windows and macOS automation is a preview pending real endpoint validation; CI uses disposable fixtures and does not install real agents on those runners.
 
 ## Enable managed inventory and vulnerability synchronization
 
@@ -187,3 +187,7 @@ python3 tests/deployment_smoke.py
 The suite creates randomly named Compose projects and temporary credentials. It tests Demo login, then upgrades a separate Live project using the same temporary volumes. It uses the previous push or pull request base when compatible, otherwise the previous commit or a same-version rebuild. It checks authentication, imports, recovery, session invalidation, mocked Wazuh sync and browser navigation. It removes its test stacks and volumes on exit. Discard the entire runner after cancellation.
 
 Open `smoke-results/index.html` for timings and results. Browser failures can include a screenshot, video and trace. Treat these as private because traces may include disposable session cookies. Use a fresh checkout for each run. Fast verification tests run with `python3 -m unittest discover -s tests -p 'test_deployment*.py' -v`.
+
+### Live device and vulnerability freshness
+
+Live Asset Inventory displays the last observed agent status separately from the last seen timestamp. After 30 minutes without a fresh monitoring observation, the displayed status is stale; a late older snapshot cannot overwrite a newer observation. The vulnerability poll pages distinct endpoint/CVE pairs, up to 1000 per run. If the bound is exceeded the run is partial, not completed; findings beyond that bound are not guaranteed to be imported. Existing findings are never automatically closed due to absence from a partial or empty poll.

@@ -7,7 +7,7 @@ import json
 import os
 import secrets
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -22,6 +22,7 @@ from app.core.db import SessionLocal
 from app.models import Asset, AssetVulnerability, Base
 from app.models.integration import IntegrationSyncRun
 from app.services import local_wazuh
+from app.services.assets import effective_health, health_status_expression
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event, select
@@ -179,22 +180,14 @@ def mock(request):
         assert json.loads(request.content)["size"] == 1
         return httpx.Response(200, json={"hits": {"total": 0, "hits": []}})
     assert "wazuh-states-vulnerabilities" in request.url.path
-    return httpx.Response(
-        200,
-        json={
-            "hits": {
-                "total": {"value": 1},
-                "hits": [
-                    {
-                        "_source": {
-                            "agent": {"name": "device"},
-                            "vulnerability": {"id": "CVE-2026-2222"},
-                        }
-                    }
-                ],
-            }
-        },
-    )
+    body = json.loads(request.content)
+    composite = body["aggs"]["findings"]["composite"]
+    assert composite["size"] <= 250
+    buckets = [] if "after" in composite else [
+        {"key": {"host": "device", "cve": "CVE-2026-2222"}, "doc_count": 99}
+    ]
+    return httpx.Response(200, json={"aggregations": {"findings": {"buckets": buckets}}})
+
 
 
 real_client = httpx.Client
@@ -267,3 +260,44 @@ with (
         assert db.scalars(select(Asset).where(Asset.hostname == "device")).one().telemetry_status == "disconnected"
         assert db.scalars(select(IntegrationSyncRun).where(IntegrationSyncRun.status == "skipped")).one().summary == "No recent agent snapshots"
 print("Manager auth, agent status, monitoring snapshots, empty-source handling, indexer CVEs and reimport passed.")
+
+# Verify stale status and filtering agree, and older snapshots cannot undo newer status.
+with SessionLocal.begin() as db:
+    d = db.scalars(select(Asset).where(Asset.hostname == "device")).one()
+    now = datetime.now(UTC)
+    d.telemetry_status = "active"
+    d.telemetry_observed_at = now - timedelta(minutes=31)
+    assert effective_health(d, now) == "stale"
+    assert db.scalar(select(health_status_expression(now)).where(Asset.id == d.id)) == "stale"
+    local_wazuh.update_agent_health(d, {"status": "active", "timestamp": now.isoformat()}, now)
+    local_wazuh.update_agent_health(d, {"status": "disconnected", "timestamp": (now - timedelta(minutes=1)).isoformat()}, now)
+    assert effective_health(d, now) == "active"
+    assert d.platform == "macOS"
+    assert db.scalar(select(health_status_expression(now)).where(Asset.id == d.id)) == "active"
+
+# Distinct results across composite pages, and incomplete query is not committed.
+def paged(request):
+    body = json.loads(request.content)["aggs"]["findings"]["composite"]
+    i = int(body["after"]["cve"].split("-")[-1]) if "after" in body else 1000
+    keys = [{"host": "device", "cve": f"CVE-2026-{n}"} for n in range(i+1, min(i+1+body["size"], 1302))]
+    result = {"buckets": [{"key": k, "doc_count": 25} for k in keys]}
+    if keys:
+        result["after_key"] = keys[-1]
+    return httpx.Response(200, json={"aggregations": {"findings": result}})
+
+with patch.object(local_wazuh, "get_settings", return_value=settings):
+    with real_client(transport=httpx.MockTransport(paged)) as source:
+        rows, partial = local_wazuh.fetch_findings(source, limit=300)
+        assert len(rows) == 300 and partial
+        assert len({row["_source"]["vulnerability"]["id"] for row in rows}) == 300
+    with real_client(transport=httpx.MockTransport(paged)) as source:
+        rows, partial = local_wazuh.fetch_findings(source, limit=1000)
+        assert len(rows) == 301 and not partial
+    with real_client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"timed_out": True}))) as source:
+        try:
+            local_wazuh.fetch_findings(source, limit=1)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Incomplete query accepted")
+print("PASS device health freshness, out-of-order protection and paginated unique CVEs")

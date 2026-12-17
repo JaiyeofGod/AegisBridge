@@ -319,13 +319,13 @@ function AddDeviceGuide() {
             <pre className="overflow-x-auto whitespace-pre-wrap rounded bg-[var(--raised)] p-2" data-testid="device-register-command">{register}</pre>
             <p>Transfer the private key file securely to the endpoint {remote ? "and restrict its file permissions to administrators." : "if needed."} Never paste the key here.</p>
             <p className="font-semibold">2. Install and enroll on the endpoint</p>
-            <p>Download the official Wazuh 4.14.9 package and published SHA-512. Open an administrator terminal in the local AegisBridge checkout.</p>
+            <p>Open an administrator terminal in the local AegisBridge checkout. The command downloads the pinned official package and verifies its checksum before installation. Internet access is required only for the download.</p>
             {platform === "windows" ? (
-              <pre className="overflow-x-auto whitespace-pre-wrap rounded bg-[var(--raised)] p-2" data-testid="device-enroll-command">{'.\\deploy\\local\\windows-agent.ps1 -Package (Read-Host "MSI path") -Sha512 (Read-Host "Vendor SHA-512") -KeyFile (Read-Host "Private key file path")' + windowsManagerFlag + " -Apply"}</pre>
+              <pre className="overflow-x-auto whitespace-pre-wrap rounded bg-[var(--raised)] p-2" data-testid="device-enroll-command">{'.\\deploy\\local\\windows-agent.ps1 -Download -KeyFile (Read-Host "Private key file path")' + windowsManagerFlag + " -Apply"}</pre>
             ) : (
               <>
                 <pre className="overflow-x-auto whitespace-pre-wrap rounded bg-[var(--raised)] p-2">python3 -m deploy.local.agent plan</pre>
-                <pre className="overflow-x-auto whitespace-pre-wrap rounded bg-[var(--raised)] p-2" data-testid="device-enroll-command">{'sudo python3 -m deploy.local.agent setup --package "/path/to/package" --sha512 VENDOR_SHA512 --key-file "' + (remote ? "/private/path/" : "$HOME/.aegisbridge/enrollment/") + name + '.key"' + managerFlag + " --apply"}</pre>
+                <pre className="overflow-x-auto whitespace-pre-wrap rounded bg-[var(--raised)] p-2" data-testid="device-enroll-command">{'sudo python3 -m deploy.local.agent setup --download --key-file "' + (remote ? "/private/path/" : "$HOME/.aegisbridge/enrollment/") + name + '.key"' + managerFlag + " --apply"}</pre>
               </>
             )}
             <p>For an already installed but unenrolled agent, follow the README's enrollment-only command. Existing identities are never overwritten.</p>
@@ -392,6 +392,9 @@ function SelectedAsset({ asset }: { asset: AssetRecord }) {
         <dd className="mt-1 text-[var(--text)]">
           {asset.securityContext} · Telemetry {asset.telemetryStatus} · Last seen{" "}
           {asset.lastSeenLabel}
+          {asset.telemetryObservedLabel && (
+            <> · Last status observed {asset.telemetryObservedLabel} · Last reported {asset.telemetryReportedStatus}</>
+          )}
         </dd>
       </div>
       <div>

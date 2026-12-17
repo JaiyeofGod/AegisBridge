@@ -40,6 +40,8 @@ export type AssetRecord = {
   exposure: string;
   telemetryStatus: TelemetryStatus;
   lastSeenLabel: string;
+  telemetryObservedLabel?: string;
+  telemetryReportedStatus?: string;
   vulnerabilityCount: number;
   openIncidentCount: number;
   serviceSegment: string;
