@@ -107,9 +107,30 @@ function Assert-LabRoute([string]$Manager, [string]$Source) {
     $route = @($selected | Where-Object { $_.PSObject.Properties['NextHop'] })
     $chosen = @($selected | Where-Object { $_.PSObject.Properties['IPAddress'] })
     if ($route.Count -ne 1 -or $chosen.Count -ne 1 -or $route[0].InterfaceIndex -ne $idx -or
-        $route[0].NextHop -ne '0.0.0.0' -or $route[0].PrefixLength -ne $prefix -or $chosen[0].IPAddress -ne $Source) {
+        $route[0].NextHop -ne '0.0.0.0' -or $route[0].DestinationPrefix -notmatch ('/' + $prefix + '$') -or $chosen[0].IPAddress -ne $Source) {
         throw 'Manager is not directly reachable from the key-assigned lab adapter.'
     }
+    # MSFT_NetRoute exposes DestinationPrefix, not the address object's PrefixLength.
+    $sourceBytes = [Net.IPAddress]::Parse($Source).GetAddressBytes()
+    $managerBytes = [Net.IPAddress]::Parse($Manager).GetAddressBytes()
+    $networkBytes = [Net.IPAddress]::Parse(($route[0].DestinationPrefix -split '/')[0]).GetAddressBytes()
+    $hostAllZero = $true
+    $hostAllOne = $true
+    $sourceAllZero = $true
+    $sourceAllOne = $true
+    for ($i = 0; $i -lt 4; $i++) {
+        $bits = [Math]::Max(0, [Math]::Min(8, $prefix - 8 * $i))
+        $mask = 256 - [int][Math]::Pow(2, 8 - $bits)
+        $hostMask = 255 - $mask
+        if (($sourceBytes[$i] -band $mask) -ne $networkBytes[$i] -or ($managerBytes[$i] -band $mask) -ne $networkBytes[$i]) {
+            throw 'Manager and endpoint must share the isolated subnet.'
+        }
+        if (($managerBytes[$i] -band $hostMask) -ne 0) { $hostAllZero = $false }
+        if (($managerBytes[$i] -band $hostMask) -ne $hostMask) { $hostAllOne = $false }
+        if (($sourceBytes[$i] -band $hostMask) -ne 0) { $sourceAllZero = $false }
+        if (($sourceBytes[$i] -band $hostMask) -ne $hostMask) { $sourceAllOne = $false }
+    }
+    if ($hostAllZero -or $hostAllOne -or $sourceAllZero -or $sourceAllOne) { throw 'Use distinct usable host IPv4 addresses.' }
 }
 
 function Install-PinnedAgent([string]$Path, [string]$Expected, [string]$Root) {

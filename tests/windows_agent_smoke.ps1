@@ -33,12 +33,14 @@ function Get-NetIPAddress { param($AddressFamily, $IPAddress, $ErrorAction) [psc
 function Get-NetRoute { param($InterfaceIndex, $ErrorAction) if ($script:DefaultRoute) { [pscustomobject]@{DestinationPrefix='0.0.0.0/0'} } }
 function Find-NetRoute {
     param($RemoteIPAddress, $ErrorAction)
-    [pscustomobject]@{ InterfaceIndex=7; PrefixLength=24; NextHop=$script:NextHop }
+    [pscustomobject]@{ InterfaceIndex=7; DestinationPrefix="192.168.56.0/24"; NextHop=$script:NextHop }
     [pscustomobject]@{ IPAddress='192.168.56.11' }
 }
 $script:DefaultRoute = $false
 $script:NextHop = '0.0.0.0'
 Assert-LabRoute '192.168.56.10' '192.168.56.11'
+Assert-Rejected { Assert-LabRoute '192.168.57.10' '192.168.56.11' }
+Assert-Rejected { Assert-LabRoute '192.168.56.255' '192.168.56.11' }
 $script:DefaultRoute = $true
 Assert-Rejected { Assert-LabRoute '192.168.56.10' '192.168.56.11' }
 $script:DefaultRoute = $false
