@@ -142,6 +142,17 @@ function Read-VendorChecksum([string]$Text, [string]$Name) {
     $gnu = '\A([0-9a-fA-F]{128})[ \t]+\*?' + [regex]::Escape($Name) + '\z'
     $bsd = '\ASHA512\s*\(' + [regex]::Escape($Name) + '\)\s*=\s*([0-9a-fA-F]{128})\z'
     if ($Text -match $plain -or $Text -match $gnu -or $Text -match $bsd) { return $Matches[1] }
+    # Some Windows checksum exports use a labelled or multiline record.
+    # Only a single digest is accepted from this pinned per-package URL,
+    # and any MSI filename mentioned must be the exact expected name.
+    $digests = [regex]::Matches($Text, '(?<![0-9a-fA-F])[0-9a-fA-F]{128}(?![0-9a-fA-F])')
+    $names = [regex]::Matches($Text, '(?i)[a-z0-9_.-]+\.msi')
+    if ($digests.Count -eq 1 -and $Text -notmatch '[<>]' -and $Text -notmatch '[^\x09\x0a\x0d\x20-\x7e]') {
+        foreach ($candidate in $names) {
+            if ($candidate.Value -ine $Name) { throw 'Invalid vendor checksum.' }
+        }
+        return $digests[0].Value
+    }
     throw 'Invalid vendor checksum.'
 }
 

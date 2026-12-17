@@ -9,7 +9,13 @@ try {
     $checksum = Join-Path $stage "$name.sha512"
     $file = Join-Path $stage $name
     Save-VendorFile ($base + "checksums/wazuh/$script:AgentVersion/$name.sha512") $checksum 4096
-    $expected = Read-VendorChecksum ([IO.File]::ReadAllText($checksum)) $name
+    $raw = [IO.File]::ReadAllText($checksum)
+    try { $expected = Read-VendorChecksum $raw $name }
+    catch {
+        # This is a public vendor checksum, never an enrollment credential.
+        Write-Host ('Public vendor checksum format (escaped): ' + (ConvertTo-Json -Compress -InputObject $raw))
+        throw
+    }
     Save-VendorFile ($base + "windows/$name") $file 268435456
     if ((Get-FileHash -LiteralPath $file -Algorithm SHA512).Hash -ine $expected) { throw 'Package checksum mismatch.' }
     $signature = Get-AuthenticodeSignature -LiteralPath $file

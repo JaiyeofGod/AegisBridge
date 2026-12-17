@@ -55,4 +55,6 @@ Assert-Equal (Read-VendorChecksum "$digest" $name) $digest
 Assert-Equal (Read-VendorChecksum "SHA512 ($name) = $digest" $name) $digest
 Assert-Rejected { Read-VendorChecksum "$digest  other.msi" $name }
 Assert-Rejected { Read-VendorChecksum "bad  $name" $name }
+Assert-Equal (Read-VendorChecksum "SHA512 hash of $name`r`n$digest`r`nCertUtil: command completed." $name) $digest
+Assert-Rejected { Read-VendorChecksum "$digest $digest" $name }
 Write-Host 'PASS native Windows vendor checksum validation'
