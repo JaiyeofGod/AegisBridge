@@ -10,12 +10,16 @@
 - Last implementation baseline `90ed76fc3309b76c9defea91b46efe5304ebff11`: 42 fast deployment tests passed; hosted push and PR each passed Linux deployment smoke, Windows and macOS checks (six jobs). Fixtures only. Vulnerability pagination fixture 1,251 records, monitoring history/freshness, cached restart and SOC normalization covered. Native endpoint scripts exist; fresh native end-to-end installation on physical Windows/macOS not yet verified.
 - No main merge; PR remains draft until local acceptance.
 
+## Phase 1 work (new priority)
+
+Finish Phase 1 before resuming Phase 2/3. An application-image transfer preview now exports only explicit local application/dependency tags and checks separately trusted manifest SHA-512, archive checksum, platform, Compose configuration and exact identities before/after loading. Offline startup rejects remote Docker contexts, enabled public feeds and unmanaged Wazuh. Fast local tests passed (52); exact-commit hosted checks and real offline installation acceptance tracked separately. This is not a complete native installer, Wazuh bundle, signed release, graphical first-run flow or upgrade mechanism.
+
 ## Immediate checkpoints
 
-1. Phase 2: agent inventory pagination, readiness/retry, revocation and actual fresh native endpoint onboarding/authorization.
-2. Phase 3: alert backlog pagination and recovery; full latest-commit local multi-endpoint acceptance, alerts, vulnerability refresh, restart and failure handling. Verify checks before merge.
-3. Phase 1 remaining: native application installer/wizard and complete offline bundles, local upgrade/rollback/uninstall. Existing initial downloads and optional external feed paths are legacy gaps, not compliant with final offline policy.
-4. Phase 4 onward: home Wi-Fi/network discovery and supported sensor/router monitoring, offline intelligence, SOC/DFIR, GRC/IAM, research, DevSecOps and local production readiness as gated in ROADMAP.
+1. **Phase 1 first:** finish native local app wizard, offline runtime/Wazuh bundles, local lifecycle/backup/recovery and real cross-platform acceptance.\n2. Phase 2: agent inventory pagination, readiness/retry, revocation and actual fresh native endpoint onboarding/authorization.
+3. Phase 3: alert backlog pagination and recovery; full latest-commit local multi-endpoint acceptance, alerts, vulnerability refresh, restart and failure handling. Verify checks before merge.
+4. Phase 1 remaining (detail): native application installer/wizard and complete offline bundles, local upgrade/rollback/uninstall. Existing initial downloads and optional external feed paths are legacy gaps, not compliant with final offline policy.
+5. Phase 4 onward: home Wi-Fi/network discovery and supported sensor/router monitoring, offline intelligence, SOC/DFIR, GRC/IAM, research, DevSecOps and local production readiness as gated in ROADMAP.
 
 No cloud/public service or outbound customer telemetry is permitted; public hosting and outbound hosted bridge are superseded. Hosted Actions are development testing only. Do not mark phases complete based on implementation or synthetic CI alone.
 

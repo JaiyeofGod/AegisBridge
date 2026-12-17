@@ -29,6 +29,25 @@ After an initial successful build, use `python3 start.py --mode live --offline` 
 
 Use `python3 start.py stop --mode live` to stop without deleting data. Substitute `status` or `logs` to troubleshoot. Switch by stopping one workspace and starting the other. Each has separate database and file volumes, cookies, local configuration and ports. Keep both `.env.aegis-*.local` files private and backed up with their respective volumes.
 
+## Transfer application images for offline startup (Phase 1 preview)
+
+On a trusted build machine, build both Demo and Live using the matching checkout. Export only the ten application and dependency image tags (no containers, volumes, account data, keys or environment files):
+
+```sh
+python3 -m deploy.local.offline_bundle export /path/to/new-image-bundle
+```
+
+Transfer the resulting directory locally, and communicate the printed manifest SHA-512 through a separately trusted channel. On the target machine use the same checkout and a local Linux container engine of the same architecture:
+
+```sh
+python3 -m deploy.local.offline_bundle import /path/to/image-bundle --manifest-sha512 TRUSTED_DIGEST --apply
+python3 start.py --mode live --offline
+```
+
+The importer validates configuration hashes, platform, the complete image set, archive integrity and exact image identities. It refuses conflicting existing tags, remote Docker contexts and unapproved imports; it stages a private copy of the archive, so allow disk room for both that copy and imported images. A digest only authenticates the bundle if obtained independently from a trusted source. The offline launcher refuses public feeds and unmanaged Wazuh configuration. No registry pulls during offline startup.
+
+This is a source-based **application-image transfer preview**, not the finished offline installation bundle: Python, Docker/Compose, matching checkout, interactive first account setup, Wazuh provisioning and OS-specific dependencies remain separate. Actual offline Wazuh operation and native desktop installation still require acceptance testing.
+
 ## Recover the local administrator account
 
 Keep the active `~/.aegisbridge/recovery-*.txt` file in private offline storage. The file contains a single-use key. Anyone with the key and local Docker access could reset your password. Do not send it in a screenshot or commit it. The database stores a verifier. Losing both the key and password prevents this recovery method.

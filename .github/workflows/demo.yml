@@ -52,6 +52,8 @@ jobs:
           python-version: '3.12'
       - name: Check launcher and deployment verification
         run: python3 -m unittest discover -s tests -p 'test_deployment*.py' -v
+      - name: Verify real Offline application image transfer (disposable scratch image)
+        run: python3 tests/offline_bundle_smoke.py
       - name: Verify official Linux package downloads (no install)
         run: python3 tests/vendor_package_smoke.py linux
       - name: Verify pinned Wazuh image password hashing

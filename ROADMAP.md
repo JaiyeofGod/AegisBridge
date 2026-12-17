@@ -27,7 +27,7 @@ Demo is isolated synthetic data; Live is actual locally collected data. Never mi
 | 11 | Secure development and application assessment | Partial foundations |
 | 12 | Local release, resilience and production readiness | Planned |
 
-Status is not a certification: a phase closes only when all mandatory checkpoints and its exit gate have evidence. Existing modules may be implemented without being accepted. Phases 2 and 3 are the immediate engineering priority; Phase 1's remaining distribution work must not be forgotten.
+Status is not a certification: a phase closes only when all mandatory checkpoints and its exit gate have evidence. Existing modules may be implemented without being accepted. Finish all Phase 1 exit gates before resuming Phase 2 or Phase 3 implementation. Prior preview work remains recorded.
 
 ## Phase 1 — Local infrastructure, authentication and native application installation
 
@@ -36,7 +36,7 @@ Status is not a certification: a phase closes only when all mandatory checkpoint
 - [x] Managed Wazuh provisioning and connection demonstrated in the Kali lab.
 - [ ] Native **application** installer: Windows MSI/EXE, macOS PKG/DMG, supported Linux packages; desktop icon/launcher, graphical setup and start/stop/status.
 - [ ] Guided prerequisites/resource checks, explicit elevation, supported virtualization/runtime, local credentials and database initialization, service readiness and actionable recovery. No Git/Python/terminal required of ordinary users.
-- [ ] Versioned offline bundles with all required runtime images, software, dependencies and verification material; no first-run image pull, CDN, license activation or external font.
+- [x] Application-image transfer preview: explicit tags, separately trusted manifest digest, archive/platform/configuration checks, local daemon, conflict rejection and offline cached startup.\n- [ ] Versioned offline bundles with all required runtime images, software, dependencies and verification material; no first-run image pull, CDN, license activation or external font.
 - [ ] Local secure upgrades, rollback, backup and data-preserving uninstall; explicitly choose destructive removal.
 - [ ] Verify fresh installations, first sign-in and recovery on supported OS/architecture combinations, disconnected from WAN.
 

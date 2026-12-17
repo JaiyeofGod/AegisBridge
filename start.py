@@ -10,6 +10,7 @@ import sys
 import warnings
 from pathlib import Path
 
+from deploy.local.offline_bundle import LocalDocker
 from deploy.local.verify import post_deploy
 from deploy.local.wazuh import CertificateConnectionError, ensure_ca_directory
 
@@ -115,6 +116,11 @@ def main():
         sys.exit("Wazuh connection checks require the Live workspace.")
     path = LIVE if live else DEMO
     if action == "start":
+        if args.offline:
+            try:
+                offline_docker = LocalDocker()
+            except (ValueError, OSError, subprocess.CalledProcessError):
+                sys.exit("Offline startup requires a verified local Docker context.")
         initialize(path)
     if not path.is_file():
         sys.exit(
@@ -146,6 +152,10 @@ def main():
         for k, v in os.environ.items()
         if not k.startswith(("LIVE_", "DEMO_", "COMPOSE_"))
     }
+    if args.offline:
+        command = offline_docker.command + command[1:]
+        env = {k: v for k, v in offline_docker.env.items()
+               if not k.startswith(("LIVE_", "DEMO_", "COMPOSE_"))}
     if live:
         settings = dict(
             line.split("=", 1)
@@ -154,6 +164,8 @@ def main():
         )
         wazuh = settings.get("LIVE_WAZUH") == "true"
         managed = settings.get("LIVE_MANAGED_WAZUH") == "true"
+        if args.offline and (settings.get("LIVE_FEEDS") == "true" or (wazuh and not managed)):
+            sys.exit("Offline startup requires disabled public feeds and managed local Wazuh (or no Wazuh).")
         if managed:
             command.extend(["-f", str(ROOT / "deploy/local/managed-wazuh.yaml")])
         if (

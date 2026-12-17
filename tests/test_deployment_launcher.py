@@ -64,6 +64,8 @@ class LauncherTests(unittest.TestCase):
                 patch.object(start, "LIVE", Path(tmp) / "live"),
                 patch.object(start, "DEMO", Path(tmp) / "demo"),
                 patch.object(start.sys, "argv", ["start.py", "--mode", mode, "--offline"]),
+                patch.object(start, "LocalDocker", return_value=SimpleNamespace(
+                    command=["docker", "--host", "unix:///var/run/docker.sock"], env={})),
                 patch.object(start.subprocess, "run", return_value=SimpleNamespace(stdout="ready")) as run,
                 patch.object(start, "post_deploy") as verify,
             ):
@@ -71,7 +73,37 @@ class LauncherTests(unittest.TestCase):
                 args = run.call_args_list[0].args[0]
                 self.assertEqual(args[-6:], ["--no-build", "--pull", "never", "--wait", "--wait-timeout", "480"])
                 self.assertNotIn("--build", args)
+                self.assertEqual(args[:3], ["docker", "--host", "unix:///var/run/docker.sock"])
                 verify.assert_called_once()
+
+    def test_offline_start_rejects_egress_settings(self):
+        for settings in ("LIVE_FEEDS=true", "LIVE_WAZUH=true"):
+            with (
+                self.subTest(settings=settings),
+                tempfile.TemporaryDirectory() as tmp,
+                patch.object(start, "LIVE", Path(tmp) / "live"),
+                patch.object(start.sys, "argv", ["start.py", "--mode", "live", "--offline"]),
+                patch.object(start, "LocalDocker", return_value=SimpleNamespace(
+                    command=["docker", "--host", "unix:///var/run/docker.sock"], env={})),
+                patch.object(start.subprocess, "run") as run,
+                self.assertRaisesRegex(SystemExit, "disabled public feeds"),
+            ):
+                start.LIVE.write_text(settings + "\n")
+                start.main()
+            run.assert_not_called()
+
+    def test_offline_start_refuses_remote_context_before_creating_secrets(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(start, "LIVE", Path(tmp) / "live"),
+            patch.object(start.sys, "argv", ["start.py", "--mode", "live", "--offline"]),
+            patch.object(start, "LocalDocker", side_effect=ValueError("remote")),
+            self.assertRaisesRegex(SystemExit, "verified local Docker context"),
+        ):
+            try:
+                start.main()
+            finally:
+                self.assertFalse(start.LIVE.exists())
 
     def test_first_live_launch_still_requires_local_owner(self):
         with (
