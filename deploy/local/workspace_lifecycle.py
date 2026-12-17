@@ -55,7 +55,7 @@ def installed(root, mode, docker, check_images=True):
         docker.verify_images(manifest["images"], manifest["platform"])
     run = wizard.compose_runner(root, mode, path, docker)
     try:
-        start.verify_offline_config(mode, run, docker, False)
+        start.verify_offline_config(mode, run, docker, wizard.managed_mode(mode, path))
     except SystemExit:
         raise wizard.SetupError("Installed workspace is not configured for offline operation.") from None
     return run, manifest
@@ -234,6 +234,47 @@ def restore(root, folder, digest, docker):
     return {"message": "Application backup restored. Select " + mode + " and Start to verify the workspace."}
 
 
+def setup_monitoring(root, folder, digest, docker):
+    from deploy.local import offline_wazuh, wazuh
+
+    root = Path(root)
+    if not root.is_dir() or wizard.linked(root):
+        raise wizard.SetupError("Install a Live workspace first.")
+    with wizard.locked_state(root):
+        run, _ = installed(root, "live", docker)
+        path = root / ".env.aegis-live.local"
+        home = root / "wazuh"
+        # Use a separate private state directory; an existing source-based
+        # monitoring stack is never taken over. Retry only this wizard's stack.
+        if home.exists():
+            if wizard.linked(home) or not (home / "offline-images.json").is_file():
+                raise wizard.SetupError("Existing Wazuh configuration is not a verified wizard stack.")
+            _, selected = offline_wazuh.verify_media(folder, digest, docker)
+            if json.loads((home / "offline-images.json").read_text()) != selected:
+                raise wizard.SetupError("Wazuh media differs; an explicit upgrade is required.")
+        else:
+            offline_wazuh.prepare(folder, digest, docker, home)
+        offline_wazuh.start(docker, home)
+        # Only after Wazuh starts, stop the application to update its private
+        # worker connection. Do not alter any existing non-managed integration.
+        original = path.read_text()
+        values = wazuh.connection_values(json.loads((home / "credentials.json").read_text()))
+        updated = wazuh.connected_env(original, values)
+        run(["stop"])
+        wazuh.install_ca(root, home / "config/wazuh_indexer_ssl_certs/root-ca.pem")
+        wazuh.replace_live_env(path, original, updated)
+        run = wizard.compose_runner(root, "live", path, docker)
+        start.verify_offline_config("live", run, docker, True)
+        run(["up", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "480"])
+        start.post_deploy("live", run)
+        # Fresh Wazuh may not have an alert index yet; report actual readiness.
+        try:
+            run(["exec", "-T", "worker", "/app/apps/api/.venv/bin/python", "-m", "app.services.local_wazuh"])
+        except subprocess.CalledProcessError:
+            return {"message": "Wazuh connected locally, but the alert index is not ready. Retry monitoring setup after initialization."}
+        return {"message": "Offline monitoring connection verified.", "url": wizard.URLS["live"]}
+
+
 def execute(root, mode, action, docker=None, credentials=None):
     root = Path(root)
     if not root.is_dir() or wizard.linked(root):
@@ -248,17 +289,28 @@ def execute(root, mode, action, docker=None, credentials=None):
             return {"message": f"{len(running)} local services running."}
         if action == "stop":
             run(["stop"])
+            if (root / "wazuh/offline-images.json").is_file() and mode == "live":
+                from deploy.local import offline_wazuh
+                offline_wazuh.command(docker, root / "wazuh", "stop")
             return {"message": "Workspace stopped. All data retained."}
         if action == "uninstall":
             run(["down", "--remove-orphans"])
+            if (root / "wazuh/offline-images.json").is_file() and mode == "live":
+                from deploy.local import offline_wazuh
+                offline_wazuh.command(docker, root / "wazuh", "down", "--remove-orphans")
             return {"message": "Workspace containers removed. Data, image cache and recovery files retained."}
         if action == "backup":
+            if wizard.managed_mode(mode, root / (".env.aegis-" + mode + ".local")):
+                raise wizard.SetupError("Combined Wazuh and application backup is not yet supported; no partial backup created.")
             path = backup(root, mode, docker, run, manifest)
             return {"message": "Private application backup created: " + path + "\nSave manifest SHA-512 separately: " + bundle.sha512(Path(path) / "backup.json")}
         if action == "reset":
             if mode != "live":
                 raise wizard.SetupError("Recovery applies only to Live.")
             return {"message": "Password reset. Save the new private recovery file: " + reset_account(root, run, credentials)}
+        if wizard.managed_mode(mode, root / (".env.aegis-" + mode + ".local")):
+            from deploy.local import offline_wazuh
+            offline_wazuh.start(docker, root / "wazuh")
         run(["up", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "480"])
         if mode == "live" and run(wizard.ACCOUNT + ["status"]).stdout.strip() != "ready":
             raise wizard.SetupError("Complete first account setup before opening Live.")

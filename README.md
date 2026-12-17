@@ -32,8 +32,9 @@ Use `python3 start.py stop --mode live` to stop without deleting data. Substitut
 For a fresh installation, with a trusted local Linux-container Docker engine and
 Compose already running, launch the source preview with `python setup_gui.py`
 (Python with Tk required). The standalone Windows, macOS and Linux packaging
-workflow builds the same wizard with its Python/Tk runtime included; these are
-preview builds, not signed end-user installers.
+workflow builds the same wizard with its Python/Tk runtime included and wraps it as
+Windows EXE, macOS DMG (Intel and Apple silicon), or Linux DEB previews. These
+are not signed production installers; manually dispatched builds retain test artifacts.
 
 Select Live or Demo, the local application image bundle folder and its separately
 trusted manifest SHA-512. For Live, enter the first local administrator details.
@@ -42,9 +43,7 @@ pulling or building, and checks service health before offering the local URL.
 It refuses an existing source-launcher workspace; do not use it to migrate your
 existing lab. Private configuration and recovery files remain in
 `~/.aegisbridge/desktop-install`. Back up the recovery file offline. Graphical password recovery and data-preserving service controls are available.
-The preview does not automatically migrate existing installations. Signed native
-release integration, transactional upgrades/rollback and real-device acceptance
-remain pending.
+The preview does not automatically migrate existing installations. Signed production delivery, transactional upgrades/rollback and real-device acceptance remain pending.
 Windows file protection uses the user's existing home directory ACLs.
 
 ### Local Docker prerequisite installer
@@ -98,12 +97,13 @@ python3 -m deploy.local.offline_wazuh prepare --directory /path/to/wazuh-media -
 python3 -m deploy.local.offline_wazuh start --apply
 ```
 
+The Linux setup GUI also offers **Set up monitoring** for a wizard-installed Live workspace: it uses the same verified media, creates separate private managed state, and connects the worker using strict TLS. It refuses existing source-based installations. Combined Wazuh/application backup is deliberately refused until supported.
+
 The target needs no Git checkout or downloaded certificate script. It generates
 new private certificate keys with bundled OpenSSL in a network-disabled
 container, uses verified cached images, and keeps the Wazuh backend network
 internal. Existing managed resources are refused. The offline profile disables
-online vulnerability feed refresh; verified offline CTI feeds, full graphical
-Wazuh integration and cross-platform physical acceptance remain pending.
+online vulnerability feed refresh; verified offline CTI feeds, full Wazuh backup/restore and cross-platform physical acceptance remain pending.
 
 ## Recover the local administrator account
 

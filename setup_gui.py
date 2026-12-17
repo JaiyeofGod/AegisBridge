@@ -37,8 +37,8 @@ class App:
         self.events = queue.Queue()
         self.result = None
         root.title("AegisBridge | Local setup")
-        root.geometry("800x740")
-        root.minsize(740, 700)
+        root.geometry("860x780")
+        root.minsize(800, 740)
         root.protocol("WM_DELETE_WINDOW", self.close)
         style = ttk.Style(root)
         style.configure("Title.TLabel", font=("TkDefaultFont", 21, "bold"))
@@ -81,7 +81,7 @@ class App:
         self.note = ttk.Label(frame, wraplength=650, text=(
             "Use a trusted local Docker engine and a previously obtained image bundle. "
             "Verify its manifest digest through a separate trusted source. Existing source-based "
-            "installations are not taken over. Local Docker installation is available from verified media. Wazuh provisioning remains separate."
+            "installations are not taken over. Local Docker installation is available from verified media. On Linux, select Set up monitoring to add verified offline Wazuh media."
         ))
         self.note.grid(row=10, column=0, columnspan=3, sticky="w", pady=(10, 10))
         self.approval = tk.BooleanVar()
@@ -110,6 +110,9 @@ class App:
             button = ttk.Button(maintenance, text=label, command=lambda a=action: self.maintain(a))
             button.pack(side="left", padx=(0, 5))
             self.controls.append(button)
+        monitor = ttk.Button(frame, text="Set up monitoring (Linux)", command=self.setup_monitoring)
+        monitor.grid(row=16, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        self.controls.append(monitor)
         self.mode_changed()
         self.root.after(100, self.poll)
 
@@ -123,6 +126,38 @@ class App:
         path = filedialog.askdirectory(parent=self.root, mustexist=True)
         if path:
             self.values["directory"].set(path)
+
+    def setup_monitoring(self):
+        if self.busy:
+            return
+        if not sys.platform.startswith("linux"):
+            self.status.set("Managed offline Wazuh currently requires a Linux host or Linux VM.")
+            return
+        folder = filedialog.askdirectory(parent=self.root, mustexist=True, title="Verified Wazuh media")
+        if not folder:
+            return
+        digest = simpledialog.askstring("Wazuh media verification", "Enter the independently trusted Wazuh manifest SHA-512:", parent=self.root)
+        if not digest:
+            return
+        if not messagebox.askyesno("Install local monitoring",
+                "Prepare verified local Wazuh services and restart Live to connect its read-only worker? Existing source-based Wazuh installations will not be taken over.",
+                parent=self.root):
+            return
+        self.busy = True
+        self.result = None
+        self.launch.configure(state="disabled")
+        for control in self.controls:
+            control.configure(state="disabled")
+        self.bar.start(12)
+        self.status.set("Checking resources, media and local Wazuh services…")
+        def work():
+            try:
+                docker = bundle.LocalDocker(executable=find_docker())
+                result = lifecycle.setup_monitoring(wizard.default_state(), Path(folder), digest.strip(), docker)
+                self.events.put(("maintenance", result))
+            except (Exception, SystemExit):
+                self.events.put(("error", "Monitoring setup did not complete. Check local engine resources, media and existing workspace. No volumes were removed."))
+        threading.Thread(target=work, daemon=False).start()
 
     def maintain(self, action):
         if self.busy:

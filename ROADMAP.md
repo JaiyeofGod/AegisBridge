@@ -37,7 +37,8 @@ Status is not a certification: a phase closes only when all mandatory checkpoint
 - [x] Local desktop launcher preview: bundled workspace selector and loopback-only navigation, no hosted URL override.
 - [x] Graphical setup preview: verified application images, local account creation, recovery file and service checks (existing local Docker required; final packaging/acceptance separate).
 - [x] Verified local prerequisite installer invocation preview, graphical workspace lifecycle and application backup/restore implementation (acceptance separate).
-- [x] Linux disconnected Wazuh media and local certificate generation preview (offline vulnerability feeds and full wizard integration separate).
+- [x] Linux disconnected Wazuh media, local certificate generation and graphical worker connection preview (offline vulnerability feeds and full acceptance separate).
+- [x] Unsigned native setup package implementation: Windows EXE, macOS DMG and Linux DEB, with graphical lifecycle controls. Production signing and physical acceptance remain separate.
 - [ ] Native **application** installer: Windows MSI/EXE, macOS PKG/DMG, supported Linux packages; desktop icon/launcher, graphical setup and start/stop/status.
 - [ ] Guided prerequisites/resource checks, explicit elevation, supported virtualization/runtime, local credentials and database initialization, service readiness and actionable recovery. No Git/Python/terminal required of ordinary users.
 - [x] Application-image transfer preview: explicit tags, separately trusted manifest digest, archive/platform/configuration checks, local daemon, conflict rejection and offline cached startup.

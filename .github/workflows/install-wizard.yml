@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -37,3 +37,50 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y xvfb xauth
           xvfb-run -a dist/AegisBridgeSetup/AegisBridgeSetup --ui-test
+      - name: Package Debian installer and verify extracted preview
+        if: runner.os == 'Linux'
+        run: |
+          sh deploy/local/packaging/deb.sh
+          mkdir -p /tmp/aegis-package-test
+          dpkg-deb -x dist/AegisBridgeSetup-linux-*.deb /tmp/aegis-package-test
+          xvfb-run -a /tmp/aegis-package-test/opt/aegisbridge-setup/AegisBridgeSetup --ui-test
+      - name: Package Windows per-user installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install nsis -y --no-progress
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" /NOCD deploy/local/packaging/setup.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $process = Start-Process -FilePath "$PWD\dist\AegisBridgeSetup-windows.exe" -ArgumentList '/S' -Wait -PassThru
+          if ($process.ExitCode -ne 0) { exit $process.ExitCode }
+          $installed = "$env:LOCALAPPDATA\Programs\AegisBridgeSetup"
+          $process = Start-Process -FilePath "$installed\AegisBridgeSetup.exe" -ArgumentList '--self-test' -Wait -PassThru
+          if ($process.ExitCode -ne 0) { exit $process.ExitCode }
+          $process = Start-Process -FilePath "$installed\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
+          if ($process.ExitCode -ne 0) { exit $process.ExitCode }
+          if (Test-Path "$installed\AegisBridgeSetup.exe") { throw 'Preview uninstall failed' }
+      - name: Package macOS disk image and verify mounted application
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p dist/dmg-content
+          ditto dist/AegisBridgeSetup.app dist/dmg-content/AegisBridgeSetup.app
+          ln -s /Applications dist/dmg-content/Applications
+          hdiutil create -volname "AegisBridge Setup" -srcfolder dist/dmg-content -format UDZO dist/AegisBridgeSetup-macos.dmg
+          mount_dir=$(mktemp -d)
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount_dir" dist/AegisBridgeSetup-macos.dmg
+          trap 'hdiutil detach "$mount_dir"; rmdir "$mount_dir"' EXIT
+          # hdiutil copies the contents of srcfolder; allow either app folder layout.
+          app="$mount_dir/AegisBridgeSetup.app/Contents/MacOS/AegisBridgeSetup"
+          if test ! -x "$app"; then app="$mount_dir/Contents/MacOS/AegisBridgeSetup"; fi
+          "$app" --self-test
+      - name: Save explicit preview installer build
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: setup-preview-${{ runner.os }}-${{ runner.arch }}
+          path: |
+            dist/AegisBridgeSetup-windows.exe
+            dist/AegisBridgeSetup-macos.dmg
+            dist/AegisBridgeSetup-linux-*.deb
+          if-no-files-found: error
+          retention-days: 7

@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from deploy.local import offline_bundle as bundle, workspace_lifecycle as life, install_wizard as wizard
+from deploy.local import offline_bundle as bundle, workspace_lifecycle as life, install_wizard as wizard, offline_wazuh as offline
 
 
 class LifecycleTests(unittest.TestCase):
@@ -41,6 +41,7 @@ class LifecycleTests(unittest.TestCase):
 
     def test_resume_and_status(self):
         self.run.return_value = SimpleNamespace(stdout="ready")
+        (self.root / ".env.aegis-live.local").write_text("LIVE_WAZUH=false\n")
         with patch.object(life, "installed", return_value=(self.run, self.manifest)), patch.object(life.start, "post_deploy"):
             result = life.execute(self.root, "live", "start", self.docker)
         self.assertEqual(result["url"], wizard.URLS["live"])
@@ -58,6 +59,27 @@ class LifecycleTests(unittest.TestCase):
         with self.assertRaises(wizard.SetupError):
             life.reset_account(self.root, self.run, values)
         self.assertEqual(len(list(path.parent.glob("*.txt"))), 2)
+
+    def test_monitoring_bootstrap_connects_only_local_reader(self):
+        path = self.root / ".env.aegis-live.local"
+        path.write_text("LIVE_DB=disposable\nLIVE_WAZUH=false\nLIVE_FINDINGS=false\nLIVE_MONITORING=false\n")
+        def provision(folder, digest, docker, home):
+            home.mkdir()
+            (home / "credentials.json").write_text(json.dumps({"reader": "disposable-reader"}))
+            ca = home / "config/wazuh_indexer_ssl_certs/root-ca.pem"
+            ca.parent.mkdir(parents=True)
+            ca.write_bytes(b"disposable public certificate")
+        with patch.object(life, "installed", return_value=(self.run, self.manifest)), \
+                patch.object(offline, "prepare", side_effect=provision), patch.object(offline, "start"), \
+                patch.object(wizard, "compose_runner", return_value=self.run), \
+                patch.object(life.start, "verify_offline_config") as verify, patch.object(life.start, "post_deploy"):
+            result = life.setup_monitoring(self.root, self.root, "a"*128, self.docker)
+        self.assertIn("LIVE_INDEXER=https://wazuh.indexer:9200", path.read_text())
+        self.assertIn("LIVE_DB=disposable", path.read_text())
+        self.assertIn("LIVE_FINDINGS=false", path.read_text())
+        self.assertTrue((self.root / "deploy/local/certs/wazuh.pem").is_file())
+        verify.assert_called_once_with("live", self.run, self.docker, True)
+        self.assertEqual(result["url"], wizard.URLS["live"])
 
     def test_archive_validation_refuses_links_and_traversal(self):
         path = self.root / "archive.tar"

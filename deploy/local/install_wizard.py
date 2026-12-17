@@ -137,10 +137,18 @@ def state_env(root, mode, docker):
     return path
 
 
+def managed_mode(mode, path):
+    if mode != "live":
+        return False
+    return "LIVE_MANAGED_WAZUH=true" in path.read_text().splitlines()
+
+
 def compose_runner(root, mode, path, docker):
     file = root / "deploy/local" / ("live.yaml" if mode == "live" else "compose.yaml")
     command = [*docker.command, "compose", "--project-name", "aegisbridge-" + mode,
                "--env-file", str(path), "-f", str(file)]
+    if path.is_file() and managed_mode(mode, path):
+        command += ["-f", str(root / "deploy/local/managed-wazuh.yaml")]
     environment = {k: v for k, v in docker.env.items() if not k.startswith(("LIVE_", "DEMO_", "COMPOSE_"))}
     environment["LIVE_INTERNAL"] = "true"
     def run(parts, **kwargs):
@@ -209,8 +217,12 @@ def install(root, mode, image_dir, digest, credentials, progress=lambda _: None,
         remember(root, manifest)
         path = state_env(root, mode, docker)
         run = compose_runner(root, mode, path, docker)
+        managed = managed_mode(mode, path)
+        if managed:
+            from deploy.local import offline_wazuh
+            offline_wazuh.start(docker, root / "wazuh")
         try:
-            start.verify_offline_config(mode, run, docker, False)
+            start.verify_offline_config(mode, run, docker, managed)
         except SystemExit:
             raise SetupError("Effective configuration is not safe for offline startup.") from None
         progress("Starting local services without image pulls or builds.")

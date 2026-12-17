@@ -2,16 +2,58 @@
 import json
 import os
 import secrets
+import subprocess
+import time
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from deploy.local import install_wizard as wizard, offline_bundle as bundle, workspace_lifecycle as life
 from deploy.local.wazuh import ensure_ca_directory
+from deploy.local import offline_wazuh, wazuh
 from playwright.sync_api import sync_playwright
+
+
+def monitor_restored(root, docker):
+    """Connect real isolated Wazuh to a disposable restored Live worker."""
+    source, media = root / "ci-source", root / "ci-media"
+    subprocess.run(["git", "clone", "--depth", "1", "--branch", "v" + wazuh.VERSION,
+                    wazuh.UPSTREAM, str(source)], check=True)
+    files = offline_wazuh.get_source(source)
+    for name, data in files.items():
+        path = media / "wazuh-source" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    images = docker.images()
+    manifest = dict(format=1, platform=docker.platform(),
+                    images={name: images[name] for name in offline_wazuh.IMAGES},
+                    configuration=offline_wazuh.hashes(files), archive_sha512="b"*128, archive_bytes=1)
+    (media / bundle.MANIFEST).write_text(json.dumps(manifest))
+    with patch.object(wazuh, "preflight"):
+        life.setup_monitoring(root, media, bundle.sha512(media / bundle.MANIFEST), docker)
+    path = root / ".env.aegis-live.local"
+    assert wizard.managed_mode("live", path)
+    run = wizard.compose_runner(root, "live", path, docker)
+    # Strict TLS verification from the real polling worker, independent of
+    # whether an alert index has been created yet.
+    probe = ["exec", "-T", "worker", "/app/apps/api/.venv/bin/python", "-c",
+             "import socket, ssl; c=ssl.create_default_context(cafile='/run/aegis-ca/wazuh.pem'); "
+             "s=socket.create_connection(('wazuh.indexer',9200),timeout=5); "
+             "t=c.wrap_socket(s,server_hostname='wazuh.indexer'); t.close()"]
+    deadline = time.monotonic() + 180
+    while time.monotonic() < deadline:
+        try:
+            run(probe, timeout=15)
+            break
+        except subprocess.SubprocessError:
+            time.sleep(5)
+    else:
+        raise RuntimeError("Verified local Wazuh TLS handshake did not become ready.")
+    print("PASS real wizard monitoring connection and strict TLS")
 
 
 def main():
@@ -87,10 +129,15 @@ def main():
                         finally:
                             client.dispose()
                         print("PASS wizard " + mode + " backup, restore and authentication")
+                        if mode == "live":
+                            monitor_restored(restored, docker)
                     finally:
                         restored_env = restored / (".env.aegis-" + mode + ".local")
                         if restored_env.is_file():
                             wizard.compose_runner(restored, mode, restored_env, docker)(["down", "--volumes", "--remove-orphans"])
+                        if (restored / "wazuh/offline-images.json").is_file():
+                            offline_wazuh.command(docker, restored / "wazuh", "down", "--volumes", "--remove-orphans")
+                            docker.run("network", "rm", wazuh.LINK)
                 finally:
                     path = root / (".env.aegis-" + mode + ".local")
                     if path.is_file():
