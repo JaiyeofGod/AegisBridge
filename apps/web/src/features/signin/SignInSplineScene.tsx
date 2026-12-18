@@ -1,162 +1,202 @@
-import {
-  Component,
-  lazy,
-  Suspense,
-  useEffect,
-  useState,
-  type ErrorInfo,
-  type ReactNode,
-} from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Application } from "@splinetool/runtime";
 
 import { SignInSceneFallback } from "@/features/signin/SignInSceneFallback";
-import { SPLINE_SCENE_CODE_URL, SPLINE_WASM_PATH } from "@/features/signin/spline";
+import { SignInOrbitFallback } from "@/features/signin/SignInOrbitFallback";
+import {
+  SPLINE_SCENE_CODE_URL,
+  SPLINE_WASM_PATH,
+} from "@/features/signin/spline";
 
 type SceneStatus = "loading" | "ready" | "error";
+type Renderer = "webgpu" | "webgl";
+const LOAD_TIMEOUT = 20_000;
 
-const Spline = lazy(() => import("@splinetool/react-spline"));
-
-function supportsWebGL2(): boolean {
+async function selectRenderer(): Promise<Renderer | null> {
   try {
-    const context = document.createElement("canvas").getContext("webgl2");
-    if (!context) return false;
-    // Release the temporary probe; the runtime will create its own context.
-    context.getExtension("WEBGL_lose_context")?.loseContext();
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-type SceneErrorBoundaryProps = {
-  onError: () => void;
-  children: ReactNode;
-};
-
-type SceneErrorBoundaryState = { failed: boolean };
-
-class SceneErrorBoundary extends Component<SceneErrorBoundaryProps, SceneErrorBoundaryState> {
-  state: SceneErrorBoundaryState = { failed: false };
-
-  static getDerivedStateFromError(): SceneErrorBoundaryState {
-    return { failed: true };
-  }
-
-  componentDidCatch(_error: Error, _info: ErrorInfo) {
-    this.props.onError();
-  }
-
-  render() {
-    if (this.state.failed) return null;
-    return this.props.children;
-  }
-}
-
-/**
- * Spline may inject an empty sandbox iframe with an opaque sheet.
- * Hide those overlays so the WebGL canvas remains visible in the card.
- */
-function neutralizeHtmlOverlay(root: HTMLElement) {
-  root.querySelectorAll("iframe").forEach((iframe) => {
-    iframe.style.display = "none";
-    iframe.style.pointerEvents = "none";
-    iframe.setAttribute("aria-hidden", "true");
-  });
-}
-
-/**
- * Official @splinetool/react-spline runtime using the self-hosted .splinecode.
- * Mounts immediately so ParentSize can measure the explicit card box.
- *
- * Camera framing, light rigs, and pointer behavior are authored in the Spline
- * editor. This export does not expose a safe runtime variable or follow event
- * for those, so the React layer only reveals the canvas after load.
- */
-export function SignInSplineScene() {
-  const [status, setStatus] = useState<SceneStatus>("loading");
-  const [canRender, setCanRender] = useState(false);
-
-  useEffect(() => {
-    // The authored Both (Auto) export supports either graphics backend.
-    // Retain the poster only when neither is usable.
-    let active = true;
     const gpu = (
       navigator as Navigator & {
-        gpu?: { requestAdapter: () => Promise<unknown> };
+        gpu?: {
+          requestAdapter: () => Promise<{
+            info?: { isFallbackAdapter?: boolean };
+          } | null>;
+        };
       }
     ).gpu;
-    const finish = (available: boolean) => {
+    const adapter = await gpu?.requestAdapter();
+    // Software WebGPU is too expensive for a sign-in screen on a VM.
+    if (adapter && !adapter.info?.isFallbackAdapter) return "webgpu";
+  } catch {
+    // Try WebGL if WebGPU initialization fails.
+  }
+  try {
+    const context = document.createElement("canvas").getContext("webgl2", {
+      failIfMajorPerformanceCaveat: true,
+    });
+    if (context) {
+      context.getExtension("WEBGL_lose_context")?.loseContext();
+      return "webgl";
+    }
+  } catch {
+    // No hardware renderer: the local orbit preview is still interactive.
+  }
+  return null;
+}
+
+// Runtime 2.0.258 exposes controls through Application.controls. Its orbit
+// control shape is not separately typed; keep this scene-specific adjustment
+// guarded and regression-tested against the pinned runtime.
+function centerOrbit(
+  app: Application,
+  width: number,
+  height: number,
+  initial: boolean,
+) {
+  const orbit = app.controls?.orbitControls;
+  const camera = orbit?.object;
+  if (
+    !camera?.isOrthographicCamera ||
+    !orbit.target ||
+    typeof orbit.setTarget !== "function"
+  ) {
+    throw new Error("Unsupported brand camera");
+  }
+  if (initial) {
+    const { x, y, z } = camera.position;
+    const target = orbit.target;
+    const offset = { x: x - target.x, y: y - target.y, z: z - target.z };
+    // Keep the authored viewing direction; move the orbit pivot to the
+    // center of the hexagonal platform instead of the exported distant pivot.
+    orbit.setTarget(0, 150, 0);
+    camera.position.set(offset.x, offset.y + 150, offset.z);
+  }
+  // Fit the original scene within the smaller dimension of the card.
+  camera.zoom = 0.0094797825375451 * Math.min(width / 900, height / 600);
+  camera.updateProjectionMatrix();
+  orbit.update();
+  app.requestRender();
+}
+
+export function SignInSplineScene() {
+  const [status, setStatus] = useState<SceneStatus>("loading");
+  const [renderer, setRenderer] = useState<Renderer | null>(null);
+  const hostRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    let active = true;
+    let application: Application | undefined;
+    let observer: ResizeObserver | undefined;
+    let canvas: HTMLCanvasElement | undefined;
+    let timeout: number | undefined;
+    const controller = new AbortController();
+
+    const release = () => {
+      if (timeout !== undefined) window.clearTimeout(timeout);
+      controller.abort();
+      observer?.disconnect();
+      const app = application;
+      application = undefined;
+      try {
+        app?.dispose();
+      } catch {
+        /* Still remove the failed canvas. */
+      }
+      canvas?.remove();
+    };
+    const fail = () => {
       if (!active) return;
       active = false;
-      window.clearTimeout(timeout);
-      if (available || supportsWebGL2()) setCanRender(true);
-      else setStatus("error");
+      release();
+      setRenderer(null);
+      setStatus("error");
     };
-    const timeout = window.setTimeout(() => finish(false), 5000);
-    Promise.resolve()
-      .then(() => gpu?.requestAdapter())
-      .then((adapter) => finish(Boolean(adapter)))
-      .catch(() => finish(false));
+
+    timeout = window.setTimeout(fail, LOAD_TIMEOUT);
+    void (async () => {
+      const backend = await selectRenderer();
+      if (!active) return;
+      if (!backend) {
+        fail();
+        return;
+      }
+      const { Application } = await import("@splinetool/runtime");
+      if (!active) return;
+      canvas = document.createElement("canvas");
+      canvas.className = "block h-full w-full bg-transparent";
+      canvas.addEventListener("webglcontextlost", fail, { once: true });
+      host.appendChild(canvas);
+      const app = new Application(canvas, {
+        renderer: backend,
+        wasmPath: SPLINE_WASM_PATH,
+        htmlContentMode: "none",
+      });
+      application = app;
+      await app.load(SPLINE_SCENE_CODE_URL, undefined, {
+        signal: controller.signal,
+      });
+      if (!active) return;
+      try {
+        app.setBackgroundColor("rgba(0,0,0,0)");
+      } catch {
+        /* Scene is already loaded. */
+      }
+      const resize = (initial: boolean) => {
+        const width = host.clientWidth;
+        const height = host.clientHeight;
+        if (!width || !height) return;
+        centerOrbit(app, width, height, initial);
+      };
+      // Only reveal after the runtime has had an opportunity to paint.
+      const onRendered = () => {
+        if (!active) return;
+        if (timeout !== undefined) window.clearTimeout(timeout);
+        setRenderer(backend);
+        setStatus("ready");
+        app.removeEventListener("rendered", onRendered);
+      };
+      app.addEventListener("rendered", onRendered);
+      resize(true);
+      if (typeof ResizeObserver !== "undefined") {
+        observer = new ResizeObserver(() => {
+          if (!active) return;
+          try {
+            resize(false);
+          } catch {
+            fail();
+          }
+        });
+        observer.observe(host);
+      }
+    })().catch(fail);
     return () => {
       active = false;
-      window.clearTimeout(timeout);
+      release();
     };
   }, []);
-
-  const handleLoad = (app: Application) => {
-    try {
-      app.setBackgroundColor("rgba(0,0,0,0)");
-      const root = app.canvas.parentElement;
-      if (root) {
-        neutralizeHtmlOverlay(root);
-      }
-    } catch {
-      // The scene has already loaded. A background or overlay adjustment must
-      // not be reported as a load failure, or the runtime will hide the canvas.
-    } finally {
-      setStatus("ready");
-    }
-  };
-
-  const showFallback = status !== "ready";
 
   return (
     <div
       className="relative h-full w-full overflow-hidden bg-transparent"
       data-testid="signin-spline-scene"
       data-scene-status={status}
+      data-renderer={renderer ?? "none"}
       data-embed-mode="react-spline"
     >
       <div
         className={`absolute inset-0 z-0 transition-opacity duration-500 ${
-          showFallback ? "opacity-100" : "pointer-events-none opacity-0"
+          status === "ready" ? "pointer-events-none opacity-0" : "opacity-100"
         }`}
       >
-        <SignInSceneFallback />
+        {status === "error" ? <SignInOrbitFallback /> : <SignInSceneFallback />}
       </div>
-
-      {status !== "error" ? (
-        <div
-          className={`absolute inset-0 z-10 bg-transparent transition-opacity duration-700 [&_iframe]:hidden ${
-            status === "ready" ? "opacity-100" : "opacity-0"
-          }`}
-        >
-          <SceneErrorBoundary onError={() => setStatus("error")}>
-            <Suspense fallback={null}>
-              {canRender ? (
-                <Spline
-                  scene={SPLINE_SCENE_CODE_URL}
-                  wasmPath={SPLINE_WASM_PATH}
-                  onLoad={handleLoad}
-                  className="h-full w-full bg-transparent [&_canvas]:block [&_canvas]:h-full [&_canvas]:w-full [&_canvas]:bg-transparent"
-                  style={{ background: "transparent", width: "100%", height: "100%" }}
-                />
-              ) : null}
-            </Suspense>
-          </SceneErrorBoundary>
-        </div>
-      ) : null}
-
+      <div
+        ref={hostRef}
+        className={`absolute inset-0 z-10 bg-transparent transition-opacity duration-700 ${
+          status === "ready" ? "opacity-100" : "pointer-events-none opacity-0"
+        }`}
+      />
       {status === "loading" ? (
         <p className="sr-only" role="status">
           Loading brand scene

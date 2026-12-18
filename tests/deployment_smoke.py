@@ -192,7 +192,21 @@ def offline_scene_test(pw, renderer):
         viewport={"width": 1440, "height": 960},
     )
     if renderer == "webgl":
-        context.add_init_script("Object.defineProperty(navigator, 'gpu', {value: undefined})")
+        context.add_init_script("""(() => {
+            Object.defineProperty(navigator, 'gpu', {value: undefined});
+            const getContext = HTMLCanvasElement.prototype.getContext;
+            HTMLCanvasElement.prototype.getContext = function(type, options) {
+                // Disposable browser only.
+                if (type === 'webgl2' && options?.failIfMajorPerformanceCaveat) {
+                    return getContext.call(this, type, {...options, failIfMajorPerformanceCaveat: false});
+                }
+                return getContext.call(this, type, options);
+            };
+        })()""")
+    else:
+        context.add_init_script("""Object.defineProperty(GPUAdapterInfo.prototype, 'isFallbackAdapter', {
+            get: () => false
+        })""")
     external = []
     loaded = set()
     scene_errors = []
@@ -216,6 +230,8 @@ def offline_scene_test(pw, renderer):
         )
         canvas = page.locator('[data-testid="signin-spline-scene"] canvas')
         canvas.wait_for()
+        check(page.locator('[data-testid="signin-spline-scene"]').get_attribute("data-renderer") == renderer,
+              "Unexpected Spline backend")
         if renderer == "webgpu":
             check(page.evaluate("async () => !!(await navigator.gpu?.requestAdapter())"),
                   "Disposable WebGPU adapter unavailable")
@@ -234,8 +250,8 @@ def offline_scene_test(pw, renderer):
         check(bounds is not None, "Scene canvas missing")
         page.mouse.move(bounds["x"] + bounds["width"] / 2, bounds["y"] + bounds["height"] / 2)
         page.mouse.down()
-        page.mouse.move(bounds["x"] + bounds["width"] / 2 + 12,
-                        bounds["y"] + bounds["height"] / 2 + 3, steps=4)
+        page.mouse.move(bounds["x"] + bounds["width"] / 2 + 100,
+                        bounds["y"] + bounds["height"] / 2 + 15, steps=12)
         page.mouse.up()
         page.wait_for_timeout(300)
         after = canvas.screenshot()
@@ -252,36 +268,50 @@ def offline_scene_test(pw, renderer):
         browser.close()
 
 
-def no_gpu_scene_test(pw):
-    browser = pw.chromium.launch()
+def no_gpu_scene_test(pw, broken_scene=False):
+    """Verify actual no-GPU and failed asset loading, not just a mock React exception."""
+    browser = pw.chromium.launch(args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
     context = browser.new_context(
         base_url=BASE, reduced_motion="no-preference", viewport={"width": 1440, "height": 960}
     )
-    context.add_init_script("""() => {
+    # Evaluate an invoked expression, not an inert function declaration.
+    context.add_init_script("""(() => {
         Object.defineProperty(navigator, 'gpu', {value: undefined});
         const getContext = HTMLCanvasElement.prototype.getContext;
-        HTMLCanvasElement.prototype.getContext = function(type, ...args) {
-            if (type === 'webgl' || type === 'webgl2' || type === 'experimental-webgl') return null;
-            return getContext.call(this, type, ...args);
+        HTMLCanvasElement.prototype.getContext = function(type, options) {
+            if (type === 'webgl2' && options?.failIfMajorPerformanceCaveat) {
+                if (BROKEN) return getContext.call(this, type, {...options, failIfMajorPerformanceCaveat: false});
+                return null;
+            }
+            return getContext.call(this, type, options);
         };
-    }""")
+    })()""".replace("BROKEN", "true" if broken_scene else "false"))
+    if broken_scene:
+        context.route("**/*.splinecode", lambda route: route.fulfill(status=404, body="missing"))
     page = context.new_page()
     try:
         page.goto("/signin")
-        page.locator('[data-testid="signin-spline-scene"][data-scene-status="error"]').wait_for()
-        poster = page.locator('[data-testid="signin-scene-fallback"] img')
-        poster.wait_for()
-        page.wait_for_function(
-            """() => {
-                const img = document.querySelector('[data-testid="signin-scene-fallback"] img');
-                return img && img.complete && img.naturalWidth > 0;
-            }"""
-        )
-        check(poster.evaluate("(img) => getComputedStyle(img.parentElement.parentElement).opacity") == "1",
-              "Local poster is hidden")
-        check(page.locator('[data-testid="signin-spline-scene"] canvas').count() == 0,
-              "Unsupported GPU should not initialize the scene")
-        page.screenshot(path=str(OUT / "no-gpu-signin.png"))
+        scene = page.locator('[data-testid="signin-spline-scene"][data-scene-status="error"]')
+        scene.wait_for(timeout=30000)
+        check(page.evaluate("() => !navigator.gpu"), "GPU probe override was not executed")
+        slider = scene.get_by_role("slider", name="Rotate artwork preview")
+        slider.wait_for()
+        check(scene.locator("canvas").count() == 0, "Failed renderer retained a canvas")
+        check(slider.get_attribute("data-frame") == "0", "Unexpected initial orbit frame")
+        before = slider.screenshot()
+        bounds = slider.bounding_box()
+        check(bounds is not None and bounds["width"] > 100, "Orbit preview is not visible")
+        x, y = bounds["x"] + bounds["width"] / 2, bounds["y"] + bounds["height"] / 2
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x - 70, y, steps=5)
+        page.mouse.up()
+        check(slider.get_attribute("data-frame") == "5", "Offline drag did not rotate original artwork")
+        check(before != slider.screenshot(), "Offline artwork pixels did not change")
+        slider.focus()
+        page.keyboard.press("Home")
+        check(slider.get_attribute("data-frame") == "0", "Keyboard orbit reset failed")
+        page.screenshot(path=str(OUT / ("failed-scene-signin.png" if broken_scene else "no-gpu-signin.png")))
     finally:
         context.close()
         browser.close()
@@ -486,8 +516,10 @@ def suite(pw, folder):
             offline_scene_test(pw, "webgpu")
         with step("Offline WebGL sign-in without WebGPU and interactive orbit"):
             offline_scene_test(pw, "webgl")
-        with step("Local scene poster on devices without either graphics backend"):
+        with step("Interactive local orbit on devices without either graphics backend"):
             no_gpu_scene_test(pw)
+        with step("Failed scene download falls back to the local orbit"):
+            no_gpu_scene_test(pw, broken_scene=True)
         with step("Chromium sign-in, dashboard, findings and navigation"):
             browser_test(pw, new)
 
@@ -507,4 +539,5 @@ if __name__ == "__main__":
         subprocess.run(["docker", "compose", "version"], check=True)
     with tempfile.TemporaryDirectory() as temp, sync_playwright() as playwright:
         suite(playwright, Path(temp))
+
 

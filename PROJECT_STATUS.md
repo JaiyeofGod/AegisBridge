@@ -1,6 +1,6 @@
 # AegisBridge Project Status
 
-**Updated:** December 17, 2026. **Active work:** feature/local-live-recovery, draft PR #2.  
+**Updated:** December 18, 2026. **Active work:** feature/local-live-recovery, draft PR #2.  
 **Current planning authority:** [ROADMAP.md](ROADMAP.md) and [ADR-022](docs/decisions/ADR-022-local-only-distribution.md).
 
 ## Verified baseline
@@ -9,6 +9,13 @@
 - Real Kali 001 and Windows 10 002 agents active; real Kali endpoint alert ingestion confirmed by local SQL existence check. Windows shown active in Asset Inventory. These are earlier lab observations, not a fresh acceptance run of the latest commit.
 - Last implementation baseline `90ed76fc3309b76c9defea91b46efe5304ebff11`: 42 fast deployment tests passed; hosted push and PR each passed Linux deployment smoke, Windows and macOS checks (six jobs). Fixtures only. Vulnerability pagination fixture 1,251 records, monitoring history/freshness, cached restart and SOC normalization covered. Native endpoint scripts exist; fresh native end-to-end installation on physical Windows/macOS not yet verified.
 - No main merge; PR remains draft until local acceptance.
+
+## Sign-in artwork acceptance (December 18)
+
+- October baseline `361ad1cf` finalized the local Spline integration; later `e5982d64` preserved the canvas after noncritical adjustment errors. Historical readiness/canvas checks alone did not demonstrate rotation.
+- Latest user-supplied Both (Auto) export is preserved unchanged. The pinned runtime 2.0.258 is used directly, with local decoders, a bounded load lifecycle, and a centered orbit pivot. Any unsupported/failed renderer falls back to 24 locally rendered, drag/keyboard-selectable views of the same model (not live 3D). Reduced motion retains the still.
+- The orbit sprite is 6 columns × 4 rows, 600×400 per frame, 15° horizontal increments, derived from the local export SHA-256 `a19f6b0a61d58843237b9b34130ca32b4b09844e86ba91138128a999a8fcc08b` using the pinned runtime; pivot `(0,150,0)`, authored elevation, fit zoom. No third-party artwork or external runtime request. Sprite SHA-256 `ee23d2088e32f07622e1b781766e17cabf34cb33c12cfc048f8d34cea4ee589c`.
+- Isolated actual browser WebGL/WebGPU rotation, no-GPU drag, rejected download, 7 sign-in component tests, and 87 fast deployment tests passed. Push/PR pipeline and real Kali/physical-device acceptance remain pending; no merge until verified.
 
 ## Phase 1 work (new priority)
 

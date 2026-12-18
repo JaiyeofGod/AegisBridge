@@ -25,7 +25,7 @@ class LocalDracoTests(unittest.TestCase):
     def test_local_runtime_path_and_strict_csp(self):
         source = WEB / "src/features/signin"
         self.assertIn('SPLINE_WASM_PATH = "/scenes/spline-runtime"', (source / "spline.ts").read_text())
-        self.assertIn("wasmPath={SPLINE_WASM_PATH}", (source / "SignInSplineScene.tsx").read_text())
+        self.assertIn("wasmPath: SPLINE_WASM_PATH", (source / "SignInSplineScene.tsx").read_text())
         nginx = (ROOT / "deploy/local/default.conf").read_text()
         self.assertIn("connect-src 'self';", nginx)
         self.assertIn("location ^~ /scenes/ { try_files $uri =404; }", nginx)
@@ -39,3 +39,9 @@ class LocalDracoTests(unittest.TestCase):
         scene = WEB / "public/scenes/aegisbridge-signin.splinecode"
         self.assertEqual(hashlib.sha256(scene.read_bytes()).hexdigest(),
                          "a19f6b0a61d58843237b9b34130ca32b4b09844e86ba91138128a999a8fcc08b")
+
+    def test_local_orbit_preview_bytes(self):
+        sprite = WEB / "public/scenes/aegisbridge-signin-orbit.webp"
+        self.assertEqual(hashlib.sha256(sprite.read_bytes()).hexdigest(),
+                         "ee23d2088e32f07622e1b781766e17cabf34cb33c12cfc048f8d34cea4ee589c")
+        self.assertLess(sprite.stat().st_size, 512 * 1024)
