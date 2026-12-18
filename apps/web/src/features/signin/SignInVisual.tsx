@@ -78,7 +78,6 @@ export function SignInVisual({ surface = "canvas" }: { surface?: "canvas" | "cle
           parallaxEnabled ? "motion-artwork-stage" : ""
         }`}
         data-testid="signin-visual-card"
-        aria-hidden
       >
         {/* Explicit full-bleed box so @splinetool/react-spline ParentSize measures the panel. */}
         <div
