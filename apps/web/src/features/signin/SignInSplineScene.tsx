@@ -1,4 +1,12 @@
-import { Component, lazy, Suspense, useEffect, useState, type ErrorInfo, type ReactNode } from "react";
+import {
+  Component,
+  lazy,
+  Suspense,
+  useEffect,
+  useState,
+  type ErrorInfo,
+  type ReactNode,
+} from "react";
 import type { Application } from "@splinetool/runtime";
 
 import { SignInSceneFallback } from "@/features/signin/SignInSceneFallback";
@@ -60,9 +68,11 @@ export function SignInSplineScene() {
     // The current authored export requires WebGPU. A failed adapter probe
     // should leave the local poster visible rather than reveal an empty canvas.
     let active = true;
-    const gpu = (navigator as Navigator & {
-      gpu?: { requestAdapter: () => Promise<unknown> };
-    }).gpu;
+    const gpu = (
+      navigator as Navigator & {
+        gpu?: { requestAdapter: () => Promise<unknown> };
+      }
+    ).gpu;
     const timeout = window.setTimeout(() => {
       if (active) {
         active = false;

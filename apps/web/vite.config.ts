@@ -73,7 +73,6 @@ function splineWasmPlugin(): Plugin {
         "physics.wasm",
         "process.js",
         "process.wasm",
-        "snippets/hana-82e9eb82a79dead4/js-imports.js",
       ];
       for (const file of helpers) {
         this.emitFile({
