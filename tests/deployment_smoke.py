@@ -476,6 +476,34 @@ def suite(pw, folder):
             api = pw.request.new_context(base_url=BASE)
             headers = login(api, EMAIL, live.password)
             import_report(api, headers, 0)
+        with step("Live startup security guards"):
+            live.run(
+                ["exec", "-T", "api", "/app/apps/api/.venv/bin/python", "-"],
+                input="""from app.core.config import get_settings
+from app.core.production import require_local_live, LocalLiveConfigError
+from app.main import create_app
+settings = get_settings()
+assert settings.is_local_live() and settings.login_rate_limit_active()
+require_local_live(settings)
+assert create_app().openapi_url is None
+for update in (
+    {"session_secret": "CHANGE_ME_" + "x" * 40},
+    {"trusted_hosts": "*"},
+    {"cors_origins": "https://public.example"},
+    {"aegis_dev_admin_password": "disposable"},
+    {"s3_endpoint_url": "https://public.example"},
+    {"database_url": "postgresql://aegis:dummy@public.example/aegis"},
+    {"redis_url": "redis://public.example:6379/0"},
+    {"wazuh_enabled": True, "wazuh_verify_tls": False},
+):
+    try:
+        require_local_live(settings.model_copy(update=update))
+    except LocalLiveConfigError:
+        continue
+    raise AssertionError("Unsafe Live setting accepted")
+print("PASS hardened Live startup guards")
+""",
+            )
         with step("Recovery, revoked sessions and key replay"):
             new = secrets.token_hex(32)
             change = {
@@ -522,6 +550,20 @@ def suite(pw, folder):
             no_gpu_scene_test(pw, broken_scene=True)
         with step("Chromium sign-in, dashboard, findings and navigation"):
             browser_test(pw, new)
+        with step("Live login throttling"):
+            client = pw.request.new_context(base_url=BASE)
+            try:
+                # Disposable workspace, after authenticated acceptance tests.
+                codes = []
+                for _ in range(11):
+                    response = client.post("/api/v1/auth/login", data={
+                        "email": EMAIL, "password": secrets.token_hex(32),
+                    })
+                    codes.append(response.status)
+                check(all(code in (401, 429) for code in codes), "Unexpected login response")
+                check(429 in codes, "Live login throttling did not activate")
+            finally:
+                client.dispose()
 
 
 if __name__ == "__main__":

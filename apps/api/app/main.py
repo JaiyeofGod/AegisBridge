@@ -1,7 +1,5 @@
 """FastAPI application entry point."""
 
-import os
-
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
@@ -13,7 +11,7 @@ from app.api.errors import register_exception_handlers
 from app.api.v1.router import api_router
 from app.core.config import get_settings
 from app.core.http_security import SecurityHeadersMiddleware
-from app.core.production import is_production, require_production
+from app.core.production import is_production, require_local_live, require_production
 
 # Paths that remain callable without a session cookie.
 _PUBLIC_API_PATHS = frozenset(
@@ -29,17 +27,21 @@ _PUBLIC_API_PATHS = frozenset(
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    local_live = settings.is_local_live()
     if is_production(settings):
         require_production(settings)
+    elif local_live:
+        require_local_live(settings)
     origins = settings.cors_origin_list()
     if "*" in origins:
         raise RuntimeError("CORS_ORIGINS must not use wildcard when credentials are enabled.")
-    production = is_production(settings)
+    hardened = is_production(settings) or local_live
     application = FastAPI(
         title="AegisBridge API",
         version=__version__,
-        docs_url=None if production else "/docs",
-        redoc_url=None if production else "/redoc",
+        docs_url=None if hardened else "/docs",
+        redoc_url=None if hardened else "/redoc",
+        openapi_url=None if local_live else "/openapi.json",
     )
     # First added is innermost. Proxy headers run first so later checks see https.
     application.add_middleware(
@@ -58,7 +60,7 @@ def create_app() -> FastAPI:
         application.add_middleware(ProxyHeadersMiddleware, trusted_hosts=forwarded)
     register_exception_handlers(application)
     application.include_router(api_router)
-    if settings.app_env == "local" and os.getenv("AEGIS_LOCAL_LIVE") == "1":
+    if local_live:
         from app.api.v1.local import router as local_router
 
         application.include_router(local_router)

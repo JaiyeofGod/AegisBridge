@@ -31,6 +31,71 @@ class ProductionConfigError(RuntimeError):
         super().__init__("Production configuration is not deployable.")
 
 
+class LocalLiveConfigError(RuntimeError):
+    """Reject unsafe configuration before serving an installed Live workspace."""
+
+    def __init__(self, issues: list[str]) -> None:
+        self.issues = issues
+        super().__init__("Local Live configuration is not deployable: " + "; ".join(issues))
+
+
+def require_local_live(settings: Settings) -> None:
+    """Validate the supported local Compose topology, not the development API."""
+    issues: list[str] = []
+    secret = settings.session_secret.strip()
+    if len(secret) < 32 or secret.lower() in _WEAK_SECRETS or secret.upper().startswith("CHANGE_ME"):
+        issues.append("SESSION_SECRET must be a unique value of at least 32 characters.")
+    if (settings.aegis_dev_admin_password or "").strip():
+        issues.append("Development administrator credentials must be unset in Live mode.")
+    if set(settings.trusted_host_list()) != {"127.0.0.1"}:
+        issues.append("TRUSTED_HOSTS must contain only the local UI host.")
+    if set(settings.cors_origin_list()) != {"http://127.0.0.1:8788"}:
+        issues.append("CORS_ORIGINS must contain only the local Live UI origin.")
+    if settings.session_cookie_samesite.lower() not in {"lax", "strict"}:
+        issues.append("Local Live cookies must use SameSite=Lax or Strict.")
+    if not 300 <= settings.session_ttl_seconds <= 86_400:
+        issues.append("SESSION_TTL_SECONDS must be between 5 minutes and 24 hours.")
+    try:
+        database = make_url(settings.database_url)
+        if (
+            database.drivername.split("+", 1)[0] not in {"postgres", "postgresql"}
+            or database.host != "postgres"
+            or not database.database
+            or not database.password
+            or database.password.lower() in _WEAK_SECRETS
+        ):
+            issues.append("DATABASE_URL must use the private PostgreSQL service with credentials.")
+    except Exception:
+        issues.append("DATABASE_URL is invalid.")
+    for broker in (settings.redis_url, settings.celery_broker()):
+        try:
+            parsed = urlparse(broker)
+            if parsed.scheme not in {"redis", "rediss"} or parsed.hostname != "valkey":
+                issues.append("Redis and Celery must use the private Valkey service.")
+                break
+        except ValueError:
+            issues.append("Redis or Celery URL is invalid.")
+            break
+    if (
+        settings.object_storage_provider.lower() != "seaweedfs"
+        or (settings.s3_endpoint_url or "").rstrip("/") != "http://seaweedfs:8333"
+        or not settings.s3_bucket.strip()
+        or not (settings.aws_access_key_id or "").strip()
+        or not (settings.aws_secret_access_key or "").strip()
+        or (settings.aws_secret_access_key or "").lower() in (_WEAK_SECRETS | _DEV_STORAGE_KEYS)
+    ):
+        issues.append("Object storage must use the private SeaweedFS service with credentials.")
+    if settings.wazuh_enabled:
+        try:
+            issues.extend(_wazuh_issues(settings, []))
+        except ValueError:
+            issues.append("WAZUH_INDEXER_URL is invalid.")
+        if not settings.wazuh_verify_tls:
+            issues.append("Wazuh TLS verification must remain enabled.")
+    if issues:
+        raise LocalLiveConfigError(issues)
+
+
 @dataclass(frozen=True)
 class ProductionReview:
     environment: str
