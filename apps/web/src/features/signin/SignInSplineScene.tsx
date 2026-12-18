@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useState, type ErrorInfo, type ReactNode } from "react";
+import { Component, lazy, Suspense, useEffect, useState, type ErrorInfo, type ReactNode } from "react";
 import type { Application } from "@splinetool/runtime";
 
 import { SignInSceneFallback } from "@/features/signin/SignInSceneFallback";
@@ -54,6 +54,39 @@ function neutralizeHtmlOverlay(root: HTMLElement) {
  */
 export function SignInSplineScene() {
   const [status, setStatus] = useState<SceneStatus>("loading");
+  const [canRender, setCanRender] = useState(false);
+
+  useEffect(() => {
+    // The current authored export requires WebGPU. A failed adapter probe
+    // should leave the local poster visible rather than reveal an empty canvas.
+    let active = true;
+    const gpu = (navigator as Navigator & {
+      gpu?: { requestAdapter: () => Promise<unknown> };
+    }).gpu;
+    const timeout = window.setTimeout(() => {
+      if (active) {
+        active = false;
+        setStatus("error");
+      }
+    }, 5000);
+    Promise.resolve()
+      .then(() => gpu?.requestAdapter())
+      .then((adapter) => {
+        if (!active) return;
+        window.clearTimeout(timeout);
+        if (adapter) setCanRender(true);
+        else setStatus("error");
+      })
+      .catch(() => {
+        if (!active) return;
+        window.clearTimeout(timeout);
+        setStatus("error");
+      });
+    return () => {
+      active = false;
+      window.clearTimeout(timeout);
+    };
+  }, []);
 
   const handleLoad = (app: Application) => {
     try {
@@ -95,13 +128,15 @@ export function SignInSplineScene() {
         >
           <SceneErrorBoundary onError={() => setStatus("error")}>
             <Suspense fallback={null}>
-              <Spline
-                scene={SPLINE_SCENE_CODE_URL}
-                wasmPath={SPLINE_WASM_PATH}
-                onLoad={handleLoad}
-                className="h-full w-full bg-transparent [&_canvas]:block [&_canvas]:h-full [&_canvas]:w-full [&_canvas]:bg-transparent"
-                style={{ background: "transparent", width: "100%", height: "100%" }}
-              />
+              {canRender ? (
+                <Spline
+                  scene={SPLINE_SCENE_CODE_URL}
+                  wasmPath={SPLINE_WASM_PATH}
+                  onLoad={handleLoad}
+                  className="h-full w-full bg-transparent [&_canvas]:block [&_canvas]:h-full [&_canvas]:w-full [&_canvas]:bg-transparent"
+                  style={{ background: "transparent", width: "100%", height: "100%" }}
+                />
+              ) : null}
             </Suspense>
           </SceneErrorBoundary>
         </div>

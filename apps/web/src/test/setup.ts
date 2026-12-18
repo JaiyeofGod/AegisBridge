@@ -10,12 +10,17 @@ configure({ asyncUtilTimeout: 10_000 });
 beforeEach(() => {
   clearCsrfToken();
   installApiFetch();
+  Object.defineProperty(navigator, "gpu", {
+    configurable: true,
+    value: { requestAdapter: async () => ({}) },
+  });
 });
 
 afterEach(() => {
   cleanup();
   clearCsrfToken();
   vi.unstubAllGlobals();
+  Reflect.deleteProperty(navigator, "gpu");
   delete globalThis.__aegisSplineMock;
 });
 

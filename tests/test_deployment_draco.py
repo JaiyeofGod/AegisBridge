@@ -29,3 +29,8 @@ class LocalDracoTests(unittest.TestCase):
         nginx = (ROOT / "deploy/local/default.conf").read_text()
         self.assertIn("connect-src 'self';", nginx)
         self.assertIn("location ^~ /scenes/ { try_files $uri =404; }", nginx)
+
+    def test_local_poster_bytes(self):
+        poster = WEB / "public/scenes/aegisbridge-signin-poster.webp"
+        self.assertEqual(hashlib.sha256(poster.read_bytes()).hexdigest(),
+                         "3226b1fc943e1ac39ce0db9d9c7241598d94168b369347c971e745531695fb56")

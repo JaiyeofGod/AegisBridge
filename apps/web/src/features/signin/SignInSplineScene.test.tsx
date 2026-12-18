@@ -34,6 +34,22 @@ describe("Sign-in Spline scene", () => {
     expect(scene.querySelector(".duration-700")).toBeInTheDocument();
   });
 
+  it("uses the local artwork when no WebGPU adapter is available", async () => {
+    Object.defineProperty(navigator, "gpu", {
+      configurable: true,
+      value: { requestAdapter: async () => null },
+    });
+    render(<SignInSplineScene />);
+    const scene = screen.getByTestId("signin-spline-scene");
+    await waitFor(() => expect(scene).toHaveAttribute("data-scene-status", "error"));
+    expect(fallbackLayer(scene)).toHaveClass("opacity-100");
+    expect(scene.querySelector("img")).toHaveAttribute(
+      "src",
+      "/scenes/aegisbridge-signin-poster.webp",
+    );
+    expect(scene.querySelector("canvas")).not.toBeInTheDocument();
+  });
+
   it("keeps static artwork when the live scene fails", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     globalThis.__aegisSplineMock = "error";
