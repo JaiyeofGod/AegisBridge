@@ -1,0 +1,31 @@
+"""Verify bundled upstream Draco bytes and the local-only scene configuration."""
+
+import hashlib
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+WEB = ROOT / "apps/web"
+DECODER = WEB / "public/scenes/spline-runtime"
+
+
+class LocalDracoTests(unittest.TestCase):
+    def test_verified_decoder_bytes(self):
+        expected = {
+            "draco_decoder.js": "1933a3936bd669b57f2b4d15cc7675b41df5c16038b3a315c0eeb59dd784b74d",
+            "draco_wasm_wrapper.js": "3c88a5f378f7895334756a9191c74e7785404224dad74c23293a9644d0963685",
+            "draco_decoder.wasm": "2626c058d5cb8badfa673ac9c917823eea3f465a282183c898eb7d054581c324",
+        }
+        for name, digest in expected.items():
+            with self.subTest(name=name):
+                self.assertEqual(hashlib.sha256((DECODER / name).read_bytes()).hexdigest(), digest)
+        self.assertTrue((DECODER / "draco_decoder.wasm").read_bytes().startswith(b"\x00asm"))
+        self.assertIn("Apache License", (DECODER / "LICENSE").read_text())
+
+    def test_local_runtime_path_and_strict_csp(self):
+        source = WEB / "src/features/signin"
+        self.assertIn('SPLINE_WASM_PATH = "/scenes/spline-runtime"', (source / "spline.ts").read_text())
+        self.assertIn("wasmPath={SPLINE_WASM_PATH}", (source / "SignInSplineScene.tsx").read_text())
+        nginx = (ROOT / "deploy/local/default.conf").read_text()
+        self.assertIn("connect-src 'self';", nginx)
+        self.assertIn("location ^~ /scenes/ { try_files $uri =404; }", nginx)

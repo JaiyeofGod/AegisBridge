@@ -181,6 +181,43 @@ def import_report(client, headers, added):
     )
 
 
+def offline_scene_test(pw):
+    """Use software rendering only in the disposable browser, never on user devices."""
+    browser = pw.chromium.launch(args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
+    context = browser.new_context(
+        base_url=BASE, reduced_motion="no-preference",
+        viewport={"width": 1440, "height": 960},
+    )
+    external = []
+    loaded = set()
+
+    def local_only(route):
+        if route.request.url.startswith((BASE + "/", "blob:", "data:", "about:")):
+            route.continue_()
+        else:
+            external.append(route.request.url.split("?")[0])
+            route.abort()
+
+    context.route("**/*", local_only)
+    page = context.new_page()
+    page.on("response", lambda response: loaded.add(response.url) if response.ok else None)
+    try:
+        page.goto("/signin")
+        page.locator('[data-testid="signin-spline-scene"][data-scene-status="ready"]').wait_for(
+            timeout=90000
+        )
+        page.locator('[data-testid="signin-spline-scene"] canvas').wait_for()
+        check(not external, f"Scene attempted external requests: {external[:5]}")
+        check(BASE + "/scenes/spline-runtime/draco_decoder.wasm" in loaded,
+              "Local Draco WASM was not loaded")
+        check(BASE + "/scenes/spline-runtime/draco_wasm_wrapper.js" in loaded,
+              "Local Draco wrapper was not loaded")
+        page.screenshot(path=str(OUT / "offline-signin-scene.png"))
+    finally:
+        context.close()
+        browser.close()
+
+
 def browser_test(pw, password):
     browser = pw.chromium.launch()
     context = browser.new_context(
@@ -376,6 +413,8 @@ def suite(pw, folder):
                 ["exec", "-T", "api", "/app/apps/api/.venv/bin/python", "-"],
                 input=(ROOT / "tests/wazuh_metadata_smoke.py").read_text(),
             )
+        with step("Offline WebGL sign-in and same-origin Draco assets"):
+            offline_scene_test(pw)
         with step("Chromium sign-in, dashboard, findings and navigation"):
             browser_test(pw, new)
 

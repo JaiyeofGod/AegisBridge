@@ -2,7 +2,7 @@ import { Component, lazy, Suspense, useState, type ErrorInfo, type ReactNode } f
 import type { Application } from "@splinetool/runtime";
 
 import { SignInSceneFallback } from "@/features/signin/SignInSceneFallback";
-import { SPLINE_SCENE_CODE_URL } from "@/features/signin/spline";
+import { SPLINE_SCENE_CODE_URL, SPLINE_WASM_PATH } from "@/features/signin/spline";
 
 type SceneStatus = "loading" | "ready" | "error";
 
@@ -97,6 +97,7 @@ export function SignInSplineScene() {
             <Suspense fallback={null}>
               <Spline
                 scene={SPLINE_SCENE_CODE_URL}
+                wasmPath={SPLINE_WASM_PATH}
                 onLoad={handleLoad}
                 className="h-full w-full bg-transparent [&_canvas]:block [&_canvas]:h-full [&_canvas]:w-full [&_canvas]:bg-transparent"
                 style={{ background: "transparent", width: "100%", height: "100%" }}
