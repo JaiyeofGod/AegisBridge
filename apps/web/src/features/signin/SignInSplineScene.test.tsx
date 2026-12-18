@@ -34,7 +34,24 @@ describe("Sign-in Spline scene", () => {
     expect(scene.querySelector(".duration-700")).toBeInTheDocument();
   });
 
-  it("uses the local artwork when no WebGPU adapter is available", async () => {
+  it("renders with WebGL 2 when WebGPU is unavailable", async () => {
+    Object.defineProperty(navigator, "gpu", { configurable: true, value: undefined });
+    const loseContext = vi.fn();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      getExtension: () => ({ loseContext }),
+    } as unknown as WebGL2RenderingContext);
+    render(<SignInSplineScene />);
+    await waitFor(() =>
+      expect(screen.getByTestId("signin-spline-scene")).toHaveAttribute(
+        "data-scene-status",
+        "ready",
+      ),
+    );
+    expect(loseContext).toHaveBeenCalledOnce();
+  });
+
+  it("uses the local artwork when neither WebGPU nor WebGL 2 is available", async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
     Object.defineProperty(navigator, "gpu", {
       configurable: true,
       value: { requestAdapter: async () => null },

@@ -16,6 +16,18 @@ type SceneStatus = "loading" | "ready" | "error";
 
 const Spline = lazy(() => import("@splinetool/react-spline"));
 
+function supportsWebGL2(): boolean {
+  try {
+    const context = document.createElement("canvas").getContext("webgl2");
+    if (!context) return false;
+    // Release the temporary probe; the runtime will create its own context.
+    context.getExtension("WEBGL_lose_context")?.loseContext();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 type SceneErrorBoundaryProps = {
   onError: () => void;
   children: ReactNode;
@@ -65,33 +77,26 @@ export function SignInSplineScene() {
   const [canRender, setCanRender] = useState(false);
 
   useEffect(() => {
-    // The current authored export requires WebGPU. A failed adapter probe
-    // should leave the local poster visible rather than reveal an empty canvas.
+    // The authored Both (Auto) export supports either graphics backend.
+    // Retain the poster only when neither is usable.
     let active = true;
     const gpu = (
       navigator as Navigator & {
         gpu?: { requestAdapter: () => Promise<unknown> };
       }
     ).gpu;
-    const timeout = window.setTimeout(() => {
-      if (active) {
-        active = false;
-        setStatus("error");
-      }
-    }, 5000);
+    const finish = (available: boolean) => {
+      if (!active) return;
+      active = false;
+      window.clearTimeout(timeout);
+      if (available || supportsWebGL2()) setCanRender(true);
+      else setStatus("error");
+    };
+    const timeout = window.setTimeout(() => finish(false), 5000);
     Promise.resolve()
       .then(() => gpu?.requestAdapter())
-      .then((adapter) => {
-        if (!active) return;
-        window.clearTimeout(timeout);
-        if (adapter) setCanRender(true);
-        else setStatus("error");
-      })
-      .catch(() => {
-        if (!active) return;
-        window.clearTimeout(timeout);
-        setStatus("error");
-      });
+      .then((adapter) => finish(Boolean(adapter)))
+      .catch(() => finish(false));
     return () => {
       active = false;
       window.clearTimeout(timeout);

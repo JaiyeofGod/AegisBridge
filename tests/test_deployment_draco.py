@@ -34,3 +34,8 @@ class LocalDracoTests(unittest.TestCase):
         poster = WEB / "public/scenes/aegisbridge-signin-poster.webp"
         self.assertEqual(hashlib.sha256(poster.read_bytes()).hexdigest(),
                          "3226b1fc943e1ac39ce0db9d9c7241598d94168b369347c971e745531695fb56")
+
+    def test_compatible_scene_export(self):
+        scene = WEB / "public/scenes/aegisbridge-signin.splinecode"
+        self.assertEqual(hashlib.sha256(scene.read_bytes()).hexdigest(),
+                         "a19f6b0a61d58843237b9b34130ca32b4b09844e86ba91138128a999a8fcc08b")

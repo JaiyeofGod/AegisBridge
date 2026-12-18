@@ -181,16 +181,18 @@ def import_report(client, headers, added):
     )
 
 
-def offline_scene_test(pw):
+def offline_scene_test(pw, renderer):
     """Use software rendering only in the disposable browser, never on user devices."""
-    browser = pw.chromium.launch(args=[
-        "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
-        "--enable-unsafe-webgpu", "--use-vulkan=swiftshader", "--enable-features=Vulkan",
-    ])
+    flags = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
+    if renderer == "webgpu":
+        flags += ["--enable-unsafe-webgpu", "--use-vulkan=swiftshader", "--enable-features=Vulkan"]
+    browser = pw.chromium.launch(args=flags)
     context = browser.new_context(
         base_url=BASE, reduced_motion="no-preference",
         viewport={"width": 1440, "height": 960},
     )
+    if renderer == "webgl":
+        context.add_init_script("Object.defineProperty(navigator, 'gpu', {value: undefined})")
     external = []
     loaded = set()
     scene_errors = []
@@ -206,20 +208,45 @@ def offline_scene_test(pw):
     page = context.new_page()
     page.on("response", lambda response: loaded.add(response.url) if response.ok else None)
     page.on("console", lambda message: scene_errors.append(message.text)
-            if message.type == "error" and "[spline]" in message.text else None)
+            if message.type == "error" and ("[spline]" in message.text or "file format" in message.text) else None)
     try:
         page.goto("/signin")
         page.locator('[data-testid="signin-spline-scene"][data-scene-status="ready"]').wait_for(
             timeout=90000
         )
-        page.locator('[data-testid="signin-spline-scene"] canvas').wait_for()
+        canvas = page.locator('[data-testid="signin-spline-scene"] canvas')
+        canvas.wait_for()
+        if renderer == "webgpu":
+            check(page.evaluate("async () => !!(await navigator.gpu?.requestAdapter())"),
+                  "Disposable WebGPU adapter unavailable")
+        else:
+            check(page.evaluate("() => !navigator.gpu"), "WebGPU was not disabled for WebGL test")
+        page.wait_for_function("""() => {
+            const canvas = document.querySelector('[data-testid="signin-spline-scene"] canvas');
+            return canvas && canvas.clientWidth > 0 && canvas.clientHeight > 0;
+        }""")
+        page.wait_for_function("""() => {
+            const live = document.querySelector(\'[data-testid="signin-spline-scene"] .duration-700\');
+            return live && getComputedStyle(live).opacity === "1";
+        }""")
+        before = canvas.screenshot()
+        bounds = canvas.bounding_box()
+        check(bounds is not None, "Scene canvas missing")
+        page.mouse.move(bounds["x"] + bounds["width"] / 2, bounds["y"] + bounds["height"] / 2)
+        page.mouse.down()
+        page.mouse.move(bounds["x"] + bounds["width"] / 2 + 12,
+                        bounds["y"] + bounds["height"] / 2 + 3, steps=4)
+        page.mouse.up()
+        page.wait_for_timeout(300)
+        after = canvas.screenshot()
+        check(before != after, "Scene image did not change after orbit input")
         check(not external, f"Scene attempted external requests: {external[:5]}")
         check(not scene_errors, f"Spline renderer errors: {scene_errors[:5]}")
         check(BASE + "/scenes/spline-runtime/draco_decoder.wasm" in loaded,
               "Local Draco WASM was not loaded")
         check(BASE + "/scenes/spline-runtime/draco_wasm_wrapper.js" in loaded,
               "Local Draco wrapper was not loaded")
-        page.screenshot(path=str(OUT / "offline-signin-scene.png"))
+        page.screenshot(path=str(OUT / f"offline-signin-{renderer}.png"))
     finally:
         context.close()
         browser.close()
@@ -230,7 +257,14 @@ def no_gpu_scene_test(pw):
     context = browser.new_context(
         base_url=BASE, reduced_motion="no-preference", viewport={"width": 1440, "height": 960}
     )
-    context.add_init_script("Object.defineProperty(navigator, 'gpu', {value: undefined})")
+    context.add_init_script("""() => {
+        Object.defineProperty(navigator, 'gpu', {value: undefined});
+        const getContext = HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext = function(type, ...args) {
+            if (type === 'webgl' || type === 'webgl2' || type === 'experimental-webgl') return null;
+            return getContext.call(this, type, ...args);
+        };
+    }""")
     page = context.new_page()
     try:
         page.goto("/signin")
@@ -449,8 +483,10 @@ def suite(pw, folder):
                 input=(ROOT / "tests/wazuh_metadata_smoke.py").read_text(),
             )
         with step("Offline WebGPU sign-in and same-origin Draco assets"):
-            offline_scene_test(pw)
-        with step("Local scene poster on devices without WebGPU"):
+            offline_scene_test(pw, "webgpu")
+        with step("Offline WebGL sign-in without WebGPU and interactive orbit"):
+            offline_scene_test(pw, "webgl")
+        with step("Local scene poster on devices without either graphics backend"):
             no_gpu_scene_test(pw)
         with step("Chromium sign-in, dashboard, findings and navigation"):
             browser_test(pw, new)
@@ -471,3 +507,4 @@ if __name__ == "__main__":
         subprocess.run(["docker", "compose", "version"], check=True)
     with tempfile.TemporaryDirectory() as temp, sync_playwright() as playwright:
         suite(playwright, Path(temp))
+

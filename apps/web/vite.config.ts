@@ -73,6 +73,7 @@ function splineWasmPlugin(): Plugin {
         "physics.wasm",
         "process.js",
         "process.wasm",
+        "rect-area-ltc.bin",
       ];
       for (const file of helpers) {
         this.emitFile({
