@@ -17,7 +17,8 @@ from app.core.db import SessionLocal
 from app.models.assets import AssetHealthObservation
 from app.models.integration import IntegrationSyncRun, LocalFindingCheckpoint
 from app.models.organization import Organization
-from app.services.local_inventory import add_findings, device
+from app.services.agent_inventory import AGENT_LIMIT, AgentInventoryError, manager_pages, monitoring_pages
+from app.services.local_inventory import add_findings, bind_agent
 from app.services.local_reports import CVE, HOST, parse_report
 
 logger = logging.getLogger(__name__)
@@ -46,51 +47,35 @@ def endpoint(value: str) -> str:
 
 
 def fetch_monitoring(client: httpx.Client, *, limit: int) -> tuple[list, bool]:
-    """Latest recent dashboard snapshot per agent, using the indexer reader."""
-    if not 1 <= limit <= 1000:
-        raise ValueError("Invalid agent limit.")
+    """Enumerate recent dashboard snapshots per visible agent."""
     settings = get_settings()
     base = endpoint(settings.wazuh_indexer_url or "")
-    response = client.post(
-        base + "/wazuh-monitoring-*/_search",
-        auth=(settings.wazuh_username or "", settings.wazuh_password or ""),
-        json={
-            "size": 0,
-            "query": {"bool": {
-                "filter": [{"range": {"timestamp": {"gte": "now-30m", "lte": "now"}}}],
-                "must_not": [{"term": {"id": "000"}}],
-            }},
-            "aggs": {"agents": {
-                "composite": {"size": limit + 1, "sources": [{"id": {"terms": {"field": "id"}}}]},
-                "aggs": {"latest": {"top_hits": {
-                    "size": 1, "sort": [{"timestamp": "desc"}],
-                    "_source": ["id", "name", "status", "lastKeepAlive", "os.name", "os.version", "timestamp"],
-                }}},
-            }},
-        },
-    )
-    buckets = search_payload(response)["aggregations"]["agents"]["buckets"]
-    if not isinstance(buckets, list) or len(buckets) > limit + 1:
-        raise ValueError("Unexpected agent buckets.")
-    rows = []
-    ids = set()
-    for bucket in buckets[:limit]:
-        row = bucket["latest"]["hits"]["hits"][0]["_source"]
-        agent_id = row["id"]
-        if (not isinstance(agent_id, str) or not agent_id.isdigit()
-                or agent_id == "000" or agent_id != bucket["key"]["id"] or agent_id in ids):
-            raise ValueError("Unexpected agent identity.")
-        ids.add(agent_id)
-        stamp = datetime.fromisoformat(row["timestamp"])
-        now = datetime.now(UTC)
-        if not stamp.tzinfo or not now - timedelta(minutes=30, seconds=30) <= stamp <= now:
-            raise ValueError("Agent snapshot is stale or has an invalid timestamp.")
-        rows.append(row)
-    return rows, len(buckets) > limit
+
+    def request(composite, lower, upper):
+        response = client.post(
+            base + "/wazuh-monitoring-*/_search",
+            auth=(settings.wazuh_username or "", settings.wazuh_password or ""),
+            json={
+                "size": 0,
+                "query": {"bool": {
+                    "filter": [{"range": {"timestamp": {"gte": lower.isoformat(), "lte": upper.isoformat()}}}],
+                    "must_not": [{"term": {"id": "000"}}],
+                }},
+                "aggs": {"agents": {
+                    "composite": composite,
+                    "aggs": {"latest": {"top_hits": {
+                        "size": 1, "sort": [{"timestamp": "desc"}],
+                        "_source": ["id", "name", "status", "lastKeepAlive", "os.name", "os.version", "timestamp"],
+                    }}},
+                }},
+            },
+        )
+        return search_payload(response)["aggregations"]["agents"]
+
+    return monitoring_pages(request, limit=limit, moment=datetime.now(UTC))
 
 
 def fetch(client: httpx.Client, kind: str, *, limit: int = 1000) -> tuple[list, bool]:
-    settings = get_settings()
     if kind == "agents":
         if os.getenv("LOCAL_MONITORING") == "true":
             return fetch_monitoring(client, limit=limit)
@@ -100,14 +85,17 @@ def fetch(client: httpx.Client, kind: str, *, limit: int = 1000) -> tuple[list, 
             auth=(os.environ["LOCAL_MANAGER_USER"], os.environ["LOCAL_MANAGER_PASSWORD"]),
         )
         token = login.raise_for_status().json()["data"]["token"]
-        response = client.get(
-            base + "/agents",
-            params={"limit": limit, "select": "id,name,status,lastKeepAlive,os.name,os.version"},
-            headers={"Authorization": f"Bearer {token}"},
-        )
-        data = response.raise_for_status().json()["data"]
-        items = data["affected_items"]
-        return items, data["total_affected_items"] > len(items)
+
+        def request(offset, size):
+            response = client.get(
+                base + "/agents",
+                params={"limit": size, "offset": offset, "sort": "+id",
+                        "select": "id,name,status,lastKeepAlive,os.name,os.version"},
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            return response.raise_for_status().json()
+
+        return manager_pages(request, limit=limit)
     if kind != "findings":
         raise ValueError("Unknown Wazuh source.")
     return fetch_findings(client, limit=limit)
@@ -275,20 +263,26 @@ def synchronize(kind: str) -> None:
                 if kind == "findings":
                     sync_findings(db, client, org, run)
                 elif kind == "agents":
-                    rows, truncated = fetch(client, kind)
-                    if not isinstance(rows, list) or len(rows) > 1000:
-                        raise ValueError("Unexpected response")
+                    # Serialize complete inventory scans across worker processes.
+                    # Never write a prefix from a truncated or failed inventory.
+                    if not db.scalar(text("SELECT pg_try_advisory_xact_lock(18882145)")):
+                        run.status, run.summary = "skipped", "Another agent inventory poll is running"
+                        run.finished_at = datetime.now(UTC)
+                        db.add(run)
+                        return
+                    rows, truncated = fetch(client, kind, limit=AGENT_LIMIT)
+                    if not isinstance(rows, list) or len(rows) > AGENT_LIMIT or truncated:
+                        raise AgentInventoryError("Agent inventory scan limit exceeded; inventory retained")
                     for row in rows:
                         if row["id"] == "000":
                             continue
                         name = row["name"].lower()
                         if not HOST.fullmatch(name):
                             raise ValueError("Invalid agent name")
-                        asset = device(db, org.id, name)
+                        asset = bind_agent(db, org.id, name, row["id"])
                         observe_agent(db, asset, row, datetime.now(UTC))
-                    run.status = "partial" if truncated else "completed"
-                    if truncated:
-                        run.summary = "Bounded synchronization limit reached; results are incomplete"
+                    run.status = "completed"
+                    run.summary = "Complete enumeration of visible agent records"
                     if os.getenv("LOCAL_MONITORING") == "true" and not rows:
                         run.status = "skipped"
                         run.summary = "No recent agent snapshots"
@@ -297,14 +291,15 @@ def synchronize(kind: str) -> None:
                     raise ValueError("Unknown Wazuh source.")
                 run.finished_at = datetime.now(UTC)
                 db.add(run)
-    except Exception:
+    except Exception as error:
         logger.warning(
             "Local Wazuh %s sync failed. Check TLS, permissions and response format.", kind
         )
         # Rollback the data and checkpoint; write a separate sanitized failure.
         with SessionLocal.begin() as db:
             db.add(IntegrationSyncRun(integration=kind, started_at=now,
-                   finished_at=datetime.now(UTC), status="failed"))
+                   finished_at=datetime.now(UTC), status="failed",
+                   summary=str(error) if isinstance(error, AgentInventoryError) else None))
 
 
 def check_connection() -> bool:
@@ -356,3 +351,4 @@ def check_connection() -> bool:
 
 if __name__ == "__main__":
     raise SystemExit(0 if check_connection() else 1)
+

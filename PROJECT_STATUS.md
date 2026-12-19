@@ -1,6 +1,6 @@
 # AegisBridge Project Status
 
-**Updated:** December 18, 2026. **Active work:** feature/local-live-recovery, draft PR #2.  
+**Updated:** December 18, 2026. **Active work:** Phase 2 inventory completeness, isolated from the Phase 1 offline distribution draft.  
 **Current planning authority:** [ROADMAP.md](ROADMAP.md) and [ADR-022](docs/decisions/ADR-022-local-only-distribution.md).
 
 ## Verified baseline
@@ -8,7 +8,7 @@
 - Local Kali VM: live app UI/API/storage/access passed; Wazuh alerts, recent agent snapshots and vulnerability index passed, after TLS/permissions fixes.
 - Real Kali 001 and Windows 10 002 agents active; real Kali endpoint alert ingestion confirmed by local SQL existence check. Windows shown active in Asset Inventory. These are earlier lab observations, not a fresh acceptance run of the latest commit.
 - Last implementation baseline `90ed76fc3309b76c9defea91b46efe5304ebff11`: 42 fast deployment tests passed; hosted push and PR each passed Linux deployment smoke, Windows and macOS checks (six jobs). Fixtures only. Vulnerability pagination fixture 1,251 records, monitoring history/freshness, cached restart and SOC normalization covered. Native endpoint scripts exist; fresh native end-to-end installation on physical Windows/macOS not yet verified.
-- No main merge; PR remains draft until local acceptance.
+- PR #2 merged into main as a development preview at `97fe155`; Phase 1 PR #3 remains draft, with native offline acceptance outstanding.
 
 ## Sign-in artwork acceptance (December 18)
 
@@ -21,6 +21,13 @@
 ## Merge candidate reconciliation (December 18)
 
 - PR #1 (legacy optional self-hosted/cloud path) is superseded by the local-only Live/Demo architecture. Carry forward Live startup validation, login throttling, hidden API documentation and local browser security headers; do not carry forward the competing deployment mode or obsolete cloud guidance. Corrected-head CI and real-device acceptance are still required before merging; earlier 7591a06 push/PR smoke and both packaging workflows passed.
+
+## Phase 2 inventory increment (owner requested parallel progress)
+
+- Inventory enumeration uses bounded composite continuations for recent monitoring snapshots and authorized offset pages for the legacy manager API. Fixed time window, maximum 10,000 visible records, 250 records per request, 128-page and 120-second budgets. Truncation, malformed/incomplete results, conflicting identities and denied access do not commit a partial inventory or infer device deletion.
+- Local asset bindings record the observed manager agent ID in a nullable, organization-scoped unique field. Existing assets bind on their first successful observation; no backfill inference. Automatic name/ID reassignment is refused. A manager replacement or intentional re-enrollment needs an explicit lifecycle policy; the numeric ID is not a cryptographic device identity.
+- New pure pagination regression cases exercise 1,251 synthetic records, exact limits, sparse continuations, stale data, duplicate and conflicting identities. Disposable API smoke exercises 1,251 persisted rows, reimport, unknown status, identity collision rollback and denied indexer access. Existing local freshness and RBAC are preserved; physical enrollment and native agent media are not verified.
+- Phase 1 release remains separate and gated; no merge or phase-completion claim. Phase 2 remaining: native offline endpoint packages and explicit pairing, readiness/retry, revocation/re-enrollment/lost-device policy and real authorized Windows/Linux/macOS onboarding. Exact-head CI required before merge.
 
 ## Phase 1 work (new priority)
 
@@ -128,4 +135,5 @@ Still verify at Phase 1 start:
 - Do not scaffold React or FastAPI until Phase 1 authorization
 - Do not install application packages during Phase 0
 - Do not download datasets, install Wazuh, or fabricate evidence
+
 
