@@ -110,14 +110,6 @@ def get_alert(session: Session, alert_id: str) -> AlertDetail:
         attack_version=None if technique is None else technique.attack_version,
         investigation_status=None if investigation is None else investigation.status,
         investigation_summary=None if investigation is None else investigation.summary,
-        source_rule_id=alert.source_rule_id,
-        source_rule_level=alert.source_rule_level,
-        source_agent_id=alert.source_agent_id,
-        source_agent_name=alert.source_agent_name,
-        source_fetched_at=alert.source_fetched_at,
-        source_src_ip=alert.source_src_ip,
-        source_dst_ip=alert.source_dst_ip,
-        source_username=alert.source_username,
         attack_technique_ids=_source_techniques(session, list(alert.attack_technique_ids or [])),
     )
 
@@ -147,6 +139,16 @@ def _list_item(session: Session, alert: AlertReference) -> AlertListItem:
         investigation_id=None if investigation is None else investigation.human_id,
         assignee=None if investigation is None else person(investigation.assignee),
         data_origin=alert.data_origin,
+        source_rule_id=alert.source_rule_id,
+        source_rule_level=alert.source_rule_level,
+        source_agent_id=alert.source_agent_id,
+        source_agent_name=alert.source_agent_name,
+        source_fetched_at=alert.source_fetched_at,
+        source_src_ip=alert.source_src_ip,
+        source_dst_ip=alert.source_dst_ip,
+        source_username=alert.source_username,
+        source_attack_technique_ids=list(alert.attack_technique_ids or []),
+        source_attack_tactics=list(alert.attack_tactics or []),
     )
 
 

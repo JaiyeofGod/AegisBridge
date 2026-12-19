@@ -1,4 +1,5 @@
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
@@ -49,8 +50,44 @@ function productionCspPlugin(): Plugin {
   };
 }
 
+// Include the WASM helpers supplied by the pinned runtime package. Draco is
+// not shipped in that package, so its verified files are in public/scenes.
+function splineWasmPlugin(): Plugin {
+  return {
+    name: "aegis-spline-local-wasm",
+    apply: "build",
+    generateBundle() {
+      const require = createRequire(import.meta.url);
+      const runtimeDir = path.dirname(require.resolve("@splinetool/runtime"));
+      const helpers = [
+        "bevel.js",
+        "bevel.wasm",
+        "boolean.js",
+        "boolean.wasm",
+        "gaussian-splat-compression.js",
+        "hana-ui.js",
+        "hana-ui.wasm",
+        "navmesh.js",
+        "navmesh.wasm",
+        "physics.js",
+        "physics.wasm",
+        "process.js",
+        "process.wasm",
+        "rect-area-ltc.bin",
+      ];
+      for (const file of helpers) {
+        this.emitFile({
+          type: "asset",
+          fileName: `scenes/spline-runtime/${file}`,
+          source: readFileSync(path.join(runtimeDir, file)),
+        });
+      }
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), productionCspPlugin()],
+  plugins: [react(), tailwindcss(), splineWasmPlugin(), productionCspPlugin()],
   resolve: {
     alias: {
       "@": path.resolve(rootDir, "./src"),

@@ -2,30 +2,272 @@
 
 AegisBridge helps security teams track assets, investigate alerts, prioritize vulnerabilities and collect evidence for audits. It brings security operations and governance, risk and compliance (GRC) into one workspace. A separate cyber range catalog maps lab systems and their relationships.
 
-## Run the local demo
+## Run locally
 
-You need Git, Python 3.9+ and a running Docker installation with Compose v2.20+ and Linux containers. Use Docker Desktop on macOS or Windows, or Docker Engine with the Compose plugin on Linux.
-
-Clone the repository once using an account with access.
+Install Git, Python 3.9+ and Docker with Compose v2.20+ using Linux containers. Start Docker Desktop on Mac or Windows. On Linux start Docker Engine with the Compose plugin. The initial build downloads software. No hosted account is needed to run the app.
 
 ```sh
 git clone https://github.com/JaiyeofGod/AegisBridge.git
 cd AegisBridge
+python3 start.py
 ```
 
-Run the commands for your system from the repository folder. The first start downloads dependencies, builds the app and loads simulated data.
+On Windows replace `python3` with `py -3`. Choose a workspace at the Terminal prompt. You can also pass the mode explicitly.
 
-| System | Start | Show password | Stop |
-| --- | --- | --- | --- |
-| macOS | `python3 start.py` | `python3 start.py password` | `python3 start.py stop` |
-| Windows PowerShell | `py -3 start.py` | `py -3 start.py password` | `py -3 start.py stop` |
-| Linux | `python3 start.py` | `python3 start.py password` | `python3 start.py stop` |
+| Workspace | Launch | Open |
+| --- | --- | --- |
+| Live | `python3 start.py --mode live` | [Local workspace](http://127.0.0.1:8788) |
+| Demo | `python3 start.py --mode demo` | [Sample workspace](http://127.0.0.1:8787) |
 
-Open [AegisBridge](http://127.0.0.1:8787) and sign in as **amara.okonkwo@aegisbridge.example** with the generated password.
+After an initial successful build, use `python3 start.py --mode live --offline` (or `--mode demo --offline`) to start cached images without registry access. This does not install updates; run normal startup when online to build current source. If required images are missing, offline startup fails rather than downloading them.
 
-Stopping keeps your data. Keep `.env.aegis-demo.local` private and save it with your backups. For troubleshooting, replace `stop` with `status` or `logs`. Use the demo on a trusted computer with sample data only.
+**Live** starts empty. Enter your administrator email, display name, organization and password in Terminal. On later starts the launcher skips setup. Keep the recovery file private. Monitoring stays off until you connect a source.
+
+**Demo** uses simulated records. Sign in as `amara.okonkwo@aegisbridge.example` with the password from `python3 start.py password`. Previous demo installs retain their data and credentials.
+
+Use `python3 start.py stop --mode live` to stop without deleting data. Substitute `status` or `logs` to troubleshoot. Switch by stopping one workspace and starting the other. Each has separate database and file volumes, cookies, local configuration and ports. Keep both `.env.aegis-*.local` files private and backed up with their respective volumes.
+
+### Graphical local setup (preview)
+
+For a fresh installation, with a trusted local Linux-container Docker engine and
+Compose already running, launch the source preview with `python setup_gui.py`
+(Python with Tk required). The standalone Windows, macOS and Linux packaging
+workflow builds the same wizard with its Python/Tk runtime included and wraps it as
+Windows EXE, macOS DMG (Intel and Apple silicon), or Linux DEB previews. These
+are not signed production installers; manually dispatched builds retain test artifacts.
+
+Select Live or Demo, the local application image bundle folder and its separately
+trusted manifest SHA-512. For Live, enter the first local administrator details.
+The wizard verifies exact image identities and configuration, starts without
+pulling or building, and checks service health before offering the local URL.
+It refuses an existing source-launcher workspace; do not use it to migrate your
+existing lab. Private configuration and recovery files remain in
+`~/.aegisbridge/desktop-install`. Back up the recovery file offline. Graphical password recovery and data-preserving service controls are available.
+The preview does not automatically migrate existing installations. Signed production delivery, transactional upgrades/rollback and real-device acceptance remain pending.
+Windows file protection uses the user's existing home directory ACLs.
+
+### Local Docker prerequisite installer
+
+Choose **Install Docker** in the setup wizard. Supply an independently obtained
+vendor runtime folder and the separately trusted SHA-512 of its `runtime.json`:
+
+```json
+{"format":1,"platform":"windows/amd64","files":{"Docker Desktop Installer.exe":"<128 hex SHA-512>"}}
+```
+
+For macOS use `macos/amd64` or `macos/arm64` with `Docker.dmg`; for supported
+Debian/Ubuntu hosts use `linux/amd64` or `linux/arm64` with the Docker Engine,
+CLI, containerd, Compose DEBs and every required offline dependency. Obtain
+vendor software and verification material from a trusted build computer.
+The wizard stages and checks each file before execution. It never downloads
+a runtime, accepts vendor terms, silently enables virtualization, or grants
+root-equivalent Docker group membership. Windows WSL2, OS virtualization and
+vendor prerequisites may require separate approval or reboot. The installer
+invocation is a preview, not yet a validated native offline installation.
+
+### Local maintenance and backups
+
+The GUI can start/stop/status, remove service containers without volumes,
+reset the Live account with the current recovery key, and create a cold
+application backup after stopping the workspace. Private backups are under
+`~/.aegisbridge/backups` and include database, object storage, environment
+and recovery files. Keep them offline and private; they contain sensitive
+credentials and data. Save the displayed manifest SHA-512 separately.
+Restore only into an unused workspace with matching verified cached images.
+The restore refuses existing application resources, verifies file hashes and
+rejects unsafe tar entries before creating volumes. It does not restore Wazuh
+data or perform a schema upgrade; failed partial restores require explicit
+local intervention. Do not use the wizard to modify an existing source-based lab.
+
+### Offline managed Wazuh preview (Linux host)
+
+On a trusted connected build host, obtain the Wazuh Docker source at pinned
+commit `56ece955b1107b7b62823afae5b7057e1dab9d98`, pull the pinned manager,
+indexer, dashboard and certificate generator images, then:
+
+```sh
+python3 -m deploy.local.offline_wazuh export --directory ./wazuh-media --upstream-checkout /path/to/wazuh-docker
+```
+
+Carry the media and separately authenticated manifest SHA-512 to the local host.
+On a fresh Linux installation, explicitly run:
+
+```sh
+python3 -m deploy.local.offline_wazuh prepare --directory /path/to/wazuh-media --manifest-sha512 TRUSTED_SHA512 --apply
+python3 -m deploy.local.offline_wazuh start --apply
+```
+
+The Linux setup GUI also offers **Set up monitoring** for a wizard-installed Live workspace: it uses the same verified media, creates separate private managed state, and connects the worker using strict TLS. It refuses existing source-based installations. Combined Wazuh/application backup is deliberately refused until supported.
+
+The target needs no Git checkout or downloaded certificate script. It generates
+new private certificate keys with bundled OpenSSL in a network-disabled
+container, uses verified cached images, and keeps the Wazuh backend network
+internal. Existing managed resources are refused. The offline profile disables
+online vulnerability feed refresh; verified offline CTI feeds, full Wazuh backup/restore and cross-platform physical acceptance remain pending.
+
+## Recover the local administrator account
+
+Keep the active `~/.aegisbridge/recovery-*.txt` file in private offline storage. The file contains a single-use key. Anyone with the key and local Docker access could reset your password. Do not send it in a screenshot or commit it. The database stores a verifier. Losing both the key and password prevents this recovery method.
+
+With Live running, use `python3 start.py reset --mode live`. Enter your email, paste the key at the hidden prompt and choose a new password. Success revokes sessions and replaces the key. Keep the file marked active. If a reset fails, retain the previous file. A pending file alone does not confirm success. Restoring an older database backup also restores its older verifier.
+
+## Import findings
+
+In Live mode, an administrator can use **Vulnerability management → Import findings**. The import accepts CSV with a `hostname,cve,title` header (title optional), a JSON array with the same keys, Wazuh indexer hits, or CVE references from Nessus and OpenVAS XML. The limit is 2 MB and 1,000 rows. XML entries without a host and CVE are skipped. Each unique hostname and CVE pair is added once. Reimports preserve existing remediation decisions. Missing rows do not close findings.
+
+## Managed Wazuh provisioning (preview)
+
+On a dedicated Linux or macOS Docker host (Windows: WSL2 with Docker integration and a private Linux home), opt in to the version-pinned Wazuh 4.14.9 stack:
+
+```sh
+python3 -m deploy.local.wazuh preflight
+python3 -m deploy.local.wazuh prepare
+python3 -m deploy.local.wazuh start
+python3 -m deploy.local.wazuh status
+```
+
+The first preparation downloads the pinned upstream Docker configuration and images, generates local credentials and certificates, and keeps everything under your private home directory, outside the AegisBridge repository. The resource check requires four Docker CPUs, 8 GiB Docker RAM, 50 GiB free host storage, and the indexer kernel limit. Docker Desktop also needs enough space in its disk image. Prefer the dedicated lab host, not a memory-constrained laptop. Wazuh's own software and vulnerability updates require outbound connections. Only the agent telemetry listener and dashboard bind to loopback; manager API and enrollment ports are not published. The manager's automatic enrollment is disabled. Do not expose the dashboard or any manager port to LAN or internet. This is a preview, not a hardened production Wazuh deployment; the manager API built-in accounts require separate review before any broader access.
+
+After initializing Live once, stop it without removing volumes. Connect the managed read-only indexer and restart Live:
+
+```sh
+python3 start.py stop --mode live
+python3 -m deploy.local.wazuh connect
+python3 start.py --mode live
+python3 start.py check-wazuh --mode live
+```
+
+This uses a private Docker network, trusts the generated public CA, preserves existing application secrets and refuses to overwrite an external integration. It does not enable manager status or vulnerability polling automatically. The alert index may be absent until the first event; a failed connection check is not a successful deployment. The reader is read-only across the dedicated indexer, not a production least-privilege role. Use `python3 -m deploy.local.wazuh stop` to stop without removing volumes. Never delete the private provisioning directory or its volumes to fix a startup failure.
+
+On an authorized endpoint, detect the exact native package for its OS and CPU:
+
+```sh
+python3 -m deploy.local.agent plan
+```
+
+Download the matching 4.14.9 package and its SHA-512 from the official Wazuh distribution. In an administrator terminal, install the verified package using `python3 -m deploy.local.agent install --package PATH --sha512 VENDOR_SHA512 --apply` (Windows: `py -3`). This refuses existing agent installations, verifies the exact staged bytes, and does not pass enrollment credentials or start monitoring automatically. On Windows, use native Python to install the Windows agent, not WSL. On the managed server, run `python3 -m deploy.local.wazuh enroll` in a private terminal to create and extract a manual client key using the vendor tool; run `python3 -m deploy.local.wazuh agents` to check registered agents. Import the key privately via the native agent tool, configure the local manager address and start the agent following the pinned 4.x vendor instructions. No LAN access is configured by this preview, so this only supports same-host telemetry until an explicit network design is approved.
+
+For a new authorized device, the local manager can generate a key without displaying it:
+
+```sh
+python3 -m deploy.local.wazuh register --name my-device --apply
+```
+
+Use a unique lowercase name (letters, digits, hyphens; at most 63 characters). The command confirms registration in the manager database and writes a new mode-0600 key file in the private `~/.aegisbridge/enrollment/` directory. It refuses existing names and files and does not open any additional ports. Import the key in a private terminal; never paste it into support chats or commit it. If registration fails, inspect `agents` before retrying; a manager identity may already have been created. The command never automatically deletes manager identities. Existing agents do not need re-enrollment.
+
+For a newly installed, inactive pinned Linux agent on the same host, the private file can be imported without displaying the key:
+
+```sh
+sudo python3 -m deploy.local.agent enroll --key-file "$HOME/.aegisbridge/enrollment/my-device.key" --apply
+python3 -m deploy.local.wazuh agents
+```
+
+This requires explicit administrator approval, refuses existing agent identities, accepts only the default local TCP listener, preserves a configuration backup, and starts the agent only after reading back the imported identity. If anything fails, inspect the local agent before retrying. The Live asset inventory's Add device guide builds these commands without accessing the manager, Docker socket or enrollment key. Windows and macOS also have native setup paths below. All remote devices require an explicitly configured isolated lab network.
+
+Manager API credential hardening and broader telemetry validation remain separate steps. Do not open enrollment ports or install a monitoring agent on someone else's endpoint. See the [dedicated lab runbook](docs/lab/LENOVO_WAZUH_SETUP.md) for the version-pinned manual checkpoint.
+
+## Isolated multi-VM enrollment (preview)
+
+Use a separate VirtualBox **Internal Network** adapter on each authorized VM, with unique static private IPv4 addresses on the same subnet and no gateway or default route on that adapter. Do not use a bridged, public, corporate, or NAT adapter for this listener. The CLI checks the adapter and direct subnet but cannot prove the hypervisor's isolation: you must verify it. Keep the existing NAT adapter for software updates if needed. Example addresses below are illustrative, not your actual addresses.
+
+On the managed Linux server, after confirming the isolated adapter's address:
+
+```sh
+python3 -m deploy.local.wazuh stop
+python3 -m deploy.local.wazuh enable-lab-network --bind-ip 192.168.56.10 --isolated-lab --apply
+python3 -m deploy.local.wazuh start
+python3 -m deploy.local.wazuh register --name linux-lab-02 --agent-ip 192.168.56.11 --apply
+```
+
+Only TCP 1514 gains an additional binding; loopback remains available for existing agents. All manager API, enrollment and indexer ports remain unpublished; dashboard stays loopback-only. This does **not** create firewall rules; hypervisor isolation is required. The new agent's key is restricted to its chosen source IP. Transfer the private key file using an authorized secure local method (not a chat, repo or public share). On the **new** Linux endpoint, install the verified pinned package first, then:
+
+```sh
+sudo python3 -m deploy.local.agent enroll --key-file /private/path/linux-lab-02.key --manager-ip 192.168.56.10 --apply
+```
+
+The installer verifies that the key's assigned IPv4 and manager are directly attached through the isolated adapter. Check `python3 -m deploy.local.wazuh agents` on the manager. Never reuse an existing agent identity. To return to loopback-only operation, stop managed Wazuh, run `python3 -m deploy.local.wazuh disable-lab-network --apply`, then start it again. No volumes or keys are deleted; remote agents will lose reachability.
+
+## Guided Windows and macOS setup (preview)
+
+Use **Assets → Add device** in Live mode to select the endpoint OS, enter its unique name, enter the manager and endpoint lab IPv4 addresses, confirm authorization, and copy the generated local commands. The display never receives or transfers enrollment keys. Confirm the isolated VM adapter and source-restricted registration using the previous section. Keep existing active agents unchanged.
+
+On the new endpoint, the setup command downloads the pinned vendor package and published SHA-512 over HTTPS from the official distribution. No enrollment key or monitoring data is sent in these requests. For offline setup, supply the package and independently obtained checksum instead. Use a local AegisBridge checkout and an administrator terminal. The scripts refuse existing identities, refuse a different configured manager, validate direct private routing, and do not use remote execution.
+
+**Windows x64 — PowerShell (no Python needed):**
+
+```powershell
+.\deploy\local\windows-agent.ps1 -Download -KeyFile (Read-Host "Private key file path") -ManagerIp 192.168.56.10 -Apply
+```
+
+The official filename is `wazuh-agent-4.14.9-1.msi`. The script verifies a staged copy's SHA-512 and Windows Authenticode publisher, opens the vendor installer for review, imports the private key locally, preserves the configuration backup, and starts the service. On an already installed but stopped, unenrolled pinned agent, omit `-Download` and any manual package arguments. Restrict the transferred key file ACL to your account, SYSTEM and Administrators. The installed empty client.keys file must also have a private ACL. If a safety check fails, inspect the local installation; do not delete keys or change permissions broadly. No execution-policy bypass is required or recommended.
+
+**macOS — Terminal with Python 3.9+** (Intel or Apple Silicon):
+
+```sh
+python3 -m deploy.local.agent plan
+sudo python3 -m deploy.local.agent setup --download --key-file /private/path/endpoint.key --manager-ip 192.168.56.10 --apply
+```
+
+For offline installation replace `--download` with `--package PATH --sha512 VENDOR_SHA512` (Windows: `-Package PATH -Sha512 VENDOR_SHA512`). Use the package filename printed by `plan`. The script checks the official package checksum and trusted signature, requires an inactive pinned agent, imports the private key via vendor tooling without command-line secrets, and bootstraps the vendor launch daemon. For an already installed but inactive, unenrolled agent use `enroll` instead of `setup` and omit the package and checksum arguments. Use mode 0600 for the private transferred key. Linux also supports the same combined `setup` command. For all platforms, use your actual lab IPv4 addresses, then verify **Active** via `python3 -m deploy.local.wazuh agents` on the server. A running service does not prove connectivity. The Windows and macOS automation is a preview pending real endpoint validation; CI uses disposable fixtures and does not install real agents on those runners.
+
+## Enable managed inventory and vulnerability synchronization
+
+After connecting the managed Wazuh indexer, stop Live and opt in to both read-only polls:
+
+```sh
+python3 start.py stop --mode live
+python3 -m deploy.local.wazuh enable-sync
+python3 start.py --mode live
+python3 start.py check-wazuh --mode live
+```
+
+This preserves credentials, volumes and existing agents. Every five minutes the worker reads the newest Wazuh dashboard monitoring snapshot per agent (within 30 minutes) and vulnerability CVEs via the existing indexer reader. The dashboard must be running and successfully publishing monitoring data; the vulnerability scanner must have populated its index. No manager API credential, Docker socket, new listener or external CVE query is added. An empty or missing monitoring index cannot establish a fresh agent status; existing inventory is retained. Missing vulnerability rows never close findings. Polls are capped at 1,000 unique agents and 1,000 distinct endpoint/CVE pairs per poll; the vulnerability scan resumes with a persisted continuation key. Partial results are marked partial. For unavailable sources inspect the local Wazuh services; do not delete volumes.
+
+## Optional local Wazuh monitoring
+
+Use an existing self-hosted Wazuh deployment and enroll devices with its manager. The launcher does not install an agent or Wazuh server. Use unique agent names. The inventory matches lowercase names to hostnames. Use the same names for manual imports.
+
+1. Stop Live before changing network options. Edit the existing entries in `.env.aegis-live.local` without changing the generated database, storage or session secrets.
+2. Set `LIVE_WAZUH=true`, `LIVE_INDEXER=https://indexer.example.internal:9200`, `LIVE_READER` and `LIVE_PASSWORD`. Use a read-only account for `wazuh-alerts*`. Use your own HTTPS hostname reachable from Docker. Single-quote passwords in the Compose environment file to preserve literal dollar signs.
+3. For agent status, set `LIVE_MANAGER` to your manager API HTTPS origin, plus `LIVE_MANAGER_USER` and `LIVE_MANAGER_PASSWORD` for a read-only agent account. Otherwise device activity comes from alerts.
+4. For vulnerability sync, set `LIVE_FINDINGS=true` and allow the reader to read `wazuh-states-vulnerabilities*`. If needed, put your public CA certificate bundle in `deploy/local/certs/wazuh.pem`. Never put private keys there. Hostnames must match certificates.
+5. Start Live again. Run `python3 start.py check-wazuh --mode live` to check read access to the configured Wazuh sources from the running worker. This does not enroll devices, import data or display credentials. An empty index can pass; confirm actual telemetry separately. Check the connection status in Assets or Vulnerability management after five minutes. Agent states reflect the last poll. Check freshness before relying on them.
+
+Each five-minute poll handles up to 500 recent alerts, the first 1,000 agents and a batch of up to 1,000 distinct endpoint/CVE pairs. Larger agent inventories still need pagination. Vulnerability scans resume until the end, then start a new scan; index changes during a scan may only appear on the following cycle. This is a local preview.
+
+## Optional public CVE updates
+
+Live starts with an internal backend network. Enabling Wazuh or setting `LIVE_FEEDS=true` allows outbound networking. Only enable feeds if you permit external CVE queries. The existing daily worker uses NVD, CISA KEV and FIRST EPSS at 06:00 UTC. Queries can disclose tracked CVE IDs. Leave feeds disabled to use local records alone. Stop and restart Live after changing these settings.
 
 ## Other installation options
 
 - [Desktop preview](desktop/README.md) for an existing hosted service. Package manager releases are pending.
 - [Production deployment with Coolify](docs/deployment/COOLIFY_DEPLOYMENT.md) for a shared server.
+
+## Verify an installation
+
+Every successful launcher start runs read-only checks before displaying the URL. Repeat them offline with `python3 start.py test --mode live` or `python3 start.py test --mode demo`. With both environments configured, `python3 start.py test` defaults to Live. The checks verify running services, Alembic migration heads, the UI bundle, API health, database, Valkey, object storage and anonymous access restrictions. A failure exits nonzero and leaves your volumes intact. Inspect `python3 start.py logs --mode live` or the equivalent Demo logs. There is no automatic rollback.
+
+### Separate deployment pipeline
+
+The **Post-deployment smoke tests** workflow runs on every branch push, version tags, pull requests to main and manual dispatch. A fresh GitHub-hosted Linux runner uses generated test credentials, temporary Docker volumes and simulated Wazuh responses. It does not connect to your computer or require secrets from your installation. The app and monitoring services remain self-hosted.
+
+Check the job summary in GitHub Actions. Download the smoke artifact within three days for the HTML report and any browser failure diagnostics. A failing run returns a failed check. Branch protection and release gates are separate repository settings.
+
+To reproduce the job on a fresh disposable checkout, run these commands from its root.
+
+```sh
+python3 -m pip install 'playwright>=1.50,<2'
+python3 -m playwright install --with-deps chromium
+python3 tests/deployment_smoke.py
+```
+
+The suite creates randomly named Compose projects and temporary credentials. It tests Demo login, then upgrades a separate Live project using the same temporary volumes. It uses the previous push or pull request base when compatible, otherwise the previous commit or a same-version rebuild. It checks authentication, imports, recovery, session invalidation, mocked Wazuh sync and browser navigation. It removes its test stacks and volumes on exit. Discard the entire runner after cancellation.
+
+Open `smoke-results/index.html` for timings and results. Browser failures can include a screenshot, video and trace. Treat these as private because traces may include disposable session cookies. Use a fresh checkout for each run. Fast verification tests run with `python3 -m unittest discover -s tests -p 'test_deployment*.py' -v`.
+
+### Live device and vulnerability freshness
+
+Live Asset Inventory displays the last observed agent status separately from the last seen timestamp. After 30 minutes without a fresh monitoring observation, the displayed status is stale; a late older snapshot cannot overwrite a newer observation. The vulnerability poll pages distinct endpoint/CVE pairs, up to 1000 per run. If the bound is reached, the run is partial and the next scheduled poll resumes from the indexer continuation key. Findings and continuation are committed atomically; a failed poll does not advance the checkpoint. Completing the scan clears the checkpoint so the next cycle revisits earlier keys. Changing the configured indexer origin or reader resets the cursor. This is a rolling scan, not a point-in-time snapshot. Existing findings are never automatically closed due to absence from a partial or empty poll.
+
+Live Asset Inventory now shows each monitoring source’s latest result, last successful poll and (for vulnerability sync) last scan completion. Polls overdue by 12 minutes are distinguished from device status. The selected asset shows up to 100 reported health changes (including the first observation following a gap over 30 minutes); no synthetic outage events are inferred. History starts on upgrade, and repeated or out-of-order observations are not recorded. The Add device guide offers copy buttons and prompts for a private file path in the endpoint terminal, never for key content in the browser.

@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     )
 
     app_env: str = Field(default="local", alias="APP_ENV")
+    local_live: bool = Field(default=False, alias="AEGIS_LOCAL_LIVE")
     app_name: str = Field(default="aegisbridge", alias="APP_NAME")
     api_host: str = Field(default="0.0.0.0", alias="API_HOST")
     api_port: int = Field(default=8000, alias="API_PORT")
@@ -205,8 +206,11 @@ class Settings(BaseSettings):
     def trusted_host_list(self) -> list[str]:
         return [host.strip().lower() for host in self.trusted_hosts.split(",") if host.strip()]
 
+    def is_local_live(self) -> bool:
+        return self.app_env == "local" and self.local_live
+
     def login_rate_limit_active(self) -> bool:
-        return self.app_env.lower() in {"production", "prod"}
+        return self.app_env.lower() in {"production", "prod"} or self.is_local_live()
 
 
 @lru_cache

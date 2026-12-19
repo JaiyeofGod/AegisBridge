@@ -8,6 +8,10 @@
 
 ---
 
+> **Current product policy (2026-12-17):** [ADR-022](docs/decisions/ADR-022-local-only-distribution.md) and [ROADMAP.md](ROADMAP.md) supersede any earlier cloud hosting, external runtime feed, public demo or outbound lab-bridge plan. Those paths are historical/legacy, not supported release instructions. Offline-native distribution is a target, not yet shipped.
+
+Release acceptance requires default-deny WAN egress, local-only secrets/storage, verified offline bundles/imports, local consent and least privilege for LAN devices, revocation, and WAN-denied smoke tests.
+
 ## 1. Goals
 
 Protect the AegisBridge application, its data, secrets, evidence objects, and integrations. Security of the platform itself is part of the portfolio demonstration.
@@ -63,7 +67,7 @@ Administrator, CISO, GRC Analyst, SOC Analyst, Security Engineer, Auditor, Read 
 
 ## 5. Session and Transport Security
 
-- HTTPS only in hosted environments; HSTS `max-age=15552000` after stable HTTPS, without `includeSubDomains` or preload
+- Authenticated HTTPS for non-loopback local services; HSTS `max-age=15552000` after stable HTTPS, without `includeSubDomains` or preload
 - Restrictive CORS (explicit origin allowlist)
 - No mixed content
 - Secure cookie attributes in staging/production
@@ -86,7 +90,7 @@ Administrator, CISO, GRC Analyst, SOC Analyst, Security Engineer, Auditor, Read 
 - Authz before upload/download
 - Filename normalization, size limits, MIME/extension checks
 - SHA-256 content hash stored with metadata
-- Objects in SeaweedFS (local S3) / R2 (hosted); not arbitrary local static paths
+- Objects in private local SeaweedFS (S3); not arbitrary local static paths
 - Optional malware/static scan later
 - Audit upload and download events
 
@@ -94,7 +98,7 @@ Administrator, CISO, GRC Analyst, SOC Analyst, Security Engineer, Auditor, Read 
 
 ## 8. Cryptography
 
-- TLS in transit for hosted app and APIs
+- TLS in transit for non-loopback local app and APIs
 - Managed encryption at rest for Postgres and object storage where provided
 - No custom cryptography
 - Argon2id for passwords
@@ -114,7 +118,7 @@ The Lenovo Wazuh stack, when it is installed, listens on loopback and keeps cert
 Research dataset bytes are untrusted. The ingest and derive commands accept a catalog id and, for derive, an approved profile name. They do not accept a URL. The PhreshPhish adapter calls `huggingface.co` and redirects only to `huggingface.co`, a subdomain of `huggingface.co`, or a subdomain of `hf.co`. It rechecks the host on each redirect. Parquet is read with PyArrow. Range requests that are not HTTP 206 are rejected, and byte ranges outside the Parquet footer and the `url` and `label` columns are not fetched. Pickle, embedded code, and HTML rendering are not used. `HF_TOKEN`, when set, stays in the server environment and is not written to logs, rows, or API responses. The SHA-256 recorded at ingest is an AegisBridge integrity hash, not a publisher signature. Profiles omit raw text. Object keys and storage credentials are not returned by the dataset API. Temporary downloads are deleted. A failed ingest or derivation does not replace a ready artifact. A URL string inside a derived file remains data.
 
 Local: `.env` (gitignored) + committed `.env.example`  
-Hosted: Render env groups / secrets; separate per environment
+Local: private per-installation credentials; separate environments, owner-controlled recovery
 
 CI: Gitleaks secret scanning
 
@@ -138,7 +142,7 @@ Public/portfolio deployment:
 - No personal medical/financial/student records
 - No real company confidential data
 - No raw credentials or private email exports
-- No personally identifying security logs in public demo
+- No personally identifying security logs in offline synthetic Demo
 - Obvious synthetic-organization labeling
 
 ---

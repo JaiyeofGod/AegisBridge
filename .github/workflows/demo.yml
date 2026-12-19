@@ -1,27 +1,160 @@
-name: Local installation
+name: Post-deployment smoke tests
 on:
   workflow_dispatch:
   push:
-    paths:
-      - start.py
-      - deploy/local/**
-      - .github/workflows/demo.yml
+    branches: ['**']
+    tags: ['v*']
   pull_request:
-    paths:
-      - start.py
-      - deploy/local/**
-      - .github/workflows/demo.yml
+    branches: [main]
 permissions:
   contents: read
+
 jobs:
-  smoke:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+  windows-enrollment:
+    runs-on: windows-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - run: python3 start.py
-      - run: python3 deploy/local/smoke.py
-      - if: failure()
-        run: python3 start.py status
-      - if: always()
-        run: python3 start.py stop
+        with:
+          persist-credentials: false
+      - name: Native PowerShell enrollment validation (disposable fixtures)
+        shell: powershell
+        run: .\tests\windows_agent_smoke.ps1
+      - name: Verify official Windows MSI download (no install)
+        shell: powershell
+        run: .\tests\windows_agent_download.ps1
+  macos-enrollment:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Native macOS enrollment regression (mocked vendor services)
+        run: python3 -m unittest discover -s tests -p 'test_deployment_macos.py' -v
+      - name: Verify official macOS package downloads (no install)
+        run: python3 tests/vendor_package_smoke.py macos
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check launcher and deployment verification
+        run: python3 -m unittest discover -s tests -p 'test_deployment*.py' -v
+      - name: Verify real Offline application image transfer (disposable scratch image)
+        run: python3 tests/offline_bundle_smoke.py
+      - name: Verify official Linux package downloads (no install)
+        run: python3 tests/vendor_package_smoke.py linux
+      - name: Verify pinned Wazuh image password hashing
+        run: python3 -c 'from deploy.local.wazuh import bcrypt, password; bcrypt(password()); print("PASS vendor image bcrypt")'
+      - name: Verify real Wazuh certificate preparation and local enrollment
+        run: |
+          sudo sysctl -w vm.max_map_count=262144
+          python3 - <<'PY'
+          import subprocess
+          import tempfile
+          import time
+          from pathlib import Path
+          from unittest.mock import patch
+          from deploy.local import enrollment, lab_network, wazuh
+          # Disposable credentials and the manager's indexer dependency.
+          # No endpoint or user monitoring data; bypass only sizing checks.
+          with tempfile.TemporaryDirectory() as temp:
+              with patch.object(wazuh, "HOME", Path(temp) / "managed"), patch.object(wazuh, "check_resources"):
+                  wazuh.prepare()
+                  assert (wazuh.HOME / "config/wazuh_indexer_ssl_certs/root-ca.pem").read_bytes()
+                  stack = wazuh.HOME
+                  wazuh.ensure_network()
+                  try:
+                      wazuh.compose(stack, "up", "-d", "--no-deps", "wazuh.indexer", "wazuh.manager")
+                      deadline = time.monotonic() + 420
+                      while time.monotonic() < deadline:
+                          try:
+                              wazuh.check_enrollment_daemon(stack)
+                              break
+                          except (ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                              time.sleep(5)
+                      else:
+                          # Print only process states, not configuration or keys.
+                          wazuh.compose(stack, "ps", "-a")
+                          try:
+                              result = wazuh.compose(stack, "exec", "-T", "wazuh.manager",
+                                                     "/var/ossec/bin/wazuh-control", "status",
+                                                     capture_output=True, timeout=15).stdout
+                          except subprocess.CalledProcessError as error:
+                              result = error.stdout or ""
+                          except subprocess.TimeoutExpired:
+                              result = ""
+                          for line in result.splitlines():
+                              if line.startswith(("wazuh-authd ", "wazuh-db ", "wazuh-remoted ")):
+                                  print(line)
+                          raise RuntimeError("Local enrollment daemon did not become ready")
+                      key_path = enrollment.register("ci-disposable", approved=True)
+                      assert key_path.stat().st_mode & 0o777 == 0o600
+                      assert enrollment.decode_key(key_path.read_text().strip())[1] == "ci-disposable"
+                      try:
+                          enrollment.register("ci-disposable", approved=True)
+                      except ValueError:
+                          pass
+                      else:
+                          raise RuntimeError("Duplicate enrollment should be rejected")
+                      print("PASS private key export and duplicate refusal")
+                      # Exercise actual Wazuh source-restricted registration without opening a lab listener.
+                      with patch.object(lab_network, "verify_registration"):
+                          restricted = enrollment.register("ci-restricted", approved=True, agent_ip="192.168.56.11")
+                      assert lab_network.key_ip(enrollment.decode_key(restricted.read_text().strip())[2]) == "192.168.56.11"
+                      print("PASS source-restricted disposable key")
+                      for _ in range(30):
+                          result = wazuh.compose(stack, "exec", "-T", "wazuh.manager",
+                                                 "/var/ossec/bin/agent_control", "-l", capture_output=True).stdout
+                          if any("ci-disposable" in line and "Never connected" in line for line in result.splitlines()):
+                              print("PASS local registration database (no endpoint enrolled)")
+                              break
+                          time.sleep(2)
+                      else:
+                          raise RuntimeError("Disposable agent was not registered in manager database")
+                  finally:
+                      wazuh.compose(stack, "down", "--volumes", "--remove-orphans")
+                      wazuh.run(["docker", "network", "rm", wazuh.LINK], capture_output=True)
+          PY
+      - name: Verify disconnected Wazuh provisioning and local registration
+        env:
+          AEGIS_WAZUH_DISPOSABLE_CI: "1"
+        run: python3 tests/offline_wazuh_smoke.py
+      - name: Prepare disposable browser
+        run: |
+          python3 -m pip install 'playwright>=1.50,<2'
+          python3 -m playwright install --with-deps chromium
+      - name: Deploy disposable Demo and Live and verify upgrade
+        env:
+          BEFORE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python3 tests/deployment_smoke.py
+      - name: Verify offline graphical setup engine with disposable cached images
+        env:
+          AEGIS_WIZARD_DISPOSABLE_CI: "1"
+        run: python3 tests/install_wizard_smoke.py
+      - name: Summarize checks
+        if: always()
+        run: |
+          if test -f smoke-results/summary.md; then
+            cat smoke-results/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Save test-only diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-${{ github.run_id }}-${{ github.run_attempt }}
+          path: smoke-results/
+          if-no-files-found: ignore
+          retention-days: 3

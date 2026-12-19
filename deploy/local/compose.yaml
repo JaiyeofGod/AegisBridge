@@ -82,6 +82,7 @@ services:
       api: {condition: service_healthy}
 
   web:
+    networks: [default, browser]
     build:
       context: ../..
       dockerfile: deploy/local/Dockerfile
@@ -96,3 +97,8 @@ services:
 volumes:
   db:
   objects:
+
+networks:
+  default:
+    internal: true
+  browser: {}

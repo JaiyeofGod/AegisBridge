@@ -9,6 +9,7 @@ const listKey = ["assets", "list"] as const;
 
 export function useAssetCatalog() {
   return useQuery({
+    refetchInterval: import.meta.env.VITE_LOCAL_LIVE === "true" ? 60000 : false,
     queryKey: [...listKey, "catalog"],
     queryFn: () => fetchAssets({ pageSize: 100 }),
     retry: false,
@@ -18,6 +19,7 @@ export function useAssetCatalog() {
 
 export function useAssetList(query: AssetQuery, enabled: boolean) {
   return useQuery({
+    refetchInterval: import.meta.env.VITE_LOCAL_LIVE === "true" ? 60000 : false,
     queryKey: [...listKey, query],
     queryFn: () => fetchAssets({ ...query, pageSize: 100 }),
     enabled,

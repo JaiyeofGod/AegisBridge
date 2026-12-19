@@ -26,6 +26,7 @@ class UserCredential(UUIDMixin, TimestampMixin, Base):
     __table_args__ = (UniqueConstraint("user_id", name="uq_user_credentials_user_id"),)
 
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
+    recovery_digest: Mapped[str | None] = mapped_column(String(64))
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     algorithm: Mapped[str] = mapped_column(String(32), nullable=False, default="argon2id")
 

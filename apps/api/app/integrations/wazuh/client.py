@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
+import ssl
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -56,10 +58,18 @@ class HttpxWazuhClient:
         self._settings = settings
         self._sleep = sleep
         self.tls_verify = settings.wazuh_tls_verify()
+        verify: bool | ssl.SSLContext = self.tls_verify
+        local_live = settings.app_env == "local" and os.getenv("AEGIS_LOCAL_LIVE") == "1"
+        if local_live:
+            from app.services.local_wazuh import endpoint, local_tls
+
+            endpoint(settings.wazuh_indexer_url or "")
+            verify = local_tls()
         self._http = httpx.Client(
             timeout=settings.wazuh_http_timeout_seconds,
-            verify=self.tls_verify,
+            verify=verify,
             follow_redirects=False,
+            trust_env=not local_live,
             transport=transport,
         )
 

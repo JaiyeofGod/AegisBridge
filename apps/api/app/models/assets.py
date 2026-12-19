@@ -47,6 +47,7 @@ class Asset(UUIDMixin, TimestampMixin, Base):
     os_version: Mapped[str | None] = mapped_column(String(120))
     ip_address: Mapped[str | None] = mapped_column(String(64))
     telemetry_status: Mapped[str] = mapped_column(String(64), nullable=False)
+    telemetry_observed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     organization: Mapped[Organization] = relationship()
@@ -54,6 +55,16 @@ class Asset(UUIDMixin, TimestampMixin, Base):
     owners: Mapped[list[AssetOwner]] = relationship(back_populates="asset")
     software_links: Mapped[list[AssetSoftware]] = relationship(back_populates="asset")
     data_links: Mapped[list[AssetDataRelationship]] = relationship(back_populates="asset")
+
+
+class AssetHealthObservation(Base):
+    """Bounded changes in endpoint-reported health, not inferred uptime."""
+
+    __tablename__ = "asset_health_observations"
+
+    asset_id: Mapped[UUID] = mapped_column(ForeignKey("assets.id", ondelete="CASCADE"), primary_key=True)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    status: Mapped[str] = mapped_column(String(64), nullable=False)
 
 
 class AssetOwner(UUIDMixin, TimestampMixin, Base):

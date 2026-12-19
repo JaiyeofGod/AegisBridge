@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 
+import { localLive } from "@/features/data-origin";
 import { StatusBadge } from "@/components/status/StatusBadge";
 import type { AlertSeverity, AlertStatus, SocAlert } from "@/types/soc";
 
@@ -80,6 +81,7 @@ export function SocAlertTable({
             { value: "high", label: "High" },
             { value: "medium", label: "Medium" },
             { value: "low", label: "Low" },
+            { value: "not_assigned", label: "Not assigned" },
           ]}
         />
         <Filter
@@ -176,6 +178,7 @@ export function SocAlertTable({
                   <td className="px-3 py-3 text-[var(--text)]">{item.detectionName}</td>
                   <td className="px-3 py-3">
                     <StatusBadge label={item.severity} tone={severityTone(item.severity)} />
+                    {item.sourceRuleLevel != null ? <span className="block text-xs text-[var(--muted)]">Wazuh level {item.sourceRuleLevel}</span> : null}
                   </td>
                   <td className="px-3 py-3 text-[var(--muted)]">{item.assetHostname}</td>
                   <td className="px-3 py-3 text-[var(--muted)]">
@@ -218,6 +221,7 @@ export function SocAlertTable({
               </span>
               <span className="text-xs text-[var(--muted)]">
                 {item.severity} · {item.status} · {item.attackTechniqueId} · {item.freshness}
+                {item.sourceRuleLevel != null ? ` · Wazuh level ${item.sourceRuleLevel}` : ""}
               </span>
             </button>
           </li>
@@ -225,7 +229,7 @@ export function SocAlertTable({
       </ul>
 
       <p className="text-xs text-[var(--muted)]">
-        Showing {visible.length} of {total} development records · Row selection opens record details
+        Showing {visible.length} of {total} {localLive ? "stored" : "development"} records · Row selection opens record details
       </p>
     </div>
   );

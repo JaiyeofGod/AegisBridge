@@ -1,3 +1,4 @@
+import { localLive } from "@/features/data-origin";
 import { formatTimestamp } from "@/lib/format";
 import type { AlertDetailResponse, AlertListItem } from "@/services/api-types";
 import type { OverviewMetric } from "@/types/overview";
@@ -19,18 +20,22 @@ export function mapAlertListItem(item: AlertListItem): SocAlert {
     alertId: item.id,
     timestampLabel: formatTimestamp(item.observed_at),
     detectionId: item.detection_id ?? "Not recorded",
-    detectionName: item.detection_name ?? "Not recorded",
+    detectionName: item.detection_name ?? (item.data_origin === "wazuh" ? item.summary : "Not recorded"),
     severity: titleCase(item.severity),
-    assetHostname: item.asset_hostname ?? "Not recorded",
+    sourceRuleLevel: item.source_rule_level,
+    sourceRuleId: item.source_rule_id,
+    sourceIp: item.source_src_ip,
+    destinationIp: item.source_dst_ip,
+    assetHostname: item.asset_hostname ?? item.source_agent_name ?? "Not recorded",
     assetSlug: item.asset_id,
-    account: null,
-    attackTechniqueId: item.attack_technique_id ?? "Not recorded",
+    account: item.source_username ?? null,
+    attackTechniqueId: item.attack_technique_id ?? (item.source_attack_technique_ids?.join(", ") || "Not recorded"),
     attackTechniqueName: item.attack_technique_name ?? "Not recorded",
-    attackTactic: item.attack_tactic ?? "Not recorded",
+    attackTactic: item.attack_tactic ?? (item.source_attack_tactics?.join(", ") || "Not recorded"),
     status: titleCase(item.status),
     investigationId: item.investigation_id,
     telemetrySource: `${item.source_of_record} · ${item.stored_scope} · telemetry ${item.telemetry_source}`,
-    freshness: item.stored_scope,
+    freshness: item.source_fetched_at ? `Fetched ${formatTimestamp(item.source_fetched_at)}` : item.stored_scope,
     assignee: item.assignee?.display_name ?? "Unassigned",
     observedBehavior: item.summary,
     analystContext: item.investigation_id
@@ -155,20 +160,23 @@ export function socMetrics(items: AlertListItem[]): OverviewMetric[] {
     },
     {
       id: "telemetry",
-      label: "Telemetry connected",
-      primaryValue: String(items.length - disconnected),
-      secondaryLabel: "Feeds not connected",
-      secondaryValue: String(disconnected),
+      label: localLive ? "Stored Wazuh alerts" : "Telemetry connected",
+      primaryValue: String(localLive ? items.filter((item) => item.data_origin === "wazuh").length : items.length - disconnected),
+      secondaryLabel: localLive ? "Other alert references" : "Feeds not connected",
+      secondaryValue: String(localLive ? items.filter((item) => item.data_origin !== "wazuh").length : disconnected),
       tone: "warning",
-      freshness: disconnected > 0 ? "empty" : "fresh",
+      freshness: localLive ? (items.length ? "fresh" : "empty") : disconnected > 0 ? "empty" : "fresh",
       semantics:
-        "not_connected telemetry is an absence. These rows do not mean Wazuh or Suricata are connected.",
+        localLive ? "Stored Wazuh references, not current connectivity or incident counts." : "not_connected telemetry is an absence. These rows do not mean Wazuh or Suricata are connected.",
     },
     {
       id: "techniques",
       label: "ATT&CK techniques",
       primaryValue: String(
-        new Set(items.map((item) => item.attack_technique_id).filter(Boolean)).size,
+        new Set(items.flatMap((item) => [
+          ...(item.attack_technique_id ? [item.attack_technique_id] : []),
+          ...(item.source_attack_technique_ids ?? []),
+        ])).size,
       ),
       secondaryLabel: "Returned mappings",
       secondaryValue: "Not coverage",
@@ -186,11 +194,11 @@ export function mapSocInventory(
   detail?: AlertDetailResponse,
 ): SocSnapshot {
   return {
-    dataClassification: "SIMULATED",
+    dataClassification: localLive ? "LOCAL" : "SIMULATED",
     generatedAt,
     lastSuccessfulFetchAt: generatedAt,
-    environmentLabel: "Development · Seeded",
-    snapshotLabel: "DEVELOPMENT / SEEDED",
+    environmentLabel: localLive ? "Local · Live" : "Development · Seeded",
+    snapshotLabel: localLive ? "LOCAL WORKSPACE" : "DEVELOPMENT / SEEDED",
     attackVersion: detail?.attack_version ?? "ATT&CK version loads with the selected alert",
     metrics: socMetrics(items),
     alerts: items.map((item) =>
@@ -203,7 +211,7 @@ export function mapSocInventory(
       "Wazuh remains the SIEM of record. These rows are selected alert metadata, not a raw event index.",
       "No confirmed compromise is inferred from an alert.",
       "ATT&CK mappings are shown only when the API returns them. They are not organizational coverage.",
-      "Development seeded data. Wazuh, Suricata, and other telemetry sources are not connected.",
+      localLive ? "Connection status is shown separately. Stored alerts are not evidence of a currently active feed." : "Development seeded data. Wazuh, Suricata, and other telemetry sources are not connected.",
     ],
   };
 }

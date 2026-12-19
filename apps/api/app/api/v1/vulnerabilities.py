@@ -1,8 +1,11 @@
 """Vulnerabilities: reads and authenticated remediation updates."""
 
+import os
+
 from fastapi import APIRouter, Depends
 
 from app.api.deps import DbSession, PageQuery, RequireCsrf, require_permissions
+from app.api.errors import ApiError
 from app.core.config import get_settings
 from app.integrations.vulnerability.http import open_transport
 from app.schemas.common import ErrorBody, Page
@@ -99,6 +102,8 @@ def refresh_vulnerability_intelligence_route(
     configuration. `vulnerability.manage` and CSRF are required. There is no
     refresh-all route.
     """
+    if os.getenv("AEGIS_LOCAL_LIVE") == "1" and not get_settings().vulnerability_sync_enabled:
+        raise ApiError(403, "offline", "External CVE lookups are disabled in this workspace.")
     transport = open_transport(get_settings())
     try:
         return refresh_vulnerability_intelligence(

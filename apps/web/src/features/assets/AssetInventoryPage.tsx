@@ -1,4 +1,5 @@
 import { useDeferredValue, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 
 import { Button } from "@/components/buttons/Button";
 import { Panel } from "@/components/cards/Panel";
@@ -18,10 +19,11 @@ import {
 } from "@/features/assets/AssetInventoryTable";
 import { mapInventory } from "@/features/assets/mapAsset";
 import { useAssetCatalog, useAssetList } from "@/features/assets/useAssetData";
-import { SEEDED_DATA_LABEL, SEEDED_DATA_NOTE } from "@/features/data-origin";
+import { localLive, SEEDED_DATA_LABEL, SEEDED_DATA_NOTE } from "@/features/data-origin";
 import { formatTimestamp } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import type { AssetQuery } from "@/services/api-types";
+import { apiGet } from "@/services/api-client";
 import type { AssetRecord, AssetSectionId } from "@/types/asset";
 
 const sections: { id: AssetSectionId; label: string }[] = [
@@ -120,14 +122,18 @@ export function AssetInventoryPage() {
           description="Know what you protect, who owns it, and where it belongs."
           actions={
             <div className="flex flex-col items-end gap-2.5">
-              <Button
-                type="button"
-                disabled
-                title="Asset creation is not connected in this phase"
-                aria-label="Add asset (not connected in this phase)"
-              >
-                Add asset
-              </Button>
+              {localLive ? (
+                <AddDeviceGuide />
+              ) : (
+                <Button
+                  type="button"
+                  disabled
+                  title="Asset creation is not connected in this phase"
+                  aria-label="Add asset (not connected in this phase)"
+                >
+                  Add asset
+                </Button>
+              )}
               <SimulatedDataBanner message={SEEDED_DATA_NOTE} />
               {catalog.dataUpdatedAt ? (
                 <p className="text-xs text-[var(--muted)]" data-testid="last-successful-fetch">
@@ -138,11 +144,12 @@ export function AssetInventoryPage() {
           }
         />
 
+        {localLive && <MonitoringPanel />}
         {catalog.isPending ? <LoadingState label="Updating" rows={4} /> : null}
         {catalog.isError ? (
           <ErrorState
             title="Asset inventory unavailable"
-            description="The development asset API did not respond. Retry to load the seeded inventory. Fixture totals are not substituted."
+            description="The asset API did not respond. Retry to load inventory."
             lastSuccessfulAt={catalog.dataUpdatedAt ? generatedAt : undefined}
             onRetry={() => void catalog.refetch()}
           />
@@ -187,10 +194,7 @@ export function AssetInventoryPage() {
               </p>
             </section>
 
-            <Panel
-              title="Asset inventory"
-              description="Development records returned by the asset API."
-            >
+            <Panel title="Asset inventory" description="Records returned by the asset API.">
               <AssetInventoryTable
                 assets={visible}
                 total={
@@ -212,7 +216,10 @@ export function AssetInventoryPage() {
                 className="h-full"
               >
                 {selected ? (
-                  <SelectedAsset asset={selected} />
+                  <>
+                    <SelectedAsset asset={selected} />
+                    {localLive && <HealthHistory assetId={selected.assetId} />}
+                  </>
                 ) : (
                   <p className="text-sm text-[var(--muted)]">No asset is selected.</p>
                 )}
@@ -234,6 +241,194 @@ export function AssetInventoryPage() {
         ) : null}
       </PageContainer>
     </AppShell>
+  );
+}
+
+type PollState = {
+  source: string;
+  state: string;
+  latest_result: string | null;
+  last_attempt_at: string | null;
+  last_success_at: string | null;
+  last_completed_at: string | null;
+  received_count: number;
+  inserted_count: number;
+};
+
+const pollLabels: Record<string, string> = {
+  wazuh: "Security alerts",
+  agents: "Device monitoring",
+  findings: "Vulnerability sync",
+};
+
+function MonitoringPanel() {
+  const query = useQuery({
+    queryKey: ["local-monitoring"],
+    queryFn: () => apiGet<PollState[]>("/api/v1/local/monitoring"),
+    refetchInterval: 60000,
+    retry: false,
+  });
+  return (
+    <Panel title="Monitoring status">
+      <div data-testid="monitoring-status" aria-live="polite">
+        {query.isError ? (
+          <p className="text-sm text-[var(--muted)]">Monitoring status unavailable. <button type="button" className="underline" onClick={() => void query.refetch()}>Retry</button></p>
+        ) : query.isPending ? (
+          <p className="text-sm text-[var(--muted)]">Checking monitoring sources…</p>
+        ) : (
+          <div className="grid gap-3 md:grid-cols-3">
+            {query.data?.map((poll) => (
+              <div key={poll.source} className="rounded border border-[var(--border)] p-3 text-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold">{pollLabels[poll.source] ?? poll.source}</span>
+                  <StatusBadge label={poll.state} tone={poll.state === "completed" ? "success" : ["failed", "overdue"].includes(poll.state) ? "critical" : poll.state === "disabled" ? "neutral" : "warning"} />
+                </div>
+                <p className="mt-2 text-[var(--muted)]">Last attempt: {poll.last_attempt_at ? formatTimestamp(poll.last_attempt_at) : "Not yet"}</p>
+                <p className="text-[var(--muted)]">Last successful poll: {poll.last_success_at ? formatTimestamp(poll.last_success_at) : "Not yet"}</p>
+                {poll.state === "overdue" && <p>Last result: {poll.latest_result ?? "Unknown"}</p>}
+                {poll.source === "findings" && poll.state === "partial" && <p>Scan continues on the next poll.</p>}
+                {poll.source === "findings" && <p>Last scan completed: {poll.last_completed_at ? formatTimestamp(poll.last_completed_at) : "Not yet"}</p>}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </Panel>
+  );
+}
+
+function HealthHistory({ assetId }: { assetId: string }) {
+  const history = useQuery({
+    queryKey: ["local-health", assetId],
+    queryFn: () => apiGet<{ observed_at: string; status: string }[]>(`/api/v1/local/assets/${encodeURIComponent(assetId)}/health`),
+    refetchInterval: 60000,
+    retry: false,
+  });
+  return (
+    <section className="mt-5 border-t border-[var(--border)] pt-4 text-sm" data-testid="health-history">
+      <h3 className="font-semibold">Recent reported health changes</h3>
+      {history.isError ? <p>Health history unavailable. <button className="underline" type="button" onClick={() => void history.refetch()}>Retry</button></p>
+        : history.isPending ? <p>Loading health history…</p>
+        : !history.data?.length ? <p className="text-[var(--muted)]">No observations recorded yet.</p>
+        : <ul className="mt-2 max-h-64 space-y-2 overflow-auto">
+          {history.data.map((row) => <li key={row.observed_at} className="flex flex-wrap justify-between gap-2"><span>{row.status.replaceAll("_", " ")}</span><span className="text-[var(--muted)]">{formatTimestamp(row.observed_at)}</span></li>)}
+        </ul>}
+      <p className="mt-2 text-xs text-[var(--muted)]">Reported observations only; missing telemetry is not proof of a device outage.</p>
+    </section>
+  );
+}
+
+function CommandCopy({ command, testId, label }: { command: string; testId?: string; label: string }) {
+  const [copied, setCopied] = useState("");
+  return (
+    <div className="space-y-1">
+      <pre className="overflow-x-auto whitespace-pre-wrap rounded bg-[var(--raised)] p-2" data-testid={testId}>{command}</pre>
+      <button type="button" className="rounded border border-[var(--border)] px-2 py-1" onClick={async () => {
+        try { await navigator.clipboard.writeText(command); setCopied("Copied"); }
+        catch { setCopied("Select the command and copy manually."); }
+      }}>Copy {label}</button>
+      <span className="ml-2 text-xs text-[var(--muted)]" role="status">{copied}</span>
+    </div>
+  );
+}
+
+function privateLabIp(value: string) {
+  const parts = value.split(".");
+  if (parts.length !== 4 || parts.some((part) => !/^(0|[1-9][0-9]{0,2})$/.test(part) || Number(part) > 255)) return false;
+  const [a, b] = parts.map(Number);
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+
+function AddDeviceGuide() {
+  const [name, setName] = useState("");
+  const [platform, setPlatform] = useState("linux");
+  const [remote, setRemote] = useState(false);
+  const [manager, setManager] = useState("");
+  const [endpoint, setEndpoint] = useState("");
+  const [authorized, setAuthorized] = useState(false);
+  const valid = /^[a-z0-9][a-z0-9-]{0,62}$/.test(name);
+  const networkValid = !remote || (privateLabIp(manager) && privateLabIp(endpoint) && manager !== endpoint);
+  const managerFlag = remote ? " --manager-ip " + manager : "";
+  const windowsManagerFlag = remote ? " -ManagerIp " + manager : "";
+  const register = "python3 -m deploy.local.wazuh register --name " + name + (remote ? " --agent-ip " + endpoint : "") + " --apply";
+  return (
+    <details className="w-full max-w-xl rounded-[var(--radius-control)] border border-[var(--border)] p-3 text-sm">
+      <summary className="cursor-pointer font-semibold">Add device</summary>
+      <div className="mt-3 space-y-3">
+        <p>Enroll a new authorized endpoint. Run commands locally; enrollment keys never enter the browser.</p>
+        <label className="block">
+          Device operating system
+          <select
+            className="mt-1 block w-full rounded border border-[var(--border)] bg-[var(--raised)] p-2"
+            value={platform}
+            onChange={(event) => {
+              setPlatform(event.target.value);
+              setRemote(event.target.value !== "linux");
+              setAuthorized(false);
+            }}
+          >
+            <option value="linux">Linux</option>
+            <option value="macos">macOS</option>
+            <option value="windows">Windows</option>
+          </select>
+        </label>
+        <label className="block">
+          Connection
+          <select className="mt-1 block w-full rounded border border-[var(--border)] bg-[var(--raised)] p-2"
+            value={remote ? "remote" : "local"} onChange={(event) => { setRemote(event.target.value === "remote"); setAuthorized(false); }}>
+            {platform === "linux" ? <option value="local">Same Linux host</option> : null}
+            <option value="remote">Separate isolated lab device</option>
+          </select>
+        </label>
+        {remote ? (
+          <>
+            <p>Enable the isolated lab listener on the managed server using the README first. No default gateway on the lab adapter.</p>
+            <label className="block">Manager lab IPv4
+              <input className="mt-1 block w-full rounded border border-[var(--border)] bg-[var(--raised)] p-2" value={manager} onChange={(event) => { setManager(event.target.value); setAuthorized(false); }} placeholder="192.168.56.10" />
+            </label>
+            <label className="block">Endpoint lab IPv4
+              <input className="mt-1 block w-full rounded border border-[var(--border)] bg-[var(--raised)] p-2" value={endpoint} onChange={(event) => { setEndpoint(event.target.value); setAuthorized(false); }} placeholder="192.168.56.11" />
+            </label>
+            {!networkValid ? <p className="text-xs text-[var(--muted)]">Use two different private IPv4 addresses.</p> : null}
+          </>
+        ) : null}
+        <label className="block">
+          Unique device name
+          <input
+            className="mt-1 block w-full rounded border border-[var(--border)] bg-[var(--raised)] p-2"
+            value={name}
+            maxLength={63}
+            placeholder="lab-endpoint"
+            onChange={(event) => { setName(event.target.value); setAuthorized(false); }}
+          />
+        </label>
+        <p className="text-xs text-[var(--muted)]">Lowercase letters, digits and hyphens only.</p>
+        <label className="flex items-start gap-2">
+          <input type="checkbox" checked={authorized} onChange={(event) => setAuthorized(event.target.checked)} />
+          <span>I own or administer this new endpoint and have verified the network is isolated.</span>
+        </label>
+        {valid && networkValid && authorized ? (
+          <div className="space-y-2">
+            <p className="font-semibold">1. Register on the managed server</p>
+            <CommandCopy key={register} command={register} testId="device-register-command" label="registration command" />
+            <p>Transfer the private key file securely to the endpoint {remote ? "and restrict its file permissions to administrators." : "if needed."} Never paste the key here.</p>
+            <p className="font-semibold">2. Install and enroll on the endpoint</p>
+            <p>Open an administrator terminal in the local AegisBridge checkout. The command downloads the pinned official package and verifies its checksum before installation. Internet access is required only for the download.</p>
+            {platform === "windows" ? (
+              <CommandCopy key={windowsManagerFlag} command={'.\\deploy\\local\\windows-agent.ps1 -Download -KeyFile (Read-Host "Private key file path")' + windowsManagerFlag + " -Apply"} testId="device-enroll-command" label="enrollment command" />
+            ) : (
+              <CommandCopy key={name + managerFlag} command={remote
+                ? 'printf "Private key file path: "; IFS= read -r KEY_FILE; sudo python3 -m deploy.local.agent setup --download --key-file "$KEY_FILE"' + managerFlag + " --apply"
+                : 'sudo python3 -m deploy.local.agent setup --download --key-file "$HOME/.aegisbridge/enrollment/' + name + '.key" --apply'} testId="device-enroll-command" label="enrollment command" />
+            )}
+            <p>For an already installed but unenrolled agent, follow the README's enrollment-only command. Existing identities are never overwritten.</p>
+            <p className="font-semibold">3. Verify connection on the managed server</p>
+            <CommandCopy command="python3 -m deploy.local.wazuh agents" label="verification command" />
+            <p>Wait for Active status. Asset inventory updates from received alerts or configured polling.</p>
+          </div>
+        ) : null}
+      </div>
+    </details>
   );
 }
 
@@ -290,6 +485,9 @@ function SelectedAsset({ asset }: { asset: AssetRecord }) {
         <dd className="mt-1 text-[var(--text)]">
           {asset.securityContext} · Telemetry {asset.telemetryStatus} · Last seen{" "}
           {asset.lastSeenLabel}
+          {asset.telemetryObservedLabel && (
+            <> · Last status observed {asset.telemetryObservedLabel} · Last reported {asset.telemetryReportedStatus}</>
+          )}
         </dd>
       </div>
       <div>

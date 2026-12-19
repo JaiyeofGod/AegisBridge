@@ -14,6 +14,10 @@ export type SocAlert = {
   detectionId: string;
   detectionName: string;
   severity: AlertSeverity;
+  sourceRuleLevel?: number | null;
+  sourceRuleId?: string | null;
+  sourceIp?: string | null;
+  destinationIp?: string | null;
   assetHostname: string;
   assetSlug: string | null;
   account: string | null;
@@ -64,7 +68,7 @@ export type AttackCoverageRow = {
 };
 
 export type SocSnapshot = {
-  dataClassification: "SIMULATED";
+  dataClassification: "SIMULATED" | "LOCAL";
   generatedAt: string;
   lastSuccessfulFetchAt: string;
   environmentLabel: string;

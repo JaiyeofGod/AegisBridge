@@ -1,0 +1,86 @@
+name: Local setup wizard packaging
+on:
+  workflow_dispatch:
+  push:
+    branches: ['**']
+    paths: ['setup_gui.py', 'start.py', 'deploy/local/**', '.github/workflows/install-wizard.yml', 'tests/test_deployment_install_wizard.py']
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+
+jobs:
+  wizard:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test source and package standalone setup preview
+        run: |
+          python -m pip install pyinstaller==6.12.0
+          python setup_gui.py --self-test
+          python -m PyInstaller --noconfirm --clean --onedir --windowed --name AegisBridgeSetup --add-data "deploy/local/compose.yaml:deploy/local" --add-data "deploy/local/live.yaml:deploy/local" --add-data "deploy/local/managed-wazuh.yaml:deploy/local" setup_gui.py
+      - name: Verify frozen application configuration and Tk runtime
+        run: python -c "import subprocess,sys; from pathlib import Path; p=Path('dist/AegisBridgeSetup.app/Contents/MacOS/AegisBridgeSetup' if sys.platform=='darwin' else 'dist/AegisBridgeSetup/AegisBridgeSetup.exe' if sys.platform=='win32' else 'dist/AegisBridgeSetup/AegisBridgeSetup'); subprocess.run([str(p.resolve()), '--self-test'], check=True)"
+      - name: Exercise frozen graphical interface under Linux display
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth
+          xvfb-run -a dist/AegisBridgeSetup/AegisBridgeSetup --ui-test
+      - name: Package Debian installer and verify extracted preview
+        if: runner.os == 'Linux'
+        run: |
+          sh deploy/local/packaging/deb.sh
+          mkdir -p /tmp/aegis-package-test
+          dpkg-deb -x dist/AegisBridgeSetup-linux-*.deb /tmp/aegis-package-test
+          xvfb-run -a /tmp/aegis-package-test/opt/aegisbridge-setup/AegisBridgeSetup --ui-test
+      - name: Package Windows per-user installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install nsis -y --no-progress
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" /NOCD deploy/local/packaging/setup.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $process = Start-Process -FilePath "$PWD\dist\AegisBridgeSetup-windows.exe" -ArgumentList '/S' -Wait -PassThru
+          if ($process.ExitCode -ne 0) { exit $process.ExitCode }
+          $installed = "$env:LOCALAPPDATA\Programs\AegisBridgeSetup"
+          $process = Start-Process -FilePath "$installed\AegisBridgeSetup.exe" -ArgumentList '--self-test' -Wait -PassThru
+          if ($process.ExitCode -ne 0) { exit $process.ExitCode }
+          $process = Start-Process -FilePath "$installed\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
+          if ($process.ExitCode -ne 0) { exit $process.ExitCode }
+          if (Test-Path "$installed\AegisBridgeSetup.exe") { throw 'Preview uninstall failed' }
+      - name: Package macOS disk image and verify mounted application
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p dist/dmg-content
+          ditto dist/AegisBridgeSetup.app dist/dmg-content/AegisBridgeSetup.app
+          ln -s /Applications dist/dmg-content/Applications
+          hdiutil create -volname "AegisBridge Setup" -srcfolder dist/dmg-content -format UDZO dist/AegisBridgeSetup-macos.dmg
+          mount_dir=$(mktemp -d)
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount_dir" dist/AegisBridgeSetup-macos.dmg
+          trap 'hdiutil detach "$mount_dir"; rmdir "$mount_dir"' EXIT
+          # hdiutil copies the contents of srcfolder; allow either app folder layout.
+          app="$mount_dir/AegisBridgeSetup.app/Contents/MacOS/AegisBridgeSetup"
+          if test ! -x "$app"; then app="$mount_dir/Contents/MacOS/AegisBridgeSetup"; fi
+          "$app" --self-test
+      - name: Save explicit preview installer build
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: setup-preview-${{ runner.os }}-${{ runner.arch }}
+          path: |
+            dist/AegisBridgeSetup-windows.exe
+            dist/AegisBridgeSetup-macos.dmg
+            dist/AegisBridgeSetup-linux-*.deb
+          if-no-files-found: error
+          retention-days: 7

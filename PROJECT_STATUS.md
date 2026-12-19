@@ -1,5 +1,44 @@
 # AegisBridge Project Status
 
+**Updated:** December 18, 2026. **Active work:** feature/local-live-recovery, draft PR #2.  
+**Current planning authority:** [ROADMAP.md](ROADMAP.md) and [ADR-022](docs/decisions/ADR-022-local-only-distribution.md).
+
+## Verified baseline
+
+- Local Kali VM: live app UI/API/storage/access passed; Wazuh alerts, recent agent snapshots and vulnerability index passed, after TLS/permissions fixes.
+- Real Kali 001 and Windows 10 002 agents active; real Kali endpoint alert ingestion confirmed by local SQL existence check. Windows shown active in Asset Inventory. These are earlier lab observations, not a fresh acceptance run of the latest commit.
+- Last implementation baseline `90ed76fc3309b76c9defea91b46efe5304ebff11`: 42 fast deployment tests passed; hosted push and PR each passed Linux deployment smoke, Windows and macOS checks (six jobs). Fixtures only. Vulnerability pagination fixture 1,251 records, monitoring history/freshness, cached restart and SOC normalization covered. Native endpoint scripts exist; fresh native end-to-end installation on physical Windows/macOS not yet verified.
+- No main merge; PR remains draft until local acceptance.
+
+## Sign-in artwork acceptance (December 18)
+
+- October baseline `361ad1cf` finalized the local Spline integration; later `e5982d64` preserved the canvas after noncritical adjustment errors. Historical readiness/canvas checks alone did not demonstrate rotation.
+- Latest user-supplied Both (Auto) export is preserved unchanged. The pinned runtime 2.0.258 is used directly, with local decoders, a bounded load lifecycle, and a centered orbit pivot. Any unsupported/failed renderer falls back to 24 locally rendered, drag/keyboard-selectable views of the same model (not live 3D). Reduced motion retains the still.
+- The orbit sprite is 6 columns × 4 rows, 600×400 per frame, 15° horizontal increments, derived from the local export SHA-256 `a19f6b0a61d58843237b9b34130ca32b4b09844e86ba91138128a999a8fcc08b` using the pinned runtime; pivot `(0,150,0)`, authored elevation, fit zoom. No third-party artwork or external runtime request. Sprite SHA-256 `ee23d2088e32f07622e1b781766e17cabf34cb33c12cfc048f8d34cea4ee589c`.
+- Earlier isolated browser WebGL/WebGPU rotation, no-GPU drag, rejected download, 7 sign-in component tests, and 87 fast deployment tests passed. Owner subsequently confirmed sign-in artwork and rotation on a fresh source-based Live installation on a physical Lenovo Windows PC (exact checked-out SHA not recorded); this is not native installer or Kali acceptance.
+- Both full hosted smoke runs at `dd7ed57` failed when the no-GPU fallback slider was hidden from the accessibility tree by the artwork card's `aria-hidden` attribute. The correction removes that ancestor attribute (the decorative still remains hidden) and adds a full sign-in page regression. Original scene, sprite, runtime and camera unchanged. Corrected-head push/PR smoke and local Kali offline acceptance remain pending; no merge until verified.
+
+## Merge candidate reconciliation (December 18)
+
+- PR #1 (legacy optional self-hosted/cloud path) is superseded by the local-only Live/Demo architecture. Carry forward Live startup validation, login throttling, hidden API documentation and local browser security headers; do not carry forward the competing deployment mode or obsolete cloud guidance. Corrected-head CI and real-device acceptance are still required before merging; earlier 7591a06 push/PR smoke and both packaging workflows passed.
+
+## Phase 1 work (new priority)
+
+Finish Phase 1 before resuming Phase 2/3. An application-image transfer preview now exports only explicit local application/dependency tags and checks separately trusted manifest SHA-512, archive checksum, platform, Compose configuration and exact identities before/after loading. Offline startup rejects remote Docker contexts, enabled public feeds and unmanaged Wazuh. Fast local tests passed (55), including effective Compose settings and desktop launcher checks; exact-commit hosted checks and real offline installation acceptance tracked separately. The native desktop preview now selects local Live/Demo, rejects external navigation and removes hosted-origin configuration. Windows preview is configured to embed offline WebView2; verify native install on real Windows before acceptance. Demo and Live backend network and effective offline Compose settings are checked before offline launch. The desktop launcher remains separate from the graphical setup preview. The setup wizard checks a local Docker engine and a trusted application-image manifest, uses private installation state, creates the first Live account and recovery file, and verifies local services without image pulls. The setup preview additionally invokes verified local Docker runtime packages, supports graphical account recovery and service lifecycle, and implements cold application backup/restore. A Linux Wazuh media preview removes target Git and network-dependent certificate tooling, with online feed refresh disabled. The graphical Linux Wazuh connection is implemented; unsigned native setup packaging now targets Windows EXE, macOS DMG (Intel and Apple silicon) and Linux DEB. Complete offline vendor prerequisites, Wazuh backup/restore, upgrade/rollback, production signing and physical-device acceptance remain open. Automated and lab evidence must be tracked separately.
+
+## Immediate checkpoints
+
+1. **Phase 1 first:** finish native local app wizard, offline runtime/Wazuh bundles, local lifecycle/backup/recovery and real cross-platform acceptance.\n2. Phase 2: agent inventory pagination, readiness/retry, revocation and actual fresh native endpoint onboarding/authorization.
+3. Phase 3: alert backlog pagination and recovery; full latest-commit local multi-endpoint acceptance, alerts, vulnerability refresh, restart and failure handling. Verify checks before merge.
+4. Phase 1 remaining (detail): native application installer/wizard and complete offline bundles, local upgrade/rollback/uninstall. Existing initial downloads and optional external feed paths are legacy gaps, not compliant with final offline policy.
+5. Phase 4 onward: home Wi-Fi/network discovery and supported sensor/router monitoring, offline intelligence, SOC/DFIR, GRC/IAM, research, DevSecOps and local production readiness as gated in ROADMAP.
+
+No cloud/public service or outbound customer telemetry is permitted; public hosting and outbound hosted bridge are superseded. Hosted Actions are development testing only. Do not mark phases complete based on implementation or synthetic CI alone.
+
+## Historical Phase 0 status (original numbering)
+
+The below is retained for architectural provenance only, not current work sequencing.
+
 **Last updated:** October 24, 2026  
 **Current phase:** Phase 2 — auth + domain GET RBAC + CSRF-protected writes, including evidence objects and policy lifecycle/versioning/acknowledgement  
 **Next:** Remaining mutations (integrations, reports). MFA, SSO, password reset, rate limiting, and Cyber Range remote control remain out of scope. Documented catalog relationship create, update, and delete are implemented.
@@ -89,3 +128,4 @@ Still verify at Phase 1 start:
 - Do not scaffold React or FastAPI until Phase 1 authorization
 - Do not install application packages during Phase 0
 - Do not download datasets, install Wazuh, or fabricate evidence
+

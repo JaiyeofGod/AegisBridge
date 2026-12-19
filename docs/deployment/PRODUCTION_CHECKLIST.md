@@ -1,5 +1,7 @@
 # Production checklist
 
+> **Historical preview — superseded by [ADR-022](../decisions/ADR-022-local-only-distribution.md).** This document describes a legacy hosted-service workflow, not a supported release deployment path. Do not execute the hosted setup. The current native offline installer and local release acceptance requirements are in [ROADMAP.md](../../ROADMAP.md).
+
 This prepares a first public portfolio deployment. It does not create hosting accounts, buckets, DNS, or an administrator.
 
 Local, test, and production are different:

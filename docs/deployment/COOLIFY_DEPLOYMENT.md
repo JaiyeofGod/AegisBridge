@@ -1,5 +1,7 @@
 # Coolify production deployment
 
+> **Historical preview — superseded by [ADR-022](../decisions/ADR-022-local-only-distribution.md).** This document describes a legacy hosted-service workflow, not a supported release deployment path. Do not execute the hosted setup. The current native offline installer and local release acceptance requirements are in [ROADMAP.md](../../ROADMAP.md).
+
 AegisBridge production runs on one self-hosted Coolify server. The Google Cloud virtual machine is Ubuntu 24.04 with 2 vCPU, 8 GB RAM, and a 50 GB disk. Coolify is already installed. The private GitHub repository is connected through the Coolify GitHub App. Object storage is an existing private Cloudflare R2 bucket.
 
 This is repository preparation only. It does not deploy, create DNS records, change the Google Cloud firewall, or create an administrator.

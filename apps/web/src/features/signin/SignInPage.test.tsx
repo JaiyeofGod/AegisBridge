@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -48,9 +48,7 @@ describe("Sign-in page", () => {
     expect(within(page).getByRole("textbox", { name: /work email/i })).toBeInTheDocument();
     expect(within(page).getByLabelText(/^Password$/i)).toBeInTheDocument();
     expect(within(page).getByRole("button", { name: /organization sso/i })).toBeDisabled();
-    expect(within(page).getByTestId("dev-email-hint")).toHaveTextContent(
-      "amara.okonkwo@aegisbridge.example",
-    );
+    expect(within(page).queryByTestId("dev-email-hint")).not.toBeInTheDocument();
     expect(page.textContent ?? "").not.toMatch(/AEGIS_DEV_ADMIN_PASSWORD|Dev-Only/i);
     const copy = within(page)
       .getByRole("heading", { name: /see the threat/i })
@@ -140,6 +138,25 @@ describe("Sign-in page", () => {
     expect(scene.querySelector(".duration-500")).toBeTruthy();
     expect(scene.querySelector(".duration-700")).toBeTruthy();
     expect(within(page).getByRole("textbox", { name: /work email/i })).toBeEnabled();
+  });
+
+  it("exposes the no-GPU orbit slider in the complete sign-in page", async () => {
+    installApiFetch(undefined, { authenticated: false });
+    stubMatchMedia({ desktop: true, reducedMotion: false });
+    globalThis.__aegisSplineMock = "error";
+
+    await renderWithProviders(<AppRouter />, { initialEntries: ["/signin"] });
+
+    const fallback = await screen.findByTestId("signin-orbit-fallback");
+    const sprite = fallback.querySelector('img[src$="orbit.webp"]');
+    expect(sprite).not.toBeNull();
+    fireEvent.load(sprite!);
+
+    const slider = screen.getByRole("slider", { name: "Rotate artwork preview" });
+    slider.focus();
+    expect(slider).toHaveFocus();
+    fireEvent.keyDown(slider, { key: "ArrowRight" });
+    expect(slider).toHaveAttribute("data-frame", "1");
   });
 
   it("uses the static sign-in fallback when the saved preference is reduce", async () => {

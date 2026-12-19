@@ -1,0 +1,124 @@
+name: aegisbridge-live
+x-backend: &backend
+  build:
+    context: ../..
+    dockerfile: apps/api/Dockerfile
+  environment: &runtime
+    APP_ENV: local
+    AEGIS_LOCAL_LIVE: "1"
+    DATABASE_URL: postgresql+psycopg://aegis:${LIVE_DB:?use start.py}@postgres:5432/aegis
+    REDIS_URL: redis://valkey:6379/0
+    CELERY_BROKER_URL: redis://valkey:6379/0
+    SESSION_SECRET: ${LIVE_SESSION:?use start.py}
+    SESSION_COOKIE_NAME: aegis_live_session
+    TRUSTED_HOSTS: 127.0.0.1
+    CORS_ORIGINS: http://127.0.0.1:8788
+    S3_ENDPOINT_URL: http://seaweedfs:8333
+    S3_BUCKET: aegis-live
+    AWS_ACCESS_KEY_ID: aegislive
+    AWS_SECRET_ACCESS_KEY: ${LIVE_STORAGE:?use start.py}
+    THREAT_INTEL_SYNC_ENABLED: "false"
+    VULNERABILITY_SYNC_ENABLED: ${LIVE_FEEDS:-false}
+    WAZUH_ENABLED: ${LIVE_WAZUH:-false}
+    WAZUH_INDEXER_URL: ${LIVE_INDEXER:-}
+    WAZUH_USERNAME: ${LIVE_READER:-}
+    WAZUH_PASSWORD: ${LIVE_PASSWORD:-}
+    WAZUH_VERIFY_TLS: "true"
+    LOCAL_FINDINGS: ${LIVE_FINDINGS:-false}
+    LOCAL_MONITORING: ${LIVE_MONITORING:-false}
+    LOCAL_MANAGER: ${LIVE_MANAGER:-}
+    LOCAL_MANAGER_USER: ${LIVE_MANAGER_USER:-}
+    LOCAL_MANAGER_PASSWORD: ${LIVE_MANAGER_PASSWORD:-}
+
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: aegis
+      POSTGRES_PASSWORD: ${LIVE_DB:?use start.py}
+      POSTGRES_DB: aegis
+    volumes: ["db:/var/lib/postgresql"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "aegis"]
+      interval: 3s
+      retries: 30
+
+  valkey:
+    image: valkey/valkey:8
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 3s
+      retries: 30
+
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.48
+    command: ["mini", "-dir=/data", "-s3.port=8333"]
+    environment:
+      AWS_ACCESS_KEY_ID: aegislive
+      AWS_SECRET_ACCESS_KEY: ${LIVE_STORAGE:?use start.py}
+      S3_BUCKET: aegis-live
+    volumes: ["objects:/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:9333/cluster/status || wget -q --spider http://127.0.0.1:9333/"]
+      interval: 5s
+      retries: 36
+
+  api:
+    <<: *backend
+    command:
+      - sh
+      - -ec
+      - |
+        export PATH="/app/apps/api/.venv/bin:$$PATH"
+        alembic upgrade head
+        exec uvicorn app.main:app --host 0.0.0.0 --port 8000
+    depends_on:
+      postgres: {condition: service_healthy}
+      valkey: {condition: service_healthy}
+      seaweedfs: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/v1/health/ready', timeout=5)"]
+      interval: 5s
+      retries: 36
+
+  worker:
+    <<: *backend
+    volumes:
+      - type: bind
+        source: ./certs
+        target: /run/aegis-ca
+        read_only: true
+        bind:
+          create_host_path: false
+    command: ["/app/apps/api/.venv/bin/celery", "-A", "app.workers.celery_app:celery_app", "worker", "--pool=solo", "-Q", "intelligence,integrations"]
+    depends_on:
+      api: {condition: service_healthy}
+
+  scheduler:
+    <<: *backend
+    command: ["/app/apps/api/.venv/bin/celery", "-A", "app.workers.celery_app:celery_app", "beat", "--schedule=/tmp/beat"]
+    depends_on:
+      api: {condition: service_healthy}
+
+  web:
+    networks: [default, browser]
+    build:
+      context: ../..
+      dockerfile: deploy/local/Dockerfile
+      args: {VITE_LOCAL_LIVE: "true", VITE_API_BASE_URL: "http://127.0.0.1:8788"}
+    ports: ["127.0.0.1:8788:80"]
+    depends_on:
+      api: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/api/v1/health/live"]
+      interval: 3s
+      retries: 15
+
+volumes:
+  db:
+  objects:
+
+networks:
+  default:
+    internal: ${LIVE_INTERNAL:-true}
+  browser: {}

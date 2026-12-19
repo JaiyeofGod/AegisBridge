@@ -1,0 +1,344 @@
+"""AegisBridge native offline setup preview (Python/Tk is bundled by release builds)."""
+import os
+import queue
+import shutil
+import sys
+import threading
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, messagebox, simpledialog, ttk
+import webbrowser
+
+from deploy.local import install_wizard as wizard
+from deploy.local import offline_bundle as bundle
+from deploy.local import runtime_setup, workspace_lifecycle as lifecycle
+
+
+def find_docker():
+    candidates = [shutil.which("docker")]
+    if sys.platform == "darwin":
+        candidates += ["/usr/local/bin/docker", "/opt/homebrew/bin/docker",
+                       "/Applications/Docker.app/Contents/Resources/bin/docker",
+                       str(Path.home() / ".docker/bin/docker")]
+    if os.name == "nt":
+        candidates.append(str(Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData/Local"))) / "Programs/DockerDesktop/resources/bin/docker.exe"))
+        candidates.append(str(Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
+                              / "Docker/Docker/resources/bin/docker.exe"))
+    for candidate in candidates:
+        if candidate and Path(candidate).is_file():
+            return str(Path(candidate).resolve())
+    raise wizard.SetupError("Install and start a trusted local Docker engine with Compose first.")
+
+
+class App:
+    def __init__(self, root):
+        self.root = root
+        self.busy = False
+        self.events = queue.Queue()
+        self.result = None
+        root.title("AegisBridge | Local setup")
+        root.geometry("860x780")
+        root.minsize(800, 740)
+        root.protocol("WM_DELETE_WINDOW", self.close)
+        style = ttk.Style(root)
+        style.configure("Title.TLabel", font=("TkDefaultFont", 21, "bold"))
+        style.configure("Section.TLabel", font=("TkDefaultFont", 12, "bold"))
+        frame = ttk.Frame(root, padding=24)
+        frame.pack(fill="both", expand=True)
+        frame.columnconfigure(1, weight=1)
+        ttk.Label(frame, text="Install AegisBridge", style="Title.TLabel").grid(row=0, column=0, columnspan=3, sticky="w")
+        ttk.Label(frame, text="Local setup · Application services only", foreground="#397b78").grid(
+            row=1, column=0, columnspan=3, sticky="w", pady=(4, 16))
+        self.mode = tk.StringVar(value="live")
+        ttk.Label(frame, text="Workspace", style="Section.TLabel").grid(row=2, column=0, sticky="w")
+        modes = ttk.Frame(frame)
+        modes.grid(row=2, column=1, columnspan=2, sticky="w")
+        self.controls = []
+        for mode, title in (("live", "Live"), ("demo", "Demo")):
+            radio = ttk.Radiobutton(modes, text=title, value=mode, variable=self.mode, command=self.mode_changed)
+            radio.pack(side="left", padx=(0, 16))
+            self.controls.append(radio)
+        self.values = {}
+        self.inputs = {}
+        for row, (key, title, obscured) in enumerate((
+            ("directory", "Image bundle folder", False),
+            ("digest", "Trusted manifest SHA-512", False),
+            ("name", "Your name", False),
+            ("organization", "Workspace name", False),
+            ("email", "Local email", False),
+            ("password", "Password", True),
+            ("confirmation", "Confirm password", True),
+        ), start=3):
+            ttk.Label(frame, text=title).grid(row=row, column=0, sticky="w", pady=7, padx=(0, 12))
+            value = tk.StringVar()
+            entry = ttk.Entry(frame, textvariable=value, show="•" if obscured else "")
+            entry.grid(row=row, column=1, sticky="ew", pady=7)
+            self.values[key], self.inputs[key] = value, entry
+            self.controls.append(entry)
+        self.browse = ttk.Button(frame, text="Browse…", command=self.choose)
+        self.browse.grid(row=3, column=2, sticky="e", padx=(8, 0))
+        self.controls.append(self.browse)
+        self.note = ttk.Label(frame, wraplength=650, text=(
+            "Use a trusted local Docker engine and a previously obtained image bundle. "
+            "Verify its manifest digest through a separate trusted source. Existing source-based "
+            "installations are not taken over. Local Docker installation is available from verified media. On Linux, select Set up monitoring to add verified offline Wazuh media."
+        ))
+        self.note.grid(row=10, column=0, columnspan=3, sticky="w", pady=(10, 10))
+        self.approval = tk.BooleanVar()
+        consent = ttk.Checkbutton(frame, text="I authorize local image import and service startup.", variable=self.approval)
+        consent.grid(row=11, column=0, columnspan=3, sticky="w")
+        self.controls.append(consent)
+        self.status = tk.StringVar(value="Choose a bundle and enter your account details. Leave account fields blank only to resume an existing setup.")
+        ttk.Label(frame, textvariable=self.status, wraplength=650, justify="left").grid(
+            row=12, column=0, columnspan=3, sticky="w", pady=12)
+        self.bar = ttk.Progressbar(frame, mode="indeterminate")
+        self.bar.grid(row=13, column=0, columnspan=3, sticky="ew")
+        buttons = ttk.Frame(frame)
+        buttons.grid(row=14, column=0, columnspan=3, sticky="e", pady=(12, 0))
+        self.runtime = ttk.Button(buttons, text="Install Docker", command=self.install_runtime)
+        self.runtime.pack(side="left", padx=(0, 8))
+        self.controls.append(self.runtime)
+        self.launch = ttk.Button(buttons, text="Open workspace", command=self.open_workspace, state="disabled")
+        self.launch.pack(side="right", padx=(8, 0))
+        self.install = ttk.Button(buttons, text="Verify and install", command=self.begin)
+        self.install.pack(side="right")
+        self.controls.append(self.install)
+        maintenance = ttk.Frame(frame)
+        maintenance.grid(row=15, column=0, columnspan=3, sticky="ew", pady=(10, 0))
+        for action, label in (("start", "Start"), ("stop", "Stop"), ("status", "Status"),
+                              ("backup", "Back up"), ("restore", "Restore"), ("uninstall", "Remove services"), ("reset", "Recover account")):
+            button = ttk.Button(maintenance, text=label, command=lambda a=action: self.maintain(a))
+            button.pack(side="left", padx=(0, 5))
+            self.controls.append(button)
+        monitor = ttk.Button(frame, text="Set up monitoring (Linux)", command=self.setup_monitoring)
+        monitor.grid(row=16, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        self.controls.append(monitor)
+        self.mode_changed()
+        self.root.after(100, self.poll)
+
+    def mode_changed(self):
+        for key in ("name", "organization", "email", "password", "confirmation"):
+            self.inputs[key].configure(state="disabled" if self.mode.get() == "demo" else "normal")
+            if self.mode.get() == "demo":
+                self.values[key].set("")
+
+    def choose(self):
+        path = filedialog.askdirectory(parent=self.root, mustexist=True)
+        if path:
+            self.values["directory"].set(path)
+
+    def setup_monitoring(self):
+        if self.busy:
+            return
+        if not sys.platform.startswith("linux"):
+            self.status.set("Managed offline Wazuh currently requires a Linux host or Linux VM.")
+            return
+        folder = filedialog.askdirectory(parent=self.root, mustexist=True, title="Verified Wazuh media")
+        if not folder:
+            return
+        digest = simpledialog.askstring("Wazuh media verification", "Enter the independently trusted Wazuh manifest SHA-512:", parent=self.root)
+        if not digest:
+            return
+        if not messagebox.askyesno("Install local monitoring",
+                "Prepare verified local Wazuh services and restart Live to connect its read-only worker? Existing source-based Wazuh installations will not be taken over.",
+                parent=self.root):
+            return
+        self.busy = True
+        self.result = None
+        self.launch.configure(state="disabled")
+        for control in self.controls:
+            control.configure(state="disabled")
+        self.bar.start(12)
+        self.status.set("Checking resources, media and local Wazuh services…")
+        def work():
+            try:
+                docker = bundle.LocalDocker(executable=find_docker())
+                result = lifecycle.setup_monitoring(wizard.default_state(), Path(folder), digest.strip(), docker)
+                self.events.put(("maintenance", result))
+            except (Exception, SystemExit):
+                self.events.put(("error", "Monitoring setup did not complete. Check local engine resources, media and existing workspace. No volumes were removed."))
+        threading.Thread(target=work, daemon=False).start()
+
+    def maintain(self, action):
+        if self.busy:
+            return
+        mode = self.mode.get()
+        credentials = None
+        restore_folder = restore_digest = None
+        try:
+            executable = find_docker()
+        except wizard.SetupError as error:
+            self.status.set(str(error))
+            return
+        if action == "restore":
+            restore_folder = filedialog.askdirectory(parent=self.root, mustexist=True, title="Select private backup folder")
+            if not restore_folder:
+                return
+            restore_digest = simpledialog.askstring("Backup verification", "Enter the separately saved backup manifest SHA-512:", parent=self.root)
+            if not restore_digest:
+                return
+            if not messagebox.askyesno("Restore local backup", "Restore into an unused workspace? Existing data will not be overwritten.", parent=self.root):
+                return
+        if action == "uninstall" and not messagebox.askyesno("Remove workspace services",
+                "Remove local containers and networks? Your data volumes, images and recovery files will remain.", parent=self.root):
+            return
+        if action == "reset":
+            if mode != "live":
+                self.status.set("Recovery applies only to Live.")
+                return
+            email = simpledialog.askstring("Recovery", "Local administrator email:", parent=self.root)
+            key = simpledialog.askstring("Recovery", "Current recovery key:", show="*", parent=self.root)
+            password = simpledialog.askstring("Recovery", "New password (at least 12 characters):", show="*", parent=self.root)
+            confirmation = simpledialog.askstring("Recovery", "Confirm new password:", show="*", parent=self.root)
+            if not email or not key or not password or password != confirmation:
+                self.status.set("Recovery cancelled or passwords did not match.")
+                return
+            credentials = dict(email=email, key=key.strip(), password=password)
+        self.busy = True
+        self.result = None
+        self.launch.configure(state="disabled")
+        for control in self.controls:
+            control.configure(state="disabled")
+        self.bar.start(12)
+        self.status.set("Working with the selected local workspace…")
+        def work():
+            try:
+                docker = bundle.LocalDocker(executable=executable)
+                if action == "restore":
+                    result = lifecycle.restore(wizard.default_state(), Path(restore_folder), restore_digest.strip(), docker)
+                else:
+                    result = lifecycle.execute(wizard.default_state(), mode, action, docker, credentials)
+                self.events.put(("maintenance", result))
+            except wizard.SetupError as error:
+                self.events.put(("error", str(error)))
+            except (Exception, SystemExit):
+                self.events.put(("error", "Workspace operation did not complete. Check local Docker and installation state. Data volumes were retained."))
+        threading.Thread(target=work, daemon=False).start()
+
+    def install_runtime(self):
+        if self.busy:
+            return
+        folder = filedialog.askdirectory(parent=self.root, mustexist=True, title="Verified Docker runtime media")
+        if not folder:
+            return
+        digest = simpledialog.askstring("Trusted runtime digest", "Enter the independently trusted SHA-512 of runtime.json:", parent=self.root)
+        if not digest:
+            return
+        if not messagebox.askyesno("Install local Docker engine",
+                "Install the verified vendor runtime on this computer? It may request administrator approval, vendor terms, prerequisites or a reboot. Existing application data will not be modified.",
+                parent=self.root):
+            return
+        self.busy = True
+        for control in self.controls:
+            control.configure(state="disabled")
+        self.bar.start(12)
+        self.status.set("Verifying local runtime media. Follow any vendor or administrator prompts.")
+        def work():
+            try:
+                runtime_setup.install(Path(folder), digest.strip(), authorized=True)
+                self.events.put(("runtime", "Runtime installer finished. Complete vendor setup or reboot if required, then retry AegisBridge installation."))
+            except (Exception, SystemExit):
+                self.events.put(("error", "Runtime installation did not complete. Check the trusted media, vendor prerequisites and administrator approval. Existing AegisBridge data was not modified."))
+        threading.Thread(target=work, daemon=False).start()
+
+    def begin(self):
+        if self.busy:
+            return
+        mode = self.mode.get()
+        values = {key: value.get() for key, value in self.values.items()}
+        try:
+            if not self.approval.get():
+                raise wizard.SetupError("Authorize the local installation first.")
+            if not values["directory"] or not Path(values["directory"]).is_dir():
+                raise wizard.SetupError("Select the verified image bundle directory.")
+            if not bundle.DIGEST.fullmatch(values["digest"].strip().lower()):
+                raise wizard.SetupError("Enter the separately trusted manifest SHA-512 (128 hexadecimal characters).")
+            credentials = None
+            if mode == "live" and any(values[k] for k in ("name", "organization", "email", "password", "confirmation")):
+                credentials = wizard.validate_live(*(values[k] for k in ("name", "organization", "email", "password", "confirmation")))
+            executable = find_docker()
+        except wizard.SetupError as error:
+            self.status.set(str(error))
+            return
+        self.values["password"].set("")
+        self.values["confirmation"].set("")
+        self.busy = True
+        self.result = None
+        self.launch.configure(state="disabled")
+        for control in self.controls:
+            control.configure(state="disabled")
+        self.bar.start(12)
+        self.status.set("Checking the local installation…")
+        def work():
+            try:
+                result = wizard.install(wizard.default_state(), mode, Path(values["directory"]),
+                                        values["digest"].strip(), credentials,
+                                        lambda message: self.events.put(("progress", message)),
+                                        docker=bundle.LocalDocker(executable=executable))
+                self.events.put(("done", result))
+            except wizard.SetupError as error:
+                self.events.put(("error", str(error)))
+            except (Exception, SystemExit):
+                # Do not expose raw Docker diagnostics, paths with credentials or subprocess input.
+                self.events.put(("error", "Setup did not complete. Check Docker, bundle integrity, available disk and existing installations. No volumes were removed."))
+        threading.Thread(target=work, daemon=False).start()
+
+    def poll(self):
+        try:
+            while True:
+                kind, value = self.events.get_nowait()
+                if kind == "progress":
+                    self.status.set(value)
+                    continue
+                self.busy = False
+                self.bar.stop()
+                for control in self.controls:
+                    control.configure(state="normal")
+                self.mode_changed()
+                if kind == "maintenance":
+                    self.status.set(value["message"])
+                    if "url" in value:
+                        self.result = value
+                        self.launch.configure(state="normal")
+                elif kind == "done":
+                    self.result = value
+                    self.launch.configure(state="normal")
+                    if "password" in value:
+                        self.status.set("Demo ready. Local sign-in: " + value["email"] + "\nPassword: " + value["password"])
+                    elif value["recovery"]:
+                        self.status.set("Live ready. Save this private recovery file securely: " + value["recovery"])
+                    else:
+                        self.status.set("Live ready. Existing account preserved.")
+                else:
+                    self.status.set(value)
+        except queue.Empty:
+            pass
+        self.root.after(100, self.poll)
+
+    def open_workspace(self):
+        if self.result and self.result["url"] in wizard.URLS.values():
+            webbrowser.open(self.result["url"])
+
+    def close(self):
+        if self.busy:
+            self.status.set("Setup is running. Wait for it to finish before closing.")
+        else:
+            self.root.destroy()
+
+
+def main():
+    if sys.argv[1:] == ["--self-test"]:
+        assert len(bundle.config_hashes()) == 3
+        assert tk.Tcl().eval("info patchlevel")
+        return
+    root = tk.Tk()
+    App(root)
+    if sys.argv[1:] == ["--ui-test"]:
+        root.update_idletasks()
+        root.destroy()
+        return
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

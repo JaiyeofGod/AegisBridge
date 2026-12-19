@@ -81,3 +81,14 @@ class IntegrationSyncRun(UUIDMixin, TimestampMixin, Base):
     skipped_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     malformed_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     summary: Mapped[str | None] = mapped_column(String(500))
+
+
+class LocalFindingCheckpoint(Base):
+    """Private, per-workspace continuation key; never returned by the API."""
+
+    __tablename__ = "local_finding_checkpoints"
+
+    organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), primary_key=True)
+    source_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    after_host: Mapped[str | None] = mapped_column(String(120))
+    after_cve: Mapped[str | None] = mapped_column(String(32))

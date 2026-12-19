@@ -1,26 +1,17 @@
-# AegisBridge desktop preview
+# AegisBridge local desktop preview
 
-The Tauri client opens an existing AegisBridge web deployment in a native window. It requires network access and an account on that server. It does not install a server, collect endpoint data or grant the hosted page native commands.
+This Tauri desktop shell opens a bundled local workspace selection page. It can navigate only to its own bundled asset origin and the loopback Demo/Live web services on ports 8787/8788. No hosted URL or build-time hosted origin override is supported; pop-up windows are denied, and there are no desktop IPC capabilities granted to the web UI.
 
-## Build installers
+Start the appropriate local services using the source launcher documented in the [main README](../README.md). Open the desktop shell and choose Live or Demo. If the services are not running, start them and reopen the shell. This preview does not yet provision dependencies, start/stop services, provide graphical account setup, or package the backend and offline runtime. The Windows preview embeds the offline WebView2 installer instead of the network bootstrapper; complete offline service packaging and real Windows install validation remain exit gates.
 
-1. In GitHub Actions, select **Desktop preview** and **Run workflow** on a trusted revision.
-2. Enter the HTTPS origin of your deployed web UI, such as `https://security.example.org`. Use a trusted domain you control. Leave out credentials, paths and the API address. Each build connects only to that web origin for top-level navigation.
-3. Download the artifact for your platform from the completed run and extract it. Confirm the source revision and target server with the builder before installing.
+## Build packages (development only)
 
-| Platform | Preview artifact |
-| --- | --- |
-| Intel or Apple silicon Mac | Open the universal DMG and drag AegisBridge to Applications. |
-| Windows x64 | Run the extracted NSIS EXE installer. |
-| Debian or Ubuntu x64 | From a directory containing only the verified package, run `sudo apt install ./*.deb`. |
-| Fedora x64 | From a directory containing only the verified package, run `sudo dnf install ./*.rpm`. |
+Use a platform with Tauri build prerequisites, Rust, Node and Tauri CLI v2. From this directory:
 
-Preview builds lack publisher signing and Apple notarization. If your OS blocks a preview, use the browser version. Keep OS protections enabled.
+```sh
+tauri icon mark.svg
+cargo test
+tauri build
+```
 
-## Release plan
-
-- Verify each installer on a clean machine, including sign-in, sign-out, deep links, evidence downloads and an upgrade. Verify the browser demo separately with the Local installation workflow.
-- Review and lock the Rust and CLI dependencies, configure protected signing credentials and notarize macOS builds. Publish versioned installers with verified checksums and a documented server origin.
-- Submit the signed packages to Homebrew and WinGet, and host signed APT and RPM repositories. Add verified update delivery before enabling automatic updates.
-
-No public package names or update channels are reserved by this preview.
+GitHub's disposable build matrix verifies Linux deb/rpm, Windows NSIS, and universal macOS dmg previews on push and PR. No real account, recovery key or monitoring data is included. These are developer previews, not finished offline release installers. See [ROADMAP Phase 1](../ROADMAP.md) and [local-only decision](../docs/decisions/ADR-022-local-only-distribution.md).

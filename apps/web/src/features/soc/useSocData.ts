@@ -7,6 +7,7 @@ const listKey = ["alerts", "list"] as const;
 
 export function useAlertCatalog() {
   return useQuery({
+    refetchInterval: import.meta.env.VITE_LOCAL_LIVE === "true" ? 60000 : false,
     queryKey: [...listKey, "catalog"],
     queryFn: () => fetchAlerts({ pageSize: 100 }),
     retry: false,
@@ -16,6 +17,7 @@ export function useAlertCatalog() {
 
 export function useAlertList(query: AlertQuery, enabled: boolean) {
   return useQuery({
+    refetchInterval: import.meta.env.VITE_LOCAL_LIVE === "true" ? 60000 : false,
     queryKey: [...listKey, query],
     queryFn: () => fetchAlerts({ ...query, pageSize: 100 }),
     enabled,
@@ -27,6 +29,7 @@ export function useAlertList(query: AlertQuery, enabled: boolean) {
 
 export function useAlertDetail(alertId: string) {
   return useQuery({
+    refetchInterval: import.meta.env.VITE_LOCAL_LIVE === "true" ? 60000 : false,
     queryKey: ["alerts", "detail", alertId],
     queryFn: () => fetchAlert(alertId),
     enabled: alertId.length > 0,

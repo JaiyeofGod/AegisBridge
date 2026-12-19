@@ -1,15 +1,15 @@
-name: Desktop preview
+name: Local desktop preview
 on:
   push:
     paths:
       - desktop/**
       - .github/workflows/desktop.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - desktop/**
+      - .github/workflows/desktop.yml
   workflow_dispatch:
-    inputs:
-      origin:
-        description: Trusted HTTPS web origin (no path or credentials)
-        required: true
-        type: string
 permissions:
   contents: read
 jobs:
@@ -29,8 +29,6 @@ jobs:
             target: x86_64-unknown-linux-gnu
             bundles: deb,rpm
     runs-on: ${{ matrix.os }}
-    env:
-      AEGIS_WEB_ORIGIN: ${{ inputs.origin || 'https://preview.invalid' }}
     defaults:
       run:
         working-directory: desktop

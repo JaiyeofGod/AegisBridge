@@ -2,31 +2,28 @@
 
 use tauri::{Url, WebviewUrl, WebviewWindowBuilder};
 
-fn service_url(value: &str) -> Result<Url, &'static str> {
-    let url = Url::parse(value).map_err(|_| "Invalid AEGIS_WEB_ORIGIN")?;
-    if url.scheme() != "https"
-        || url.host_str().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.path() != "/"
-        || url.query().is_some()
-        || url.fragment().is_some()
-    {
-        return Err("Expected a bare HTTPS origin");
+fn local_navigation(url: &Url) -> bool {
+    if !url.username().is_empty() || url.password().is_some() {
+        return false;
     }
-    Ok(url)
+    match (url.scheme(), url.host_str()) {
+        ("http", Some("127.0.0.1")) => matches!(url.port(), Some(8787 | 8788)),
+        // Tauri's bundled local asset origin on Linux/macOS and Windows.
+        ("tauri", Some("localhost")) => url.port().is_none(),
+        ("http", Some("tauri.localhost")) => url.port().is_none(),
+        _ => false,
+    }
 }
 
 fn main() {
-    let url = service_url(env!("AEGIS_WEB_ORIGIN")).expect("Invalid desktop server address");
-    let origin = url.origin();
     tauri::Builder::default()
-        .setup(move |app| {
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
+        .setup(|app| {
+            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("AegisBridge")
-                .inner_size(1280.0, 820.0)
-                .min_inner_size(800.0, 560.0)
-                .on_navigation(move |next| next.origin() == origin)
+                .inner_size(1200.0, 800.0)
+                .min_inner_size(760.0, 560.0)
+                .on_navigation(local_navigation)
+                .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
                 .build()?;
             Ok(())
         })
@@ -35,11 +32,22 @@ fn main() {
 }
 
 #[test]
-fn accepts_only_https_origins() {
-    assert!(service_url("https://demo.example.org:8443").is_ok());
-    for invalid in ["http://demo.example.org", "https://user@example.org",
-                    "https://example.org/login", "https://example.org/?key=1",
-                    "file:///tmp/index.html"] {
-        assert!(service_url(invalid).is_err());
+fn accepts_only_local_workspace_and_bundled_asset_origins() {
+    for valid in [
+        "http://127.0.0.1:8788/signin",
+        "http://127.0.0.1:8787/overview",
+        "tauri://localhost/index.html",
+        "http://tauri.localhost/index.html",
+    ] {
+        assert!(local_navigation(&Url::parse(valid).unwrap()), "{valid}");
+    }
+    for invalid in [
+        "https://example.org", "http://192.168.1.5:8788",
+        "http://127.0.0.1:8000", "http://localhost:8788",
+        "http://user@127.0.0.1:8788", "http://127.0.0.1.evil.test:8788",
+        "https://127.0.0.1:8788", "file:///tmp/index.html",
+        "http://tauri.localhost:8080/index.html",
+    ] {
+        assert!(!local_navigation(&Url::parse(invalid).unwrap()), "{invalid}");
     }
 }

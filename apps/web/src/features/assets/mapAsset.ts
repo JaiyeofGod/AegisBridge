@@ -13,7 +13,7 @@ function titleCase(value: string) {
 }
 
 function categoryFor(code: string): AssetRecord["category"] {
-  if (code === "windows_endpoint") return "endpoint";
+  if (code === "windows_endpoint" || code === "endpoint") return "endpoint";
   if (code === "linux_server") return "server";
   if (code === "network_device" || code === "security_platform") return "appliance";
   return "server";
@@ -50,6 +50,8 @@ export function mapAssetListItem(item: AssetListItem): AssetRecord {
     environment: titleCase(item.environment),
     exposure: item.exposure === "internet" ? "Internet-exposed" : titleCase(item.exposure),
     telemetryStatus: item.telemetry_status,
+    telemetryObservedLabel: item.telemetry_observed_at ? formatTimestamp(item.telemetry_observed_at) : "Not recorded",
+    telemetryReportedStatus: item.telemetry_reported_status ?? item.telemetry_status,
     lastSeenLabel: item.last_seen_at ? formatTimestamp(item.last_seen_at) : "Not recorded",
     vulnerabilityCount: 0,
     openIncidentCount: 0,

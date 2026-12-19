@@ -73,3 +73,5 @@ Thumbs.db
 tmp/
 temp/
 .cache/
+deploy/local/certs/
+smoke-results/

@@ -8,6 +8,7 @@ status and do not open incidents.
 from __future__ import annotations
 
 import logging
+import os
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -24,6 +25,8 @@ from app.integrations.wazuh.errors import WazuhError
 from app.integrations.wazuh.models import NormalizedWazuhAlert, WazuhAlertClient
 from app.models.integration import Integration, IntegrationSyncRun, SyncState
 from app.models.soc import AlertReference
+from app.services.local_inventory import device
+from app.services.local_reports import HOST
 from app.workers.lock import SyncLock
 
 logger = logging.getLogger(__name__)
@@ -66,12 +69,13 @@ def sync_wazuh_alerts(
     if token is None:
         return _result("skipped", "lock_held")
     owns_client = client is None
-    wazuh = client or HttpxWazuhClient(runtime)
+    wazuh = client
     started = time.monotonic()
     try:
+        wazuh = client or HttpxWazuhClient(runtime)
         result = _run(session_factory, wazuh, runtime, now or datetime.now(UTC))
     finally:
-        if owns_client:
+        if owns_client and wazuh is not None:
             wazuh.close()
         try:
             lock.release(token)
@@ -207,20 +211,40 @@ def _persist(
         if integration is None:
             raise WazuhError("not_configured")
         identifiers = [alert.source_alert_id for alert in alerts]
-        existing_ids: set[str | None] = set()
+        existing = {}
         if identifiers:
-            existing_ids = set(
-                session.scalars(
-                    select(AlertReference.wazuh_alert_id).where(
+            existing = {
+                row.wazuh_alert_id: row
+                for row in session.scalars(
+                    select(AlertReference).where(
                         AlertReference.organization_id == integration.organization_id,
                         AlertReference.wazuh_alert_id.in_(identifiers),
                     )
                 ).all()
-            )
-        fresh = [alert for alert in alerts if alert.source_alert_id not in existing_ids]
+            }
+        for alert in alerts:
+            record = existing.get(alert.source_alert_id)
+            if record is not None and record.data_origin == INTEGRATION_NAME:
+                _recover_metadata(record, alert, moment)
+        fresh = [alert for alert in alerts if alert.source_alert_id not in existing]
         human_ids = _allocate_ids(session, len(fresh))
         for human_id, alert in zip(human_ids, fresh, strict=True):
-            session.add(_row(integration, human_id, alert, moment))
+            record = _row(integration, human_id, alert, moment)
+            if (
+                os.getenv("AEGIS_LOCAL_LIVE") == "1"
+                and alert.agent_id
+                and alert.agent_id != "000"
+                and alert.agent_name
+                and HOST.fullmatch(alert.agent_name)
+            ):
+                asset = device(
+                    session,
+                    integration.organization_id,
+                    alert.agent_name.lower(),
+                    alert.observed_at,
+                )
+                record.asset_id = asset.id
+            session.add(record)
         _mark_connected(integration, moment)
         session.commit()
         return len(fresh), len(alerts) - len(fresh)
@@ -233,6 +257,35 @@ def _persist(
         raise WazuhError("persist_failed") from None
     finally:
         session.close()
+
+
+def _recover_metadata(
+    record: AlertReference, alert: NormalizedWazuhAlert, moment: datetime
+) -> None:
+    """Fill missing source fields without changing analyst triage or identity."""
+    changed = False
+    for field, value in (
+        ("source_rule_id", alert.rule_id),
+        ("source_rule_level", alert.rule_level),
+        ("source_agent_id", alert.agent_id),
+        ("source_agent_name", alert.agent_name),
+        ("source_manager_name", alert.manager_name),
+        ("source_decoder", alert.decoder_name),
+        ("source_src_ip", alert.source_ip),
+        ("source_dst_ip", alert.destination_ip),
+        ("source_username", alert.username),
+        ("rule_groups", list(alert.groups)),
+        ("attack_technique_ids", list(alert.technique_ids)),
+        ("attack_tactics", list(alert.tactics)),
+    ):
+        if getattr(record, field) in (None, "", []) and value not in (None, "", []):
+            setattr(record, field, value)
+            changed = True
+    if record.summary == "Wazuh security alert" and alert.description != record.summary:
+        record.summary = alert.description
+        changed = True
+    if changed:
+        record.source_fetched_at = moment
 
 
 def _row(
