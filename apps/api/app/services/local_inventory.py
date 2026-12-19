@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.models.assets import Asset, AssetType
 from app.models.vulnerability import AssetVulnerability, CveRecord, Vulnerability
+from app.services.agent_inventory import AgentInventoryError, identity
 
 
 def device(db: Session, org: UUID, host: str, observed: datetime | None = None) -> Asset:
@@ -38,6 +39,28 @@ def device(db: Session, org: UUID, host: str, observed: datetime | None = None) 
         asset.last_seen_at = observed
         if asset.telemetry_status == "not_connected":
             asset.telemetry_status = "alert_observed"
+    return asset
+
+
+def bind_agent(db: Session, org: UUID, host: str, agent_id: str) -> Asset:
+    """Bind an agent in the single local manager scope; never reassign silently.
+
+    The same transaction lock used by alert/findings inventory imports protects
+    first binding. A manager replacement or enrollment identity change requires
+    an explicit future lifecycle operation, not automatic hostname reassignment.
+    """
+    identity(agent_id)
+    asset = device(db, org, host)
+    if asset.wazuh_agent_id not in (None, agent_id):
+        raise AgentInventoryError("Agent name is already bound to another ID; inventory retained")
+    previous = db.scalar(select(Asset.id).where(
+        Asset.organization_id == org, Asset.wazuh_agent_id == agent_id
+    ))
+    if previous is not None and previous != asset.id:
+        raise AgentInventoryError("Agent ID is already bound to another name; inventory retained")
+    if asset.wazuh_agent_id is None:
+        asset.wazuh_agent_id = agent_id
+        db.flush()
     return asset
 
 
@@ -84,3 +107,4 @@ def add_findings(db: Session, org: UUID, rows: list[tuple[str, str, str]]) -> in
             )
             inserted += 1
     return inserted
+

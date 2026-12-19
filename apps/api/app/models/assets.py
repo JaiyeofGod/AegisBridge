@@ -27,7 +27,10 @@ class AssetType(UUIDMixin, TimestampMixin, Base):
 
 class Asset(UUIDMixin, TimestampMixin, Base):
     __tablename__ = "assets"
-    __table_args__ = (UniqueConstraint("organization_id", "hostname", name="asset_hostname"),)
+    __table_args__ = (
+        UniqueConstraint("organization_id", "hostname", name="asset_hostname"),
+        UniqueConstraint("organization_id", "wazuh_agent_id", name="asset_wazuh_agent"),
+    )
 
     organization_id: Mapped[UUID] = mapped_column(
         ForeignKey("organizations.id"), nullable=False, index=True
@@ -46,6 +49,7 @@ class Asset(UUIDMixin, TimestampMixin, Base):
     platform: Mapped[str | None] = mapped_column(String(64))
     os_version: Mapped[str | None] = mapped_column(String(120))
     ip_address: Mapped[str | None] = mapped_column(String(64))
+    wazuh_agent_id: Mapped[str | None] = mapped_column(String(16))
     telemetry_status: Mapped[str] = mapped_column(String(64), nullable=False)
     telemetry_observed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -133,3 +137,4 @@ class AssetDataRelationship(UUIDMixin, TimestampMixin, Base):
 
     asset: Mapped[Asset] = relationship(back_populates="data_links")
     data_asset: Mapped[DataAsset] = relationship(back_populates="asset_links")
+

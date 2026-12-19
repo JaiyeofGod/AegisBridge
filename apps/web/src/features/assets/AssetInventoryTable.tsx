@@ -33,6 +33,7 @@ function inventoryStatus(asset: AssetRecord): string {
 export function AssetInventoryTable({
   assets,
   total,
+  emptyMessage,
   selectedSlug,
   onSelect,
   filters,
@@ -43,6 +44,7 @@ export function AssetInventoryTable({
 }: {
   assets: AssetRecord[];
   total: number;
+  emptyMessage?: string;
   selectedSlug: string;
   onSelect: (slug: string) => void;
   filters: AssetTableFilters;
@@ -130,7 +132,7 @@ export function AssetInventoryTable({
             {assets.length === 0 ? (
               <tr>
                 <td colSpan={4} className="px-4 py-8 text-[var(--muted)]">
-                  No assets are stored for the current request.
+                  {emptyMessage ?? "No assets are stored for the current request."}
                 </td>
               </tr>
             ) : (
@@ -167,7 +169,7 @@ export function AssetInventoryTable({
       <ul className="space-y-3 md:hidden">
         {assets.length === 0 ? (
           <li className="text-sm text-[var(--muted)]">
-            No assets are stored for the current request.
+            {emptyMessage ?? "No assets are stored for the current request."}
           </li>
         ) : null}
         {assets.map((asset) => (
@@ -187,9 +189,11 @@ export function AssetInventoryTable({
         ))}
       </ul>
 
-      <p className="text-xs text-[var(--muted)]">
-        Showing {assets.length} of {total} development records · Row selection opens record details
-      </p>
+      {!emptyMessage && (
+        <p className="text-xs text-[var(--muted)]">
+          Showing {assets.length} of {total} development records · Row selection opens record details
+        </p>
+      )}
     </div>
   );
 }
@@ -228,3 +232,4 @@ function FilterSelect({
     </div>
   );
 }
+

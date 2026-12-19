@@ -59,24 +59,26 @@ export function AssetInventoryPage() {
   const [section, setSection] = useState<AssetSectionId>("all");
   const [selectedSlug, setSelectedSlug] = useState("FIN-APP-01");
   const [filters, setFilters] = useState<AssetTableFilters>(emptyFilters);
+  const [page, setPage] = useState(1);
   const deferredSearch = useDeferredValue(filters.search.trim());
   const query = useMemo(
     () => toAssetQuery({ ...filters, search: deferredSearch }),
     [filters, deferredSearch],
   );
   const hasServerFilters = Object.values(query).length > 0;
-  const filtered = useAssetList(query, hasServerFilters);
+  const needsPageQuery = hasServerFilters || page > 1;
+  const filtered = useAssetList({ ...query, page }, needsPageQuery);
 
-  const source = hasServerFilters ? (filtered.data ?? catalog.data) : catalog.data;
+  const pageLoading = needsPageQuery && (filtered.isPending || filtered.isPlaceholderData);
+  const source = needsPageQuery ? (pageLoading ? undefined : filtered.data) : catalog.data;
+  const total =
+    source?.total ?? (needsPageQuery ? (filtered.data?.total ?? 0) : (catalog.data?.total ?? 0));
+  const totalPages = Math.max(1, Math.ceil(total / (source?.page_size ?? 100)));
   const generatedAt = catalog.dataUpdatedAt
     ? new Date(catalog.dataUpdatedAt).toISOString()
     : new Date().toISOString();
   const snapshot = source
-    ? mapInventory(
-        hasServerFilters ? (filtered.data?.items ?? []) : (catalog.data?.items ?? []),
-        generatedAt,
-        catalog.data ? "Development · Seeded" : "Development · Seeded",
-      )
+    ? mapInventory(source.items, generatedAt, "Development · Seeded")
     : null;
   const catalogSnapshot = catalog.data
     ? mapInventory(catalog.data.items, generatedAt, "Development · Seeded")
@@ -154,10 +156,10 @@ export function AssetInventoryPage() {
             onRetry={() => void catalog.refetch()}
           />
         ) : null}
-        {filtered.isError ? (
+        {needsPageQuery && filtered.isError ? (
           <ErrorState
-            title="Filtered inventory unavailable"
-            description="The asset filter request failed. The unfiltered development counts stay visible. Fixture rows are not added."
+            title="Asset page unavailable"
+            description="The asset page request failed. The unfiltered catalog counts stay visible. Fixture rows are not added."
             onRetry={() => void filtered.refetch()}
           />
         ) : null}
@@ -172,7 +174,13 @@ export function AssetInventoryPage() {
 
         {catalog.isSuccess && catalogSnapshot ? (
           <div className="space-y-8">
-            <SectionTabs section={section} onChange={setSection} />
+            <SectionTabs
+              section={section}
+              onChange={(value) => {
+                setSection(value);
+                setPage(1);
+              }}
+            />
             <section aria-labelledby="asset-summary-heading">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <h2
@@ -180,6 +188,7 @@ export function AssetInventoryPage() {
                   className="font-heading text-xl font-bold text-[var(--text)]"
                 >
                   Inventory snapshot
+                  {catalog.data.total > catalog.data.items.length ? " · first page" : ""}
                 </h2>
                 <StatusBadge label={SEEDED_DATA_LABEL} tone="warning" />
               </div>
@@ -189,25 +198,65 @@ export function AssetInventoryPage() {
                 ))}
               </div>
               <p className="mt-4 text-xs text-[var(--muted)]">
-                Counts are inventory facts from the development database. There is no aggregate
-                security score.
+                {catalog.data.total > catalog.data.items.length
+                  ? `Metrics describe the first ${catalog.data.items.length} of ${catalog.data.total} inventory records, not the entire inventory. `
+                  : "Counts are inventory facts from the development database. "}
+                There is no aggregate security score.
               </p>
             </section>
 
             <Panel title="Asset inventory" description="Records returned by the asset API.">
               <AssetInventoryTable
                 assets={visible}
-                total={
-                  hasServerFilters ? (filtered.data?.total ?? visible.length) : catalog.data.total
+                total={total}
+                emptyMessage={
+                  pageLoading
+                    ? "Loading inventory page…"
+                    : needsPageQuery && filtered.isError
+                      ? "Inventory page unavailable."
+                      : undefined
                 }
                 selectedSlug={selectedSlug}
                 onSelect={setSelectedSlug}
                 filters={filters}
-                onFiltersChange={setFilters}
+                onFiltersChange={(value) => {
+                  setFilters(value);
+                  setPage(1);
+                }}
                 typeOptions={typeOptions}
                 environmentOptions={environmentOptions}
                 telemetryOptions={telemetryOptions}
               />
+              {(totalPages > 1 || page > 1) && (
+                <nav
+                  aria-label="Asset inventory pagination"
+                  className="mt-4 flex flex-wrap items-center gap-3"
+                >
+                  <Button
+                    type="button"
+                    disabled={page === 1 || pageLoading}
+                    onClick={() => setPage((value) => Math.max(1, value - 1))}
+                  >
+                    Previous page
+                  </Button>
+                  <span className="text-sm text-[var(--muted)]" aria-live="polite">
+                    Page {page}
+                    {pageLoading ? " · loading" : ` of ${totalPages}`}
+                  </span>
+                  <Button
+                    type="button"
+                    disabled={page >= totalPages || pageLoading || (needsPageQuery && filtered.isError)}
+                    onClick={() => setPage((value) => value + 1)}
+                  >
+                    Next page
+                  </Button>
+                </nav>
+              )}
+              {section !== "all" && totalPages > 1 && (
+                <p className="mt-2 text-xs text-[var(--muted)]">
+                  This section filters the current page; browse pages to see additional matches.
+                </p>
+              )}
             </Panel>
 
             <div className="grid grid-cols-1 gap-4 xl:grid-cols-2 xl:items-stretch">
@@ -530,3 +579,4 @@ function mergeOptions(base: FilterOption[], extra: string[]): FilterOption[] {
   }
   return [...base, ...additions];
 }
+

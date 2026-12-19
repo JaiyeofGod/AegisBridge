@@ -1,6 +1,6 @@
 # AegisBridge Project Status
 
-**Updated:** December 18, 2026. **Active work:** Phase 1 guided single-command Windows release setup and prerequisites. Main development preview includes merged PR #2.  
+**Updated:** December 18, 2026. **Active work:** Phase 1 and Phase 2 integration. Main development preview includes merged PR #2 and PR #3.  
 **Current planning authority:** [ROADMAP.md](ROADMAP.md) and [ADR-022](docs/decisions/ADR-022-local-only-distribution.md).
 
 ## Verified baseline
@@ -34,6 +34,14 @@
 - Windows PowerShell bootstrap accepts an independently trusted local release digest, stages and verifies the exact native installer, and passes the release selection to the native GUI. No network request, silent elevation, execution-policy bypass or automatic license acceptance. The GUI offers verified bundled runtime media if the local engine executable is missing; existing runtime installations are not replaced. Any existing source-based workspace remains protected by the setup engine.
 - Cross-platform GUI accepts explicit release path and digest. Local tests: 103 cases, 102 passed and one Windows-specific case skipped on Linux; GUI self-test passed. Windows packaging CI exercises bootstrap verification with disposable bytes; final hosted results and physical acceptance are separate.
 - This is a local-media preview, not a published package-manager command. Vendor redistribution authorization, complete OS/virtualization prerequisites, signed distribution and real native installation are not verified. Docker Desktop is still the supported Windows/macOS vendor runtime in this preview. No cloud hosting, runtime telemetry integration, or real user data added.
+
+## Phase 2 inventory increment (owner requested parallel progress)
+
+- Inventory enumeration uses bounded composite continuations for recent monitoring snapshots and authorized offset pages for the legacy manager API. Fixed time window, maximum 10,000 visible records, 250 records per request, 128-page and 120-second budgets. Truncation, malformed/incomplete results, conflicting identities and denied access do not commit a partial inventory or infer device deletion.
+- Local asset bindings record the observed manager agent ID in a nullable, organization-scoped unique field. Existing assets bind on their first successful observation; no backfill inference. Automatic name/ID reassignment is refused. A manager replacement or intentional re-enrollment needs an explicit lifecycle policy; the numeric ID is not a cryptographic device identity.
+- The Asset Inventory UI now requests server pages, resets pagination on filter/section changes, and labels the first-page summary as partial when applicable. Browser smoke navigates 13 synthetic pages and tests filter reset.
+- New pure pagination regression cases exercise 1,251 synthetic records, exact limits, sparse continuations, stale data, duplicate and conflicting identities. Disposable API smoke exercises 1,251 persisted rows, reimport, unknown status, identity collision rollback and denied indexer access. Existing local freshness and RBAC are preserved; physical enrollment and native agent media are not verified.
+- Phase 1 increment merged at owner direction as a development preview; physical and remaining implementation gates remain open. Phase 2 remaining: native offline endpoint packages and explicit pairing, readiness/retry, revocation/re-enrollment/lost-device policy and real authorized Windows/Linux/macOS onboarding. Exact-head CI required before merge.
 
 ## Phase 1 work (new priority)
 

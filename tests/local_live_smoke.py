@@ -180,7 +180,7 @@ def mock(request):
         return httpx.Response(200, json={"aggregations": {"agents": {"buckets": [
             {"key": {"id": "001"}, "latest": {"hits": {"hits": [{"_source": {
                 "id": "001", "name": "device", "status": "disconnected",
-                "os": {"name": "macOS"}, "timestamp": datetime.now(UTC).isoformat()
+                "os": {"name": "macOS"}, "timestamp": body["query"]["bool"]["filter"][0]["range"]["timestamp"]["lte"]
             }}]}}}
         ]}}})
     if "wazuh-alerts" in request.url.path:
@@ -412,3 +412,93 @@ with patch.object(app.api.v1.local, "get_settings", return_value=settings), patc
     agent = next(x for x in client.get("/api/v1/local/monitoring").json() if x["source"] == "agents")
     assert agent["state"] == "overdue" and agent["latest_result"] == "failed"
 print("PASS resumable findings >1000, atomic rollback, source reset, bounded health history and monitoring status")
+
+
+# Complete 1,251-agent inventory, stable time window, repeat scan and persisted
+# identity conflicts. This uses only in-memory SQLite and synthetic HTTP pages.
+seen_windows = set()
+fixture_agents = [
+    {"id": f"{i:04}", "name": f"inventory-{i}", "status": "active" if i != 3250 else "unrecognized"}
+    for i in range(2000, 3251)
+]
+
+
+def inventory_response(request, items):
+    assert "wazuh-monitoring-" in request.url.path
+    body = json.loads(request.content)
+    composite = body["aggs"]["agents"]["composite"]
+    interval = body["query"]["bool"]["filter"][0]["range"]["timestamp"]
+    seen_windows.add((interval["gte"], interval["lte"]))
+    after = composite.get("after", {}).get("id", "")
+    rows = [item for item in items if item["id"] > after][:composite["size"]]
+    buckets = [
+        {"key": {"id": item["id"]}, "latest": {"hits": {"hits": [
+            {"_source": {**item, "timestamp": interval["lte"]}}
+        ]}}}
+        for item in rows
+    ]
+    agents = {"buckets": buckets}
+    if rows:
+        agents["after_key"] = {"id": rows[-1]["id"]}
+    return httpx.Response(200, json={"aggregations": {"agents": agents}})
+
+
+def scan_transport(handler):
+    return lambda **kwargs: real_client(transport=httpx.MockTransport(handler))
+
+
+def latest_agent_run(db):
+    return db.scalars(select(IntegrationSyncRun).where(
+        IntegrationSyncRun.integration == "agents"
+    ).order_by(IntegrationSyncRun.started_at.desc())).first()
+
+
+def inventory_state():
+    with SessionLocal() as db:
+        assets = db.scalars(select(Asset).where(Asset.hostname.like("inventory-%"))).all()
+        return {a.hostname: (a.human_id, a.wazuh_agent_id, a.telemetry_status) for a in assets}
+
+
+with (
+    patch.object(local_wazuh, "get_settings", return_value=settings),
+    patch.dict(os.environ, {"LOCAL_MONITORING": "true"}),
+):
+    with patch.object(httpx, "Client", scan_transport(lambda request: inventory_response(request, fixture_agents))):
+        local_wazuh.synchronize("agents")
+        assert len(seen_windows) == 1
+        before = inventory_state()
+        assert len(before) == 1251 and before["inventory-3250"][2] == "unknown"
+        assert before["inventory-2000"][1:] == ("2000", "active")
+        with SessionLocal() as db:
+            assert latest_agent_run(db).status == "completed"
+            assert latest_agent_run(db).received_count == 1251
+        local_wazuh.synchronize("agents")
+        assert inventory_state() == before
+        # A cap is an explicit failed scan, not a committed prefix.
+        with patch.object(local_wazuh, "AGENT_LIMIT", 250):
+            local_wazuh.synchronize("agents")
+            with SessionLocal() as db:
+                assert latest_agent_run(db).status == "failed"
+
+    conflicting_scans = [
+        [{"id": "1999", "name": "inventory-fresh", "status": "active"},
+         {"id": "2000", "name": "inventory-renamed", "status": "disconnected"}],
+        [{"id": "1999", "name": "inventory-fresh", "status": "active"},
+         {"id": "4000", "name": "inventory-2000", "status": "disconnected"}],
+        [{"id": "1999", "name": "inventory-fresh", "status": "active"},
+         {"id": "4000", "name": "INVENTORY-FRESH", "status": "disconnected"}],
+    ]
+    for items in conflicting_scans:
+        with patch.object(httpx, "Client", scan_transport(lambda request: inventory_response(request, items))):
+            local_wazuh.synchronize("agents")
+        assert inventory_state() == before, "Conflicting scan changed existing assets"
+        with SessionLocal() as db:
+            assert latest_agent_run(db).status == "failed"
+
+    # Restricted indexer access is not an empty inventory or a status change.
+    with patch.object(httpx, "Client", scan_transport(lambda request: httpx.Response(403))):
+        local_wazuh.synchronize("agents")
+    assert inventory_state() == before
+    with SessionLocal() as db:
+        assert latest_agent_run(db).status == "failed"
+print("PASS complete 1251-agent inventory, deduplication, retained identity bindings, collision rollback and denied access")
