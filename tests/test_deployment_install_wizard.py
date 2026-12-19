@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -129,6 +130,18 @@ class WizardTests(unittest.TestCase):
             with self.assertRaisesRegex(wizard.SetupError, "Another setup"):
                 with wizard.locked_state(self.root):
                     self.fail("Second lock acquired")
+
+    def test_advisory_lock_released_after_process_exit_and_legacy_refused(self):
+        command = [sys.executable, "-c", "import os,sys; from pathlib import Path; "
+                   "from deploy.local.install_wizard import locked_state; "
+                   "lock=locked_state(Path(sys.argv[1])); lock.__enter__(); os._exit(0)", str(self.root)]
+        subprocess.run(command, check=True)
+        with wizard.locked_state(self.root):
+            self.assertTrue((self.root / ".setup.lock").is_file())
+        (self.root / ".setup.lock").write_text("setup in progress\n")
+        with self.assertRaisesRegex(wizard.SetupError, "legacy setup lock"):
+            with wizard.locked_state(self.root):
+                self.fail("Legacy lock was ignored")
 
     def test_compose_stdin_and_environment_scrubbing(self):
         self.docker.command = ["docker", "--host", "unix:///var/run/docker.sock"]

@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 
 from deploy.local import install_wizard as wizard, offline_bundle as bundle, workspace_lifecycle as life
 from deploy.local.wazuh import ensure_ca_directory
-from deploy.local import offline_wazuh, wazuh
+from deploy.local import offline_wazuh, wazuh, workspace_upgrade as upgrade
 from playwright.sync_api import sync_playwright
 
 
@@ -54,6 +54,57 @@ def monitor_restored(root, docker):
     else:
         raise RuntimeError("Verified local Wazuh TLS handshake did not become ready.")
     print("PASS real wizard monitoring connection and strict TLS")
+
+
+def real_update_rollback(root, docker, pw, email, password):
+    """Exercise cloned real database/object storage and old image rollback in CI."""
+    mode = "live"
+    _, old = life.installed(root, mode, docker)
+    name = "aegisbridge-live-web:latest"
+    old_id = old["images"][name]
+    life.execute(root, mode, "stop", docker)
+    with tempfile.TemporaryDirectory() as temp:
+        folder = Path(temp)
+        # A deterministic label-only change creates a new disposable image without
+        # a build network, package downloads, app code changes or user data.
+        container = docker.run("create", "--network", "none", old_id).strip()
+        try:
+            docker.run("commit", "--change", 'LABEL aegisbridge.ci-upgrade="fixture"', container, name)
+            new_id = docker.images()[name]
+            assert new_id != old_id
+            docker.run("image", "save", "--output", str(folder / bundle.ARCHIVE), name)
+        finally:
+            docker.run("image", "tag", old_id, name)
+            docker.run("container", "rm", container)
+        archive = folder / bundle.ARCHIVE
+        manifest = dict(format=1, platform=old["platform"], configuration=old["configuration"],
+                        images={**old["images"], name: new_id},
+                        archive_sha512=bundle.sha512(archive), archive_bytes=archive.stat().st_size)
+        (folder / bundle.MANIFEST).write_text(json.dumps(manifest))
+        upgrade.update(root, folder, bundle.sha512(folder / bundle.MANIFEST), docker)
+    record = upgrade.journal(root)
+    assert record["generation"]["live"] != record["original"]["live"]
+    life.execute(root, mode, "start", docker)
+    client = pw.request.new_context(base_url=wizard.URLS[mode])
+    try:
+        assert client.post("/api/v1/auth/login", data={"email": email, "password": password}).status == 200
+    finally:
+        client.dispose()
+    life.execute(root, mode, "stop", docker)
+    upgrade.rollback(root, docker)
+    assert wizard.volume_names(root, mode) == record["original"]["live"]
+    assert docker.images()[name] == old_id
+    life.execute(root, mode, "start", docker)
+    client = pw.request.new_context(base_url=wizard.URLS[mode])
+    try:
+        assert client.post("/api/v1/auth/login", data={"email": email, "password": password}).status == 200
+    finally:
+        client.dispose()
+    upgrade.finish(root, docker)
+    # Only the exact disposable fixture copies created above are removed.
+    for volume in record["generation"]["live"].values():
+        docker.run("volume", "rm", volume)
+    print("PASS real offline image update, cloned data and previous generation rollback")
 
 
 def main():
@@ -106,6 +157,7 @@ def main():
                         client.dispose()
                     print("PASS wizard " + mode + " startup and authentication")
                     if mode == "live":
+                        real_update_rollback(root, docker, pw, email, password)
                         key = Path(result["recovery"]).read_text().strip()
                         password = secrets.token_hex(32)
                         life.execute(root, mode, "reset", docker,
@@ -146,3 +198,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

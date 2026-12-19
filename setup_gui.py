@@ -11,7 +11,7 @@ import webbrowser
 
 from deploy.local import install_wizard as wizard
 from deploy.local import offline_bundle as bundle
-from deploy.local import prerequisites, release_media, runtime_setup, workspace_lifecycle as lifecycle
+from deploy.local import prerequisites, release_media, runtime_setup, workspace_lifecycle as lifecycle, workspace_upgrade
 
 
 def find_docker():
@@ -120,6 +120,13 @@ class App:
         monitor = ttk.Button(frame, text="Set up monitoring (Linux)", command=self.setup_monitoring)
         monitor.grid(row=16, column=0, columnspan=3, sticky="w", pady=(8, 0))
         self.controls.append(monitor)
+        updates = ttk.Frame(frame)
+        updates.grid(row=17, column=0, columnspan=3, sticky="ew", pady=(8, 0))
+        for action, title in (("update", "Stage offline update"), ("rollback", "Roll back update"),
+                              ("finish_update", "Finish update")):
+            button = ttk.Button(updates, text=title, command=lambda a=action: self.maintain(a))
+            button.pack(side="left", padx=(0, 8))
+            self.controls.append(button)
         self.mode_changed()
         self.root.after(100, self.poll)
 
@@ -219,11 +226,34 @@ class App:
             return
         mode = self.mode.get()
         credentials = None
-        restore_folder = restore_digest = None
+        restore_folder = restore_digest = update_folder = update_digest = None
         try:
             executable = find_docker()
         except wizard.SetupError as error:
             self.status.set(str(error))
+            return
+        if action == "update":
+            if self.release:
+                update_folder = self.release[0] / "application"
+                update_digest = self.release[1]["components"]["application"]
+            else:
+                update_folder = filedialog.askdirectory(parent=self.root, mustexist=True, title="Verified update image bundle")
+                if not update_folder:
+                    return
+                update_digest = simpledialog.askstring("Update verification", "Enter the independently trusted manifest SHA-512:", parent=self.root)
+                if not update_digest:
+                    return
+            if not messagebox.askyesno("Stage local update",
+                    "Stop both workspaces first. This will copy data to new local volumes and retain previous images and original volumes. The update requires disk space for full data copies and images. Proceed?",
+                    parent=self.root):
+                return
+        if action == "rollback" and not messagebox.askyesno("Roll back local update",
+                "Stop both workspaces first. Select the previous image and data generation? Changes since the update remain in the newer volumes, not in the restored workspace.",
+                parent=self.root):
+            return
+        if action == "finish_update" and not messagebox.askyesno("Finish verified update",
+                "Archive the rollback point after verifying every installed workspace? Previous volumes and images remain; the quick rollback action will no longer select them.",
+                parent=self.root):
             return
         if action == "restore":
             restore_folder = filedialog.askdirectory(parent=self.root, mustexist=True, title="Select private backup folder")
@@ -261,6 +291,12 @@ class App:
                 docker = bundle.LocalDocker(executable=executable)
                 if action == "restore":
                     result = lifecycle.restore(wizard.default_state(), Path(restore_folder), restore_digest.strip(), docker)
+                elif action == "update":
+                    result = workspace_upgrade.update(wizard.default_state(), Path(update_folder), update_digest.strip(), docker)
+                elif action == "rollback":
+                    result = workspace_upgrade.rollback(wizard.default_state(), docker)
+                elif action == "finish_update":
+                    result = workspace_upgrade.finish(wizard.default_state(), docker)
                 else:
                     result = lifecycle.execute(wizard.default_state(), mode, action, docker, credentials)
                 self.events.put(("maintenance", result))

@@ -154,19 +154,24 @@ def read_manifest(bundle, trusted_sha512, *, images=None, configuration=None):
     return manifest
 
 
-def import_bundle(bundle, trusted_sha512, docker, *, images=None, configuration=None):
+def import_bundle(bundle, trusted_sha512, docker, *, images=None, configuration=None, replace=None):
     """Verify before load, refuse conflicting tags, and recheck exact image identities.
 
     Copy into private staging before hashing so a removable source cannot swap the
-    archive between verification and load. No existing image upgrades are attempted.
+    archive between verification and load. Only an explicit, verified old-ID map
+    from the upgrade transaction permits replacing application tags.
     """
     manifest = read_manifest(bundle, trusted_sha512, images=images, configuration=configuration)
     if docker.platform() != manifest["platform"]:
         raise ValueError("Bundle does not match the local Docker engine platform.")
     expected = manifest["images"]
     existing = docker.images()
-    if any(name in existing and existing[name] != identity for name, identity in expected.items()):
+    conflicts = {name: existing[name] for name, identity in expected.items()
+                 if name in existing and existing[name] != identity}
+    if conflicts and (replace != conflicts or any(not name.startswith("aegisbridge-") for name in conflicts)):
         raise ValueError("Existing image tags differ; no overwrite or upgrade attempted.")
+    if replace and replace != conflicts:
+        raise ValueError("Verified upgrade baseline changed before import.")
     source = bundle / ARCHIVE
     if source.is_symlink() or not source.is_file() or source.stat().st_size != manifest["archive_bytes"]:
         raise ValueError("Missing or incomplete image archive.")
@@ -211,3 +216,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

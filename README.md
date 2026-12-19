@@ -43,7 +43,7 @@ pulling or building, and checks service health before offering the local URL.
 It refuses an existing source-launcher workspace; do not use it to migrate your
 existing lab. Private configuration and recovery files remain in
 `~/.aegisbridge/desktop-install`. Back up the recovery file offline. Graphical password recovery and data-preserving service controls are available.
-The preview does not automatically migrate existing installations. Signed production delivery, transactional upgrades/rollback and real-device acceptance remain pending.
+The preview does not automatically migrate existing installations. Signed production delivery, configuration/dependency migrations and real-device acceptance remain pending.
 Windows file protection uses the user's existing home directory ACLs.
 
 ### Versioned offline release media (preview)
@@ -89,8 +89,8 @@ runtime installation verifies its staged bytes again. **Install Docker** and
 
 This is an assembly and guided-install preview, not a signed production
 distribution. Complete vendor dependencies (including virtualization and OS
-dependencies), licensing, offline feed data, physical installation, upgrade and
-rollback acceptance still require independent validation. No release archive is
+dependencies), licensing, offline feed data, physical installation and actual cross-platform upgrade/rollback
+acceptance still require independent validation. No release archive is
 automatically published or downloaded.
 
 ### Local Docker prerequisite installer
@@ -125,6 +125,36 @@ The restore refuses existing application resources, verifies file hashes and
 rejects unsafe tar entries before creating volumes. It does not restore Wazuh
 data or perform a schema upgrade; failed partial restores require explicit
 local intervention. Do not use the wizard to modify an existing source-based lab.
+
+### Cold offline application updates and rollback (preview)
+
+For a wizard-managed installation, select trusted media containing new app
+images for the **same platform and Compose configuration**. Stop both Live
+and Demo (if installed). Run **Stage offline update** with the trusted image
+manifest digest, then **Start** each workspace and verify sign-in, data and
+services. Use **Finish update** only after verifying all affected workspaces.
+
+The updater refuses existing non-wizard resources, running workspaces, changes
+to shared PostgreSQL/Valkey/SeaweedFS image identities and configuration changes.
+It creates a persistent recovery journal, retains old application images under
+local rollback aliases and clones each database/object volume through a
+read-only source mount before importing new images. Database migrations run
+only on the new generation. There is no volume deletion or network access.
+
+To undo an update, stop both workspaces and choose **Roll back update**. This
+selects the old images and original data volumes. Changes made after the update
+remain in the newer volumes; they are not merged back into the old database.
+An interrupted update refuses normal workspace startup until rollback succeeds.
+After rollback, start and verify each workspace, then finish the operation.
+The wizard retains previous generations and update history; it does not prune
+or automatically reclaim disk space. Save independently verified cold backups
+and recovery keys separately.
+
+This is a same-configuration update preview, not a general database/dependency
+migration engine. Wazuh data remains independently owned by its managed stack;
+combined Wazuh backup/restore is still pending. Old setup executables are
+blocked by the new persistent advisory lock; an interrupted legacy setup lock
+is deliberately not auto-removed.
 
 ### Offline managed Wazuh preview (Linux host)
 

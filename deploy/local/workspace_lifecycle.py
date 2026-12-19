@@ -105,7 +105,7 @@ def backup(root, mode, docker, run, manifest):
                 raise wizard.SetupError("Refusing linked recovery file.")
             start.private_write(out / file.name, file.read_text("ascii"))
     for suffix in ("db", "objects"):
-        volume = "aegisbridge-" + mode + "_" + suffix
+        volume = wizard.volume_names(root, mode)[suffix]
         details = json.loads(docker.run("volume", "inspect", volume))[0]
         if (details.get("Name") != volume or details.get("Driver") != "local"
                 or details.get("Options") or (details.get("Labels") or {}).get("com.docker.compose.project") != "aegisbridge-" + mode):
@@ -167,6 +167,8 @@ def restore(root, folder, digest, docker):
         raise wizard.SetupError("Live backup is missing recovery files.")
     docker.verify_images(manifest["images"], manifest["platform"])
     with wizard.locked_state(root):
+        from deploy.local import workspace_upgrade
+        workspace_upgrade.require_idle(root)
         path = root / (".env.aegis-" + mode + ".local")
         if path.exists() or wizard.linked(path):
             raise wizard.SetupError("Restore requires an unused workspace. Existing data will not be overwritten.")
@@ -241,6 +243,8 @@ def setup_monitoring(root, folder, digest, docker):
     if not root.is_dir() or wizard.linked(root):
         raise wizard.SetupError("Install a Live workspace first.")
     with wizard.locked_state(root):
+        from deploy.local import workspace_upgrade
+        workspace_upgrade.require_idle(root)
         run, _ = installed(root, "live", docker)
         path = root / ".env.aegis-live.local"
         home = root / "wazuh"
@@ -283,6 +287,8 @@ def execute(root, mode, action, docker=None, credentials=None):
     if action not in {"start", "stop", "status", "uninstall", "reset", "backup"}:
         raise wizard.SetupError("Unknown workspace action.")
     with wizard.locked_state(root):
+        from deploy.local import workspace_upgrade
+        workspace_upgrade.require_idle(root)
         run, manifest = installed(root, mode, docker, action in {"start", "reset", "backup"})
         if action == "status":
             running = run(["ps", "--status", "running", "--services"]).stdout.splitlines()
@@ -319,3 +325,4 @@ def execute(root, mode, action, docker=None, credentials=None):
         except SystemExit:
             raise wizard.SetupError("Workspace verification failed; no volumes removed.") from None
         return {"message": "Workspace ready.", "url": wizard.URLS[mode]}
+
