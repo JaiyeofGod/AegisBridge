@@ -16,7 +16,7 @@ class LifecycleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp) / "managed"
             with patch.object(wazuh, "check_local_docker"), patch.object(wazuh, "validated_home", return_value=home), \
-                 patch.object(enrollment, "manager_call", side_effect=[self.row, self.root_row + "\n" + self.row, "removed", "No agents available", self.root_row]) as call:
+                 patch.object(enrollment, "manager_call", side_effect=[self.row, self.root_row + "\n" + self.row, "removed", "** No agent available. You need to add one first.", self.root_row]) as call:
                 with self.assertRaises(ValueError):
                     enrollment.revoke("fresh", "001", "lost", False)
                 call.assert_not_called()

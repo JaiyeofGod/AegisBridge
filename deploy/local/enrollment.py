@@ -248,7 +248,7 @@ def revoke(name, agent_id, reason, approved):
             managed = manager_call(stack, "/var/ossec/bin/manage_agents", "-l")
             observed = manager_call(stack, "/var/ossec/bin/agent_control", "-l")
             manager_visible = any((m := ROW.fullmatch(line)) and m[1] == "000" for line in observed.splitlines())
-            list_valid = "Available agents" in managed or "No agents available" in managed or any(ROW.fullmatch(line) for line in managed.splitlines())
+            list_valid = "Available agents" in managed or "** No agent available. You need to add one first." in managed or any(ROW.fullmatch(line) for line in managed.splitlines())
             if (manager_visible and list_valid and not exact_manager_identity(managed, name, agent_id)
                     and not exact_manager_identity(observed, name, agent_id)):
                 record["state"] = "revoked"
