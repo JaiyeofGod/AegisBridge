@@ -274,6 +274,39 @@ This requires explicit administrator approval, refuses existing agent identities
 
 Manager API credential hardening and broader telemetry validation remain separate steps. Do not open enrollment ports or install a monitoring agent on someone else's endpoint. See the [dedicated lab runbook](docs/lab/LENOVO_WAZUH_SETUP.md) for the version-pinned manual checkpoint.
 
+## Offline endpoint media (preview)
+
+Monitored endpoints do not need Docker, a source checkout, or an Internet connection. On a trusted preparation machine, build the matching native helper (on Linux/macOS, `python -m PyInstaller --onefile --name AegisBridgeAgent --paths . deploy/local/agent.py`; on Windows use `deploy/local/windows-agent.ps1`). Native helper builds are also checked by the packaging workflow; an explicitly dispatched preview build can be downloaded as a workflow artifact. No production signing or vendor redistribution is implied. Obtain the official pinned native Wazuh agent package for the target and its authenticated vendor SHA-512 separately. Obtain the independently authenticated helper SHA-512 from the trusted build/release preparer. Do not compute a trust digest from untrusted media.
+
+On the preparer, assemble a new directory containing just the helper, native package and a catalog:
+
+```bash
+python3 -m deploy.local.endpoint_media assemble endpoint-kit --target linux/amd64 --helper dist/AegisBridgeAgent --helper-sha512 TRUSTED_HELPER_SHA512 --package /trusted/path/wazuh-agent_4.14.9-1_amd64.deb --package-sha512 VENDOR_SHA512
+python3 -m deploy.local.endpoint_media verify endpoint-kit --target linux/amd64 --sha512 TRUSTED_CATALOG_SHA512
+```
+
+Targets: `windows/amd64`, `macos/amd64`, `macos/arm64`, `linux/amd64`, `linux/arm64`. The media catalog binds filenames, target and digests. No private key or workspace file belongs in this directory. Transfer the kit locally and separately transfer the enrollment key using the private procedure below. Convey the trusted catalog/helper/package digests through an independent authenticated channel.
+
+Before running the helper, check its SHA-512 against the independently trusted helper digest using `sha512sum` (Linux), `shasum -a 512` (macOS), or `Get-FileHash -Algorithm SHA512 -LiteralPath .\windows-agent.ps1` (Windows). Do not execute a mismatched helper. From the verified kit directory, on Linux/macOS, run the native helper (set executable permission if needed):
+
+```bash
+sudo ./AegisBridgeAgent setup --package ./PINNED_PACKAGE --sha512 VENDOR_SHA512 --key-file /private/path/endpoint.key --manager-ip MANAGER_LAB_IPV4 --apply
+```
+
+On Windows, use elevated PowerShell from the verified kit directory:
+
+```powershell
+.\windows-agent.ps1 -Package .\wazuh-agent-4.14.9-1.msi -Sha512 VENDOR_SHA512 -KeyFile (Read-Host "Private key file path") -ManagerIp MANAGER_LAB_IPV4 -Apply
+```
+
+Use your real isolated manager address and actual verified native package filename. The native helper stages and verifies the package again, refuses existing identities, requires explicit elevation and validates the private key and local route. No download argument is used. On the managed server, confirm the registered name and ID printed during registration:
+
+```bash
+python3 -m deploy.local.wazuh wait-agent --name my-device --agent-id 001 --wait-seconds 120
+```
+
+This is read-only and returns nonzero if the exact registered identity is not Active within the wait period. A running local service alone does not imply connectivity. Retry monitoring without creating another agent. A failed or interrupted install may require manual local inspection; do not erase an existing key. Physical offline enrollment and supported distribution dependencies remain acceptance gates.
+
 ## Isolated multi-VM enrollment (preview)
 
 Use a separate VirtualBox **Internal Network** adapter on each authorized VM, with unique static private IPv4 addresses on the same subnet and no gateway or default route on that adapter. Do not use a bridged, public, corporate, or NAT adapter for this listener. The CLI checks the adapter and direct subnet but cannot prove the hypervisor's isolation: you must verify it. Keep the existing NAT adapter for software updates if needed. Example addresses below are illustrative, not your actual addresses.
@@ -329,7 +362,7 @@ python3 start.py --mode live
 python3 start.py check-wazuh --mode live
 ```
 
-This preserves credentials, volumes and existing agents. Every five minutes the worker reads the newest Wazuh dashboard monitoring snapshot per agent (within 30 minutes) and vulnerability CVEs via the existing indexer reader. The dashboard must be running and successfully publishing monitoring data; the vulnerability scanner must have populated its index. No manager API credential, Docker socket, new listener or external CVE query is added. An empty or missing monitoring index cannot establish a fresh agent status; existing inventory is retained. Missing vulnerability rows never close findings. Polls are capped at 1,000 unique agents and 1,000 distinct endpoint/CVE pairs per poll; the vulnerability scan resumes with a persisted continuation key. Partial results are marked partial. For unavailable sources inspect the local Wazuh services; do not delete volumes.
+This preserves credentials, volumes and existing agents. Every five minutes the worker reads the newest Wazuh dashboard monitoring snapshot per agent (within 30 minutes) and vulnerability CVEs via the existing indexer reader. The dashboard must be running and successfully publishing monitoring data; the vulnerability scanner must have populated its index. No manager API credential, Docker socket, new listener or external CVE query is added. An empty or missing monitoring index cannot establish a fresh agent status; existing inventory is retained. Missing vulnerability rows never close findings. Agent inventory scans are bounded at 10,000 visible identities and fail safely if incomplete; vulnerability scans process up to 1,000 distinct endpoint/CVE pairs per poll and resume with a persisted continuation key. Partial results are marked partial. For unavailable sources inspect the local Wazuh services; do not delete volumes.
 
 ## Optional local Wazuh monitoring
 
@@ -341,7 +374,7 @@ Use an existing self-hosted Wazuh deployment and enroll devices with its manager
 4. For vulnerability sync, set `LIVE_FINDINGS=true` and allow the reader to read `wazuh-states-vulnerabilities*`. If needed, put your public CA certificate bundle in `deploy/local/certs/wazuh.pem`. Never put private keys there. Hostnames must match certificates.
 5. Start Live again. Run `python3 start.py check-wazuh --mode live` to check read access to the configured Wazuh sources from the running worker. This does not enroll devices, import data or display credentials. An empty index can pass; confirm actual telemetry separately. Check the connection status in Assets or Vulnerability management after five minutes. Agent states reflect the last poll. Check freshness before relying on them.
 
-Each five-minute poll handles up to 500 recent alerts, the first 1,000 agents and a batch of up to 1,000 distinct endpoint/CVE pairs. Larger agent inventories still need pagination. Vulnerability scans resume until the end, then start a new scan; index changes during a scan may only appear on the following cycle. This is a local preview.
+Each five-minute poll handles up to 500 recent alerts, bounded paginated inventory of up to 10,000 visible agents, and a batch of up to 1,000 distinct endpoint/CVE pairs. Incomplete inventory scans retain prior state. Vulnerability scans resume until the end, then start a new scan; index changes during a scan may only appear on the following cycle. This is a local preview.
 
 ## Optional public CVE updates
 
