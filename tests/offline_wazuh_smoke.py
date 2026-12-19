@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from deploy.local import offline_wazuh as offline, offline_bundle as bundle, wazuh, enrollment
+from deploy.local import offline_wazuh as offline, offline_bundle as bundle, wazuh, enrollment, wazuh_backup
 
 
 def main():
@@ -56,6 +56,41 @@ def main():
                 config = json.loads(offline.command(docker, home, "config", "--format", "json"))
                 assert config["networks"]["default"]["internal"] is True
                 print("PASS offline Wazuh certificates, isolated startup and local disposable registration")
+                old_id = enrollment.decode_key(key.read_text().strip())[0]
+                enrollment.revoke("offline-ci", old_id, "lost", True)
+                next_key = enrollment.replace_agent("offline-ci", old_id, "offline-ci-replacement", True)
+                next_id = enrollment.decode_key(next_key.read_text().strip())[0]
+                assert next_id != old_id
+                assert enrollment.lifecycle_records(home)[0]["state"] == "revoked"
+                print("PASS actual disposable manager revocation, lost-device journal and distinct replacement")
+                offline.command(docker, home, "stop")
+                backup_dir = root / "backup"
+                digest_backup = wazuh_backup.backup(backup_dir, docker)
+                wazuh_backup.verify(backup_dir, digest_backup)
+                # Destructive reset is strictly contained in the disposable CI guard above.
+                offline.command(docker, home, "down", "--volumes", "--remove-orphans")
+                # Private certificate files may belong to service UIDs; move the original
+                # directory intact rather than deleting individual files.
+                home.rename(root / "old-config")
+                (root / "enrollment").rename(root / "old-enrollment")
+                wazuh_backup.restore(backup_dir, digest_backup, docker)
+                assert enrollment.lifecycle_records(home)[0]["state"] == "revoked"
+                offline.start(docker)
+                deadline = time.monotonic() + 420
+                while time.monotonic() < deadline:
+                    try:
+                        wazuh.check_enrollment_daemon(home)
+                        output = enrollment.manager_call(home, "/var/ossec/bin/manage_agents", "-l")
+                        if enrollment.exact_manager_identity(output, "offline-ci-replacement", next_id):
+                            assert not enrollment.exact_manager_identity(output, "offline-ci", old_id)
+                            break
+                    except (ValueError, subprocess.SubprocessError):
+                        pass
+                    time.sleep(5)
+                else:
+                    raise RuntimeError("Restored Wazuh identity did not become ready.")
+                print("PASS cold managed Wazuh backup and fresh-target restore retained replacement and revocation")
+
             finally:
                 if home.is_dir():
                     offline.command(docker, home, "down", "--volumes", "--remove-orphans")

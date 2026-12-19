@@ -596,9 +596,11 @@ def repair_certificates():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["preflight", "prepare", "repair-certificates", "enable-local-enrollment", "start", "status", "stop", "connect", "agents", "enroll", "register", "wait-agent", "enable-sync", "enable-lab-network", "disable-lab-network"])
+    parser.add_argument("action", choices=["preflight", "prepare", "repair-certificates", "enable-local-enrollment", "start", "status", "stop", "connect", "agents", "enroll", "register", "revoke-agent", "replace-agent", "wait-agent", "enable-sync", "enable-lab-network", "disable-lab-network"])
     parser.add_argument("--name")
     parser.add_argument("--agent-id")
+    parser.add_argument("--new-name")
+    parser.add_argument("--reason", choices=("lost", "retired", "replacement"))
     parser.add_argument("--wait-seconds", type=int, default=120)
     parser.add_argument("--bind-ip")
     parser.add_argument("--agent-ip")
@@ -630,6 +632,15 @@ def main():
                     raise ValueError("Supply the isolated lab adapter IPv4 with --bind-ip.")
                 set_binding(args.bind_ip if args.action == "enable-lab-network" else None,
                             args.apply, args.isolated_lab)
+            except ValueError as error:
+                sys.exit(str(error))
+        elif args.action in ("revoke-agent", "replace-agent"):
+            from deploy.local.enrollment import revoke, replace_agent
+            try:
+                if args.action == "revoke-agent":
+                    revoke(args.name, args.agent_id, args.reason, args.apply)
+                else:
+                    replace_agent(args.name, args.agent_id, args.new_name, args.apply, agent_ip=args.agent_ip)
             except ValueError as error:
                 sys.exit(str(error))
         elif args.action == "wait-agent":

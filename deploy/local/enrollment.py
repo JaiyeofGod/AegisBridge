@@ -2,6 +2,9 @@
 import base64
 import binascii
 import os
+import json
+from contextlib import contextmanager
+from datetime import UTC, datetime
 import re
 import subprocess
 import time
@@ -36,9 +39,9 @@ def decode_key(token):
     return tuple(fields)
 
 
-def manager_call(stack, *args):
+def manager_call(stack, *args, **kwargs):
     return wazuh.compose(stack, "exec", "-T", "wazuh.manager", *args,
-                         capture_output=True, timeout=30).stdout
+                         capture_output=True, timeout=30, **kwargs).stdout
 
 
 def listed(output, name):
@@ -47,12 +50,22 @@ def listed(output, name):
 
 
 def register(name, approved, *, agent_ip=None):
+    if not approved:
+        raise ValueError("Use --apply only for a device you own or administer.")
+    wazuh.check_local_docker()
+    stack = wazuh.validated_home()
+    with lifecycle_lock(stack):
+        return _register(name, approved, agent_ip=agent_ip, stack=stack)
+
+
+def _register(name, approved, *, agent_ip=None, stack):
     """Create a new identity; never replace or export an existing agent."""
     if not approved:
         raise ValueError("Use --apply only for a device you own or administer.")
     name = validate_name(name)
-    wazuh.check_local_docker()
-    stack = wazuh.validated_home()
+    ledger = lifecycle_records(stack)
+    if any(entry["name"].casefold() == name.casefold() for entry in ledger):
+        raise ValueError("This retired name cannot be reused; select a fresh identity.")
     wazuh.check_enrollment_daemon(stack)
     source = str(lab_network.private_ip(agent_ip)) if agent_ip else "any"
     if agent_ip:
@@ -82,6 +95,8 @@ def register(name, approved, *, agent_ip=None):
             else:
                 raise ValueError("Registration was not confirmed; inspect agents before retrying.")
             agent_id = matches[0][0]
+            if any(entry["agent_id"] == agent_id for entry in ledger):
+                raise ValueError("Manager reused a retired agent ID; no key exported. Inspect the manager.")
             output = manager_call(stack, "/var/ossec/bin/manage_agents", "-e", agent_id)
             candidates = []
             for line in output.splitlines():
@@ -143,3 +158,115 @@ def wait_active(name, agent_id, seconds=120):
             print(f"NOT READY {name} (ID {agent_id}): {state}. Check local service and isolated TCP 1514 routing; retry without re-enrolling.")
             return False
         time.sleep(min(5, remaining))
+
+
+@contextmanager
+def lifecycle_lock(stack):
+    import fcntl
+    directory = stack.parent / "enrollment"
+    wazuh.private_directory(directory)
+    fd = os.open(directory / ".lifecycle.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+    except BlockingIOError:
+        raise ValueError("Another local enrollment lifecycle operation is running.") from None
+    finally:
+        os.close(fd)
+
+
+def lifecycle_records(stack):
+    """Private, key-free lifecycle audit journal; incomplete operations block reuse."""
+    directory = stack.parent / "enrollment"
+    if directory.is_symlink():
+        raise ValueError("Unexpected lifecycle directory.")
+    records = []
+    for path in directory.glob("retired-*.json"):
+        if path.is_symlink() or not path.is_file() or path.stat().st_mode & 0o077 or path.stat().st_size > 4096:
+            raise ValueError("Invalid local lifecycle record.")
+        record = json.loads(path.read_text())
+        if (not isinstance(record, dict) or set(record) != {"name", "agent_id", "reason", "state", "recorded_at"}
+                or not NAME.fullmatch(record["name"]) or not re.fullmatch(r"\d{3,8}", record["agent_id"])
+                or int(record["agent_id"]) == 0 or record["reason"] not in {"lost", "retired", "replacement"}
+                or record["state"] not in {"pending", "revoked"} or path.name != "retired-" + record["agent_id"] + ".json"):
+            raise ValueError("Invalid local lifecycle record.")
+        records.append(record)
+    return records
+
+
+def write_lifecycle(path, value, *, initial=False):
+    import tempfile
+    fd, temporary = tempfile.mkstemp(prefix=".retirement-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w") as output:
+            json.dump(value, output, sort_keys=True)
+            output.write("\n")
+            output.flush()
+            os.fsync(output.fileno())
+        if initial:
+            os.link(temporary, path)  # exclusive publication, no overwrite
+        else:
+            os.replace(temporary, path)
+        directory_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
+def exact_manager_identity(output, name, agent_id):
+    matches = [(m[1], m[2]) for line in output.splitlines() if (m := ROW.fullmatch(line))
+               and (m[1] == agent_id or m[2].casefold() == name.casefold())]
+    if matches and matches != [(agent_id, name)]:
+        raise ValueError("Manager identity is ambiguous or changed; no removal attempted.")
+    return bool(matches)
+
+
+def revoke(name, agent_id, reason, approved):
+    """Revoke only one explicitly approved local manager identity, never endpoint data."""
+    name = validate_name(name)
+    if not approved or not re.fullmatch(r"\d{3,8}", agent_id or "") or int(agent_id) == 0 or reason not in {"lost", "retired", "replacement"}:
+        raise ValueError("Revocation requires explicit approval, the exact non-manager ID, and a lifecycle reason.")
+    wazuh.check_local_docker()
+    stack = wazuh.validated_home()
+    with lifecycle_lock(stack):
+        if any(x["agent_id"] == agent_id or x["name"] == name for x in lifecycle_records(stack)):
+            raise ValueError("A lifecycle record already exists; inspect it and the manager before taking further action.")
+        before = manager_call(stack, "/var/ossec/bin/manage_agents", "-l")
+        observed = manager_call(stack, "/var/ossec/bin/agent_control", "-l")
+        if not exact_manager_identity(before, name, agent_id) or not exact_manager_identity(observed, name, agent_id):
+            raise ValueError("The exact registered identity could not be confirmed.")
+        path = stack.parent / "enrollment" / ("retired-" + agent_id + ".json")
+        record = dict(name=name, agent_id=agent_id, reason=reason, state="pending", recorded_at=datetime.now(UTC).isoformat())
+        write_lifecycle(path, record, initial=True)
+        # Never pass the key, or log the vendor output. The operator specifically
+        # approved this exact identity. A failed/incomplete operation remains pending.
+        manager_call(stack, "/var/ossec/bin/manage_agents", "-r", agent_id, input="y\n")
+        for _ in range(15):
+            managed = manager_call(stack, "/var/ossec/bin/manage_agents", "-l")
+            observed = manager_call(stack, "/var/ossec/bin/agent_control", "-l")
+            manager_visible = any((m := ROW.fullmatch(line)) and m[1] == "000" for line in observed.splitlines())
+            list_valid = "Available agents" in managed or "No agents available" in managed or any(ROW.fullmatch(line) for line in managed.splitlines())
+            if (manager_visible and list_valid and not exact_manager_identity(managed, name, agent_id)
+                    and not exact_manager_identity(observed, name, agent_id)):
+                record["state"] = "revoked"
+                write_lifecycle(path, record)
+                print(f"Revoked {name} (ID {agent_id}). Historical inventory and alerts are retained. Do not reuse the old key.")
+                return
+            time.sleep(2)
+        raise ValueError("Revocation was not confirmed. Pending record retained; inspect manager before retry.")
+
+
+def replace_agent(name, agent_id, new_name, approved, *, agent_ip=None):
+    """Enroll a distinct replacement only after confirmed revocation of its predecessor."""
+    name, new_name = validate_name(name), validate_name(new_name)
+    if not approved or name == new_name:
+        raise ValueError("Explicit approval and a distinct new device name are required.")
+    wazuh.check_local_docker()
+    stack = wazuh.validated_home()
+    with lifecycle_lock(stack):
+        if not any(r["name"] == name and r["agent_id"] == agent_id and r["state"] == "revoked" for r in lifecycle_records(stack)):
+            raise ValueError("Confirm revocation of the previous identity first.")
+        return _register(new_name, True, agent_ip=agent_ip, stack=stack)

@@ -413,3 +413,13 @@ Live Asset Inventory displays the last observed agent status separately from the
 
 Live Asset Inventory now shows each monitoring source’s latest result, last successful poll and (for vulnerability sync) last scan completion. Polls overdue by 12 minutes are distinguished from device status. The selected asset shows up to 100 reported health changes (including the first observation following a gap over 30 minutes); no synthetic outage events are inferred. History starts on upgrade, and repeated or out-of-order observations are not recorded. The Add device guide offers copy buttons and prompts for a private file path in the endpoint terminal, never for key content in the browser.
 
+
+
+### Managed Wazuh lifecycle and recovery (development preview)
+
+On the Linux managed server, use `python3 -m deploy.local.wazuh revoke-agent --help` and `replace-agent --help` for a lost or retired endpoint. Supply its exact name and ID, a reason, and explicit `--apply`. Revocation invalidates its manager identity; replacement requires a distinct name and ID and a new private key. Historical AegisBridge records are retained. Do not reuse keys or publish them.
+
+For same-version cold Wazuh recovery, stop Live and managed Wazuh and keep them stopped. Run `python3 -m deploy.local.wazuh_backup backup /private/backup-directory --apply`. Keep the printed catalog SHA-512 separately and use encrypted offline storage: the archive contains sensitive configuration, keys and telemetry. `verify DIRECTORY --sha512 DIGEST` checks the backup; `restore DIRECTORY --sha512 DIGEST --apply` requires a fresh target with the exact cached images and leaves services stopped. This is separate from the application workspace backup. Never restore over a working installation.
+
+Live alert synchronization now resumes bounded oldest-first windows from durable PostgreSQL checkpoints; failed fetches and interrupted writes do not advance them. Overlap helps catch delayed events; this is not an immutable index snapshot, and retention or late events outside the overlap can still cause gaps. A partial scan is not a complete inventory.
+
