@@ -9,7 +9,7 @@ import re
 import ssl
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -91,6 +91,46 @@ class HttpxWazuhClient:
         payload = self._post(url, body, username, password)
         return _page(payload)
 
+    def search_window(self, *, since: datetime, until: datetime, limit: int,
+                      after: tuple[int, str] | None = None) -> RawAlertPage:
+        """A fixed, oldest-first window with an explicit stable continuation."""
+        from app.integrations.wazuh.alerts import normalize_hit
+        if not 1 <= limit <= 1000 or since.tzinfo is None or until.tzinfo is None or since > until:
+            raise WazuhError("malformed_response")
+        username = (self._settings.wazuh_username or "").strip()
+        password = self._settings.wazuh_password or ""
+        if not username or not password:
+            raise WazuhError("not_configured")
+        body = {
+            "size": limit,
+            "sort": [{"timestamp": "asc"}, {"id": "asc"}],
+            "query": {"range": {"timestamp": {"gte": since.isoformat(timespec="milliseconds"),
+                                                "lte": until.isoformat(timespec="milliseconds")}}},
+            "_source": {"includes": _SOURCE_FIELDS},
+        }
+        if after is not None:
+            body["search_after"] = list(after)
+        payload = self._post(search_url(self._settings), body, username, password)
+        if payload.get("timed_out") or payload.get("_shards", {}).get("failed", 0):
+            raise WazuhError("malformed_response")
+        page = _page(payload)
+        if page.omitted or len(page.hits) > limit:
+            raise WazuhError("malformed_response")
+        previous = after
+        lower, upper = _epoch_ms(since), _epoch_ms(until)
+        for hit in page.hits:
+            position = hit.get("sort")
+            if (not isinstance(position, list) or len(position) != 2 or type(position[0]) is not int
+                    or not isinstance(position[1], str) or not 1 <= len(position[1]) <= 64
+                    or not lower <= position[0] <= upper):
+                raise WazuhError("malformed_response")
+            key = (position[0], position[1])
+            alert = normalize_hit(hit)
+            if (previous is not None and key <= previous) or alert is None or alert.source_alert_id != key[1] or _epoch_ms(alert.observed_at) != key[0]:
+                raise WazuhError("malformed_response")
+            previous = key
+        return page
+
     def _post(
         self,
         url: str,
@@ -135,6 +175,10 @@ def search_url(settings: Settings) -> str:
     if _INDEX.fullmatch(index) is None or ".." in index:
         raise WazuhError("not_configured")
     return f"{raw.rstrip('/')}/{index}/_search"
+
+
+def _epoch_ms(value: datetime) -> int:
+    return (value - datetime(1970, 1, 1, tzinfo=UTC)) // timedelta(milliseconds=1)
 
 
 def _indexer_time(moment: datetime) -> str:

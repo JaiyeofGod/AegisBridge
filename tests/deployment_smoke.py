@@ -595,6 +595,11 @@ print("PASS hardened Live startup guards")
             no_gpu_scene_test(pw, broken_scene=True)
         with step("Chromium sign-in, dashboard, findings and navigation"):
             browser_test(pw, new)
+        with step("Durable alert backlog and outage recovery"):
+            live.run(
+                ["exec", "-T", "api", "/app/apps/api/.venv/bin/python", "-"],
+                input=(ROOT / "tests/wazuh_alert_window_smoke.py").read_text(),
+            )
         with step("Live login throttling"):
             client = pw.request.new_context(base_url=BASE)
             try:

@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, TimestampMixin, UUIDMixin
@@ -92,3 +92,16 @@ class LocalFindingCheckpoint(Base):
     source_key: Mapped[str] = mapped_column(String(64), nullable=False)
     after_host: Mapped[str | None] = mapped_column(String(120))
     after_cve: Mapped[str | None] = mapped_column(String(32))
+
+
+class LocalAlertCheckpoint(Base):
+    """Durable local alert window and exact search-after position; private metadata."""
+
+    __tablename__ = "local_alert_checkpoints"
+
+    organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), primary_key=True)
+    source_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    window_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    window_end: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    after_ms: Mapped[int | None] = mapped_column(BigInteger)
+    after_id: Mapped[str | None] = mapped_column(String(64))

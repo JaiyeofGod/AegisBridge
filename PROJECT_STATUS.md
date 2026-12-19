@@ -156,3 +156,12 @@ Still verify at Phase 1 start:
 
 - Native endpoint helper preview builds use PyInstaller on Linux/macOS and native PowerShell on Windows. Offline kit assembly verifies independently trusted helper and pinned package digests, binds target and exact filenames, and rejects extra files. Keys remain separate; native installer signatures and private-route guards still apply.
 - Read-only exact name/ID connection readiness polls are bounded and return nonzero on timeout; no automatic re-registration, remote command, revocation or deletion. Tested with disposable fixtures; real fresh device onboarding, production signing and complete runtime/OS dependencies remain open.
+
+
+## Phase 1–3 recovery and lifecycle development preview
+
+- Managed Wazuh cold same-version backup/restore: local configuration, named volumes and revocation ledger; digest verification, fresh target only, cached images, no upload. Separate from application backup; production migration and physical recovery acceptance remain open.
+- Managed endpoint revocation and replacement: exact name/ID, explicit approval, pending/revoked local journal, distinct replacement identity; historical records preserved. Native physical revocation/re-enrollment, app-level retired-device presentation and signed release publication remain open.
+- Local Live alert synchronization: bounded oldest-first windows, durable search-after and atomic checkpoint/record commit, outage catch-up with overlap, duplicate suppression and analyst-state preservation. Existing nonlocal behavior retained. Index retention and delayed events outside the overlap are not guaranteed to be recoverable. Physical lab restart and outage acceptance remains open.
+- Automated smoke coverage includes disposable Wazuh manager revocation and cold restore plus synthetic HTTP against disposable PostgreSQL for alert backlog and interrupted transactions. No owner data is used. Completion of these acceptance tests is not a production sign-off.
+

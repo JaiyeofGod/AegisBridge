@@ -7,6 +7,8 @@ status and do not open incidents.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import os
 import time
@@ -14,7 +16,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import TypedDict
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
@@ -23,8 +25,10 @@ from app.integrations.wazuh.alerts import normalize_hits
 from app.integrations.wazuh.client import HttpxWazuhClient
 from app.integrations.wazuh.errors import WazuhError
 from app.integrations.wazuh.models import NormalizedWazuhAlert, WazuhAlertClient
-from app.models.integration import Integration, IntegrationSyncRun, SyncState
+from app.models.integration import Integration, IntegrationSyncRun, LocalAlertCheckpoint, SyncState
 from app.models.soc import AlertReference
+from app.models.organization import Organization
+from app.models.assets import Asset
 from app.services.local_inventory import device
 from app.services.local_reports import HOST
 from app.workers.lock import SyncLock
@@ -73,7 +77,9 @@ def sync_wazuh_alerts(
     started = time.monotonic()
     try:
         wazuh = client or HttpxWazuhClient(runtime)
-        result = _run(session_factory, wazuh, runtime, now or datetime.now(UTC))
+        moment = now or datetime.now(UTC)
+        result = (_run_local_window(session_factory, wazuh, runtime, moment)
+                  if runtime.is_local_live() else _run(session_factory, wazuh, runtime, moment))
     finally:
         if owns_client and wazuh is not None:
             wazuh.close()
@@ -152,7 +158,7 @@ def _run(
     received = len(page.hits) + page.omitted
     skipped = max(page.total - received, 0)
     duplicate = collapsed + existing
-    status = "partial" if malformed else "completed"
+    status = "partial" if malformed or skipped else "completed"
     summary = (
         f"received={received} inserted={inserted} duplicate={duplicate} "
         f"skipped={skipped} malformed={malformed}"
@@ -178,6 +184,88 @@ def _run(
         skipped=skipped,
         malformed=malformed,
     )
+
+
+def _utc(value):
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+def _millisecond(moment):
+    return moment.replace(microsecond=moment.microsecond // 1000 * 1000)
+
+
+def _run_local_window(session_factory, client, settings, moment):
+    """One bounded page per poll, including durable outage catch-up and overlap.
+
+    The Postgres transaction lock also fences expired Valkey leases. A crash or
+    failed fetch/write leaves the previous window position intact. No checkpoint
+    is created for Demo, and completed windows never imply index retention.
+    """
+    if not _configured(settings):
+        return _run(session_factory, client, settings, moment)
+    session = session_factory()
+    try:
+        if not session.scalar(text("SELECT pg_try_advisory_xact_lock(18882146)")):
+            return _result("skipped", "lock_held")
+        org = session.scalars(select(Organization).where(Organization.data_origin == "operator")).one()
+        integration = session.scalar(select(Integration).where(Integration.organization_id == org.id, Integration.name == _CATALOG_NAME))
+        if integration is None:
+            raise WazuhError("not_configured")
+        source_key = hashlib.sha256(json.dumps([settings.wazuh_indexer_url.rstrip("/"),
+            settings.wazuh_username, settings.wazuh_alert_index, "alert-window-v1"]).encode()).hexdigest()
+        cp = session.get(LocalAlertCheckpoint, org.id)
+        moment = _millisecond(_utc(moment))
+        overlap = timedelta(minutes=settings.wazuh_lookback())
+        after = None
+        if cp is not None and cp.source_key == source_key:
+            if cp.window_start is not None:
+                lower, upper = _utc(cp.window_start), _utc(cp.window_end)
+                if (cp.after_ms is None) != (cp.after_id is None):
+                    raise WazuhError("malformed_response")
+                if cp.after_ms is not None:
+                    after = (cp.after_ms, cp.after_id)
+            else:
+                if moment <= _utc(cp.window_end):
+                    return _result("skipped", "clock_not_advanced")
+                lower, upper = _utc(cp.window_end) - overlap, moment
+        else:
+            lower, upper = moment - overlap, moment
+        cap = settings.wazuh_alert_cap()
+        page = client.search_window(since=lower, until=upper, limit=cap, after=after)
+        alerts, malformed = normalize_hits(page.hits)
+        if malformed or page.omitted:
+            raise WazuhError("malformed_response")
+        unique, collapsed = _collapse(alerts)
+        inserted, existing = _persist_rows(session, unique, moment, integration)
+        partial = len(page.hits) == cap
+        if cp is None:
+            cp = LocalAlertCheckpoint(organization_id=org.id)
+            session.add(cp)
+        cp.source_key = source_key
+        cp.window_start = lower if partial else None
+        cp.window_end = upper
+        cp.after_ms, cp.after_id = page.hits[-1]["sort"] if partial else (None, None)
+        status = "partial" if partial else "completed"
+        run = IntegrationSyncRun(integration=INTEGRATION_NAME, status=status, started_at=moment,
+            finished_at=datetime.now(UTC), received_count=len(page.hits), inserted_count=inserted,
+            duplicate_count=collapsed + existing, skipped_count=0, malformed_count=0,
+            summary="Continuation saved; next poll resumes alert window" if partial else "Alert window exhausted; next poll catches up with overlap")
+        assert integration.sync_state is not None
+        integration.sync_state.cursor_label = "alert continuation" if partial else "alert window exhausted"
+        if partial:
+            integration.sync_state.freshness = "partial"
+        session.add(run)
+        session.flush()
+        run_id = str(run.id)
+        session.commit()
+        return _result(status, None, run_id=run_id, received=len(page.hits), inserted=inserted, duplicate=collapsed + existing)
+    except Exception as error:
+        session.rollback()
+        reason = error.reason if isinstance(error, WazuhError) else "source_or_persist_failed"
+        run_id = _record(session_factory, status="failed", moment=moment, summary=reason)
+        return _result("failed", reason, run_id=run_id)
+    finally:
+        session.close()
 
 
 def _configured(settings: Settings) -> bool:
@@ -207,47 +295,9 @@ def _persist(
 ) -> tuple[int, int]:
     session = session_factory()
     try:
-        integration = session.scalar(select(Integration).where(Integration.name == _CATALOG_NAME))
-        if integration is None:
-            raise WazuhError("not_configured")
-        identifiers = [alert.source_alert_id for alert in alerts]
-        existing = {}
-        if identifiers:
-            existing = {
-                row.wazuh_alert_id: row
-                for row in session.scalars(
-                    select(AlertReference).where(
-                        AlertReference.organization_id == integration.organization_id,
-                        AlertReference.wazuh_alert_id.in_(identifiers),
-                    )
-                ).all()
-            }
-        for alert in alerts:
-            record = existing.get(alert.source_alert_id)
-            if record is not None and record.data_origin == INTEGRATION_NAME:
-                _recover_metadata(record, alert, moment)
-        fresh = [alert for alert in alerts if alert.source_alert_id not in existing]
-        human_ids = _allocate_ids(session, len(fresh))
-        for human_id, alert in zip(human_ids, fresh, strict=True):
-            record = _row(integration, human_id, alert, moment)
-            if (
-                os.getenv("AEGIS_LOCAL_LIVE") == "1"
-                and alert.agent_id
-                and alert.agent_id != "000"
-                and alert.agent_name
-                and HOST.fullmatch(alert.agent_name)
-            ):
-                asset = device(
-                    session,
-                    integration.organization_id,
-                    alert.agent_name.lower(),
-                    alert.observed_at,
-                )
-                record.asset_id = asset.id
-            session.add(record)
-        _mark_connected(integration, moment)
+        inserted, existing = _persist_rows(session, alerts, moment)
         session.commit()
-        return len(fresh), len(alerts) - len(fresh)
+        return inserted, existing
     except WazuhError:
         session.rollback()
         raise
@@ -257,6 +307,50 @@ def _persist(
         raise WazuhError("persist_failed") from None
     finally:
         session.close()
+
+
+def _persist_rows(session, alerts, moment, integration=None):
+    integration = integration or session.scalar(select(Integration).where(Integration.name == _CATALOG_NAME))
+    if integration is None:
+        raise WazuhError("not_configured")
+    identifiers = [alert.source_alert_id for alert in alerts]
+    existing = {}
+    if identifiers:
+        existing = {
+            row.wazuh_alert_id: row
+            for row in session.scalars(
+                select(AlertReference).where(
+                    AlertReference.organization_id == integration.organization_id,
+                    AlertReference.wazuh_alert_id.in_(identifiers),
+                )
+            ).all()
+        }
+    for alert in alerts:
+        record = existing.get(alert.source_alert_id)
+        if record is not None and record.data_origin == INTEGRATION_NAME:
+            _recover_metadata(record, alert, moment)
+    fresh = [alert for alert in alerts if alert.source_alert_id not in existing]
+    human_ids = _allocate_ids(session, len(fresh))
+    for human_id, alert in zip(human_ids, fresh, strict=True):
+        record = _row(integration, human_id, alert, moment)
+        if (
+            os.getenv("AEGIS_LOCAL_LIVE") == "1"
+            and alert.agent_id
+            and alert.agent_id != "000"
+            and alert.agent_name
+            and HOST.fullmatch(alert.agent_name)
+        ):
+            session.execute(text("SELECT pg_advisory_xact_lock(18882143)"))
+            org = integration.organization_id
+            host = alert.agent_name.lower()
+            named = session.scalar(select(Asset).where(Asset.organization_id == org, Asset.hostname == host))
+            bound = session.scalar(select(Asset).where(Asset.organization_id == org, Asset.wazuh_agent_id == alert.agent_id))
+            if (named is None or named.wazuh_agent_id in (None, alert.agent_id)) and (bound is None or bound.hostname == host):
+                asset = device(session, org, host, alert.observed_at)
+                record.asset_id = asset.id
+        session.add(record)
+    _mark_connected(integration, moment)
+    return len(fresh), len(alerts) - len(fresh)
 
 
 def _recover_metadata(
