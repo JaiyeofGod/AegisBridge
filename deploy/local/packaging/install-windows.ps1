@@ -58,7 +58,11 @@ $previousDigest = $env:AEGIS_SETUP_RELEASE_SHA512
 try {
     $exe = Join-Path $stage 'AegisBridgeSetup-windows.exe'
     Copy-Item -LiteralPath $installer.FullName -Destination $exe
-    if ((Get-FileHash -LiteralPath $exe -Algorithm SHA512).Hash -ine $catalog.components.installer) {
+    $stream = [IO.File]::OpenRead($exe)
+    $hasher = [Security.Cryptography.SHA512]::Create()
+    try { $installerHash = [BitConverter]::ToString($hasher.ComputeHash($stream)).Replace('-', '') }
+    finally { $hasher.Dispose(); $stream.Dispose() }
+    if ($installerHash -ine $catalog.components.installer) {
         throw 'Native installer SHA-512 mismatch.'
     }
     if ($VerifyOnly) {
