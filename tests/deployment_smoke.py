@@ -11,6 +11,7 @@ import tempfile
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -317,6 +318,49 @@ def no_gpu_scene_test(pw, broken_scene=False):
         browser.close()
 
 
+def inventory_pagination_browser(page):
+    """Only intercept disposable inventory list responses, never live data."""
+    original = page.request.get(BASE + "/api/v1/assets?page=1&page_size=1")
+    check(original.status == 200 and original.json()["items"], "Missing disposable asset fixture")
+    template = original.json()["items"][0]
+    synthetic = [
+        {**template, "hostname": f"inventory-ui-{i:04}", "name": f"inventory-ui-{i:04}",
+         "id": f"AST-CI-{i:04}"}
+        for i in range(1, 1252)
+    ]
+    pattern = re.compile(r"/api/v1/assets(?:\?.*)?$")
+
+    def respond(route):
+        params = parse_qs(urlsplit(route.request.url).query)
+        number = int(params.get("page", ["1"])[0])
+        size = int(params.get("page_size", ["100"])[0])
+        search = params.get("search", [""])[0].lower()
+        rows = [row for row in synthetic if search in row["hostname"].lower()]
+        offset = (number - 1) * size
+        route.fulfill(status=200, json={"page": number, "page_size": size, "total": len(rows),
+                                        "items": rows[offset:offset + size]})
+
+    page.route(pattern, respond)
+    try:
+        page.goto("/assets")
+        page.get_by_text("Page 1 of 13", exact=True).wait_for()
+        check(page.get_by_role("button", name="Previous page").is_disabled(), "First page previous enabled")
+        for number in range(2, 14):
+            page.get_by_role("button", name="Next page").click()
+            page.get_by_text(f"Page {number} of 13", exact=True).wait_for()
+        page.get_by_text("inventory-ui-1251", exact=False).first.wait_for()
+        check(page.get_by_role("button", name="Next page").is_disabled(), "Last page next enabled")
+        check(page.get_by_text("inventory-ui-0001", exact=False).count() == 0, "Old page rows retained")
+        page.get_by_role("button", name="Previous page").click()
+        page.get_by_text("Page 12 of 13", exact=True).wait_for()
+        page.get_by_role("searchbox", name="Search records").fill("inventory-ui-1251")
+        page.get_by_text("inventory-ui-1251", exact=False).first.wait_for()
+        check(page.get_by_role("button", name="Previous page").count() == 0, "Search did not reset pagination")
+        print("PASS inventory browser pagination through 1251 records and filter reset")
+    finally:
+        page.unroute(pattern, respond)
+
+
 def browser_test(pw, password):
     browser = pw.chromium.launch()
     context = browser.new_context(
@@ -403,6 +447,7 @@ def browser_test(pw, password):
                       "Local key file prompt missing")
                 check("--manager-ip 192.168.56.10" in page.get_by_test_id("device-enroll-command").inner_text(),
                       "macOS remote manager argument missing")
+                inventory_pagination_browser(page)
             if route == "soc":
                 page.get_by_text("Wazuh level 7", exact=True).first.wait_for()
                 page.get_by_text("CI disposable authentication event", exact=True).first.wait_for()
@@ -581,5 +626,6 @@ if __name__ == "__main__":
         subprocess.run(["docker", "compose", "version"], check=True)
     with tempfile.TemporaryDirectory() as temp, sync_playwright() as playwright:
         suite(playwright, Path(temp))
+
 
 
