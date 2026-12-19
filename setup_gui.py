@@ -1,4 +1,5 @@
 """AegisBridge native offline setup preview (Python/Tk is bundled by release builds)."""
+import argparse
 import os
 import queue
 import shutil
@@ -30,8 +31,27 @@ def find_docker():
     raise wizard.SetupError("Install and start a trusted local Docker engine with Compose first.")
 
 
+def selected_release(folder, digest):
+    path = Path(folder).absolute()
+    return path, release_media.read_index(path, digest.strip())
+
+
+def startup_release(argv, env):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--release")
+    parser.add_argument("--release-sha512")
+    parser.add_argument("--release-check", action="store_true")
+    args = parser.parse_args(argv)
+    folder, digest = args.release, args.release_sha512
+    if not folder and not digest:
+        folder, digest = env.get("AEGIS_SETUP_RELEASE"), env.get("AEGIS_SETUP_RELEASE_SHA512")
+    if bool(folder) != bool(digest) or (args.release_check and not folder):
+        parser.error("Supply both a release folder and its independently trusted SHA-512.")
+    return (selected_release(folder, digest) if folder else None), args.release_check
+
+
 class App:
-    def __init__(self, root):
+    def __init__(self, root, initial_release=None):
         self.root = root
         self.busy = False
         self.events = queue.Queue()
@@ -99,7 +119,7 @@ class App:
         self.bar.grid(row=13, column=0, columnspan=3, sticky="ew")
         buttons = ttk.Frame(frame)
         buttons.grid(row=14, column=0, columnspan=3, sticky="e", pady=(12, 0))
-        self.runtime = ttk.Button(buttons, text="Install Docker", command=self.install_runtime)
+        self.runtime = ttk.Button(buttons, text="Install runtime", command=self.install_runtime)
         self.runtime.pack(side="left", padx=(0, 8))
         self.controls.append(self.runtime)
         preflight = ttk.Button(buttons, text="Check prerequisites", command=self.check_prerequisites)
@@ -128,6 +148,8 @@ class App:
             button.pack(side="left", padx=(0, 8))
             self.controls.append(button)
         self.mode_changed()
+        if initial_release:
+            self.select_release(initial_release)
         self.root.after(100, self.poll)
 
     def mode_changed(self):
@@ -150,14 +172,18 @@ class App:
         if not digest:
             return
         try:
-            selected = release_media.read_index(Path(folder), digest.strip())
+            selected = selected_release(folder, digest)
         except (ValueError, OSError, KeyError, TypeError):
             self.status.set("Release verification failed. Check its trusted digest, platform and required components.")
             return
-        self.release = (Path(folder), selected)
-        self.values["directory"].set(str(Path(folder) / "application"))
+        self.select_release(selected)
+
+    def select_release(self, selection):
+        folder, selected = selection
+        self.release = selection
+        self.values["directory"].set(str(folder / "application"))
         self.values["digest"].set(selected["components"]["application"])
-        self.status.set("Release " + selected["version"] + " manifests verified. Check prerequisites, then install. Runtime and monitoring media are selected automatically.")
+        self.status.set("Release " + selected["version"] + " manifests verified. Enter account details and select Verify and install. If the local runtime is missing, setup will offer to install it from the release media.")
 
     def check_prerequisites(self):
         if self.busy:
@@ -351,7 +377,18 @@ class App:
             credentials = None
             if mode == "live" and any(values[k] for k in ("name", "organization", "email", "password", "confirmation")):
                 credentials = wizard.validate_live(*(values[k] for k in ("name", "organization", "email", "password", "confirmation")))
-            executable = find_docker()
+            try:
+                executable = find_docker()
+            except wizard.SetupError:
+                if self.release is None:
+                    raise
+                # No account or workspace mutation until the runtime is ready.
+                # Consent and vendor dialogs still apply; do not keep credentials
+                # in memory or on screen while a separate installer runs.
+                self.values["password"].set("")
+                self.values["confirmation"].set("")
+                self.install_runtime()
+                return
         except wizard.SetupError as error:
             self.status.set(str(error))
             return
@@ -426,12 +463,26 @@ def main():
         assert len(bundle.config_hashes()) == 3
         assert tk.Tcl().eval("info patchlevel")
         return
-    root = tk.Tk()
-    App(root)
     if sys.argv[1:] == ["--ui-test"]:
+        root = tk.Tk()
+        App(root)
         root.update_idletasks()
         root.destroy()
         return
+    try:
+        initial, check_only = startup_release(sys.argv[1:], os.environ)
+    except (ValueError, OSError, KeyError, TypeError):
+        if "--release-check" in sys.argv[1:]:
+            raise SystemExit("Release verification failed.")
+        root = tk.Tk()
+        root.withdraw()
+        messagebox.showerror("AegisBridge setup", "Release verification failed. Use a trusted release and its separately obtained digest.", parent=root)
+        root.destroy()
+        raise SystemExit(1)
+    if check_only:
+        return
+    root = tk.Tk()
+    App(root, initial_release=initial)
     root.mainloop()
 
 

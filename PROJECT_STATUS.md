@@ -1,6 +1,6 @@
 # AegisBridge Project Status
 
-**Updated:** December 18, 2026. **Active work:** Phase 1 offline release media and prerequisites. Main development preview includes merged PR #2.  
+**Updated:** December 18, 2026. **Active work:** Phase 1 guided single-command Windows release setup and prerequisites. Main development preview includes merged PR #2.  
 **Current planning authority:** [ROADMAP.md](ROADMAP.md) and [ADR-022](docs/decisions/ADR-022-local-only-distribution.md).
 
 ## Verified baseline
@@ -28,6 +28,12 @@
 - Added a versioned offline release catalog and allowlisted assembly/verification path for Windows amd64, macOS amd64/arm64 and Debian/Ubuntu amd64. Binds child manifests and native installer SHA-512; Linux requires pinned Wazuh media. No vendor payloads are distributed automatically.
 - Setup wizard accepts one trusted release digest and selects components without terminal commands; preflight checks local engine, Compose, architecture, minimum CPU/RAM and staging capacity before image import. Docker VM disk capacity remains separate.
 - Same-configuration cold application image update and rollback preview: original volumes remain read-only during generation copy; old image aliases and durable recovery journal allow rollback without deleting either generation. Shared runtime image/config changes refuse; full config/dependency migration, combined Wazuh backup/restore, complete vendor/offline dependencies, production signing and physical-device acceptance remain outstanding. Local state-machine tests and disposable CI smoke exercise upgrade/rollback; no phase closure claimed.
+
+## Phase 1 guided release setup increment
+
+- Windows PowerShell bootstrap accepts an independently trusted local release digest, stages and verifies the exact native installer, and passes the release selection to the native GUI. No network request, silent elevation, execution-policy bypass or automatic license acceptance. The GUI offers verified bundled runtime media if the local engine executable is missing; existing runtime installations are not replaced. Any existing source-based workspace remains protected by the setup engine.
+- Cross-platform GUI accepts explicit release path and digest. Local tests: 103 cases, 102 passed and one Windows-specific case skipped on Linux; GUI self-test passed. Windows packaging CI exercises bootstrap verification with disposable bytes; final hosted results and physical acceptance are separate.
+- This is a local-media preview, not a published package-manager command. Vendor redistribution authorization, complete OS/virtualization prerequisites, signed distribution and real native installation are not verified. Docker Desktop is still the supported Windows/macOS vendor runtime in this preview. No cloud hosting, runtime telemetry integration, or real user data added.
 
 ## Phase 1 work (new priority)
 

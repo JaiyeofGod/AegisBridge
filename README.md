@@ -93,6 +93,37 @@ dependencies), licensing, offline feed data, physical installation and actual cr
 acceptance still require independent validation. No release archive is
 automatically published or downloaded.
 
+### One-command Windows setup from prepared release media (preview)
+
+From a trusted local copy of the setup tooling, use Windows PowerShell:
+
+```powershell
+.\deploy\local\packaging\install-windows.ps1 -Release 'E:\AegisBridge-release' -Sha512 TRUSTED_RELEASE_DIGEST
+```
+
+Here the folder and digest are supplied by the release preparer. The bootstrap
+verifies the independently trusted catalog, stages and checks the native
+installer, and launches it with the local release selected. Leave the launch
+option selected on the native installer's finish page. No separate Docker
+download, Git clone, Python installation or online package lookup is needed on
+the target **when complete runtime media and OS prerequisites are present**.
+For an already installed setup GUI, supply `--release PATH --release-sha512 DIGEST`
+to select the same verified media on any supported platform.
+
+Enter your local account details and choose **Verify and install**. If the local
+Docker executable is missing, the wizard offers the runtime installer included
+in the verified media. Vendor terms, administrator approval, OS prerequisites
+and possible reboot still apply. The wizard clears passwords before runtime
+installation; after the runtime is ready, launch the wizard with the same
+release again and enter the account details. An existing but stopped engine
+must be started; setup will not replace it automatically.
+
+This preview does not distribute Docker Desktop or other vendor components
+without authorization, does not remove the underlying container engine, and
+does not yet publish a WinGet or Homebrew package. A signed release with
+authorized complete vendor payloads is required before a public download
+command can be offered.
+
 ### Local Docker prerequisite installer
 
 Choose **Install Docker** in the setup wizard. Supply an independently obtained
