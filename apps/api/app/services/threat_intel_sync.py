@@ -74,6 +74,8 @@ def sync_threat_intelligence_iocs(
 ) -> ThreatIocSyncResult:
     """Fetch both feeds, then upsert each source in its own transaction."""
     runtime = settings or get_settings()
+    if runtime.is_local_live():
+        return _result("skipped", reason="offline_only")
     if not runtime.threat_intel_sync_enabled:
         return _result("skipped", reason="disabled")
     if not (runtime.abusech_auth_key or "").strip():
@@ -428,3 +430,4 @@ def _result(
         "ioc_skipped_count": ioc_skipped_count,
         "failed_source_count": failed_source_count,
     }
+

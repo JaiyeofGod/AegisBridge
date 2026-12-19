@@ -69,6 +69,17 @@ if settings.app_env == "local" and os.getenv("AEGIS_LOCAL_LIVE") == "1" and sett
             "options": {"queue": "integrations", "expires": 240},
         }
 
+if settings.is_local_live():
+    # No public lookups are scheduled in distributed Live.
+    celery_app.conf.beat_schedule.pop("vulnerability-intelligence-daily", None)
+    celery_app.conf.beat_schedule.pop("threat-intelligence-iocs", None)
+    celery_app.conf.beat_schedule["local-network-retention"] = {
+        "task": "local.network_retention",
+        "schedule": crontab(hour=3, minute=25),
+        "options": {"queue": "integrations"},
+    }
+
 import app.workers.tasks as _tasks  # noqa: E402
 
 _ = _tasks
+

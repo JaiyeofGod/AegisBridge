@@ -540,6 +540,8 @@ for update in (
     {"database_url": "postgresql://aegis:dummy@public.example/aegis"},
     {"redis_url": "redis://public.example:6379/0"},
     {"wazuh_enabled": True, "wazuh_verify_tls": False},
+    {"vulnerability_sync_enabled": True},
+    {"threat_intel_sync_enabled": True},
 ):
     try:
         require_local_live(settings.model_copy(update=update))
@@ -600,6 +602,12 @@ print("PASS hardened Live startup guards")
                 ["exec", "-T", "api", "/app/apps/api/.venv/bin/python", "-"],
                 input=(ROOT / "tests/wazuh_alert_window_smoke.py").read_text(),
             )
+        with step("Offline intelligence, passive LAN and detection review"):
+            live.run(
+                ["exec", "-T", "api", "/app/apps/api/.venv/bin/python", "-"],
+                input="SMOKE_EMAIL = " + repr(EMAIL) + "\nSMOKE_PASSWORD = " + repr(new) + "\n" +
+                      (ROOT / "tests/local_security_smoke.py").read_text(),
+            )
         with step("Live login throttling"):
             client = pw.request.new_context(base_url=BASE)
             try:
@@ -631,6 +639,7 @@ if __name__ == "__main__":
         subprocess.run(["docker", "compose", "version"], check=True)
     with tempfile.TemporaryDirectory() as temp, sync_playwright() as playwright:
         suite(playwright, Path(temp))
+
 
 
 

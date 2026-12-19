@@ -63,6 +63,7 @@ from app.models.incident import (
 )
 from app.models.integration import Integration, IntegrationSyncRun, LocalAlertCheckpoint, LocalFindingCheckpoint, SyncJob, SyncState
 from app.models.intelligence_sync import IntelligenceSyncRun
+from app.models.local_security import LocalNetworkEvent, LocalOsvReference, LocalRuleValidation, LocalSnapshotImport
 from app.models.organization import BusinessProcess, Department, Organization
 from app.models.policy import Policy, PolicyAcknowledgement, PolicyControlMapping, PolicyVersion
 from app.models.preferences import UserPreferences
@@ -83,6 +84,10 @@ from app.models.vulnerability import (
 )
 
 __all__ = [
+    "LocalNetworkEvent",
+    "LocalOsvReference",
+    "LocalRuleValidation",
+    "LocalSnapshotImport",
     "AccessEntitlement",
     "AccessReview",
     "AccessReviewFinding",
@@ -176,3 +181,4 @@ __all__ = [
     "Vulnerability",
     "VulnerabilityException",
 ]
+

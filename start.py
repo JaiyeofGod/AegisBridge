@@ -199,6 +199,8 @@ def main():
         )
         wazuh = settings.get("LIVE_WAZUH") == "true"
         managed = settings.get("LIVE_MANAGED_WAZUH") == "true"
+        if action == "start" and settings.get("LIVE_FEEDS") == "true":
+            sys.exit("Live requires disabled public feeds. Set LIVE_FEEDS=false and use verified offline snapshots.")
         if args.offline and (settings.get("LIVE_FEEDS") == "true" or (wazuh and not managed)):
             sys.exit("Offline startup requires disabled public feeds and managed local Wazuh (or no Wazuh).")
         if managed:
@@ -216,7 +218,7 @@ def main():
             if not all(settings.get(name) for name in required):
                 sys.exit("Missing Wazuh reader credentials in .env.aegis-live.local.")
         env["LIVE_INTERNAL"] = (
-            "false" if (wazuh and not managed) or settings.get("LIVE_FEEDS") == "true" else "true"
+            "false" if (wazuh and not managed) else "true"
         )
 
     def run(parts, **kwargs):
@@ -270,3 +272,4 @@ if __name__ == "__main__":
         sys.exit("Install Docker with Compose v2 and start Docker first.")
     except subprocess.CalledProcessError as error:
         sys.exit(error.returncode)
+

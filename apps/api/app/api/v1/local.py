@@ -2,11 +2,13 @@
 
 import csv
 import os
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from decimal import InvalidOperation
+from typing import Literal
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, Field
-from sqlalchemy import select
+from pydantic import BaseModel, Field, StrictBool
+from sqlalchemy import func, select
 
 from app.api.deps import CurrentPrincipal, DbSession, RequireCsrf, require_permissions, require_roles
 from app.api.errors import ApiError
@@ -14,6 +16,10 @@ from app.core.config import get_settings
 from app.models.assets import Asset, AssetHealthObservation
 from app.models.identity import User
 from app.models.integration import IntegrationSyncRun
+from app.models.local_security import LocalNetworkEvent, LocalOsvReference, LocalRuleValidation, LocalSnapshotImport
+from app.models.soc import AlertReference
+from app.models.vulnerability import AssetVulnerability, SsvcAssessment, Vulnerability
+from app.services import local_detections, local_intelligence, local_network
 from app.services.audit_write import record_audit_event
 from app.services.local_inventory import add_findings
 from app.services.local_reports import parse_report
@@ -161,3 +167,191 @@ def health(asset_id: str, session: DbSession, principal: CurrentPrincipal) -> li
         AssetHealthObservation.asset_id == asset.id
     ).order_by(AssetHealthObservation.observed_at.desc()).limit(100)).all()
     return [HealthObservation(observed_at=as_utc(row.observed_at), status=row.status) for row in rows]
+
+
+
+# Phase 4–6 local metadata routes. All mutations require administrator approval
+# through the local session and CSRF token; Demo never mounts this router.
+
+
+def audit_local(session, user, action, kind, object_id, detail):
+    record_audit_event(
+        session, organization_id=user.organization_id, action=action,
+        object_type=kind, object_id=object_id, result="success",
+        actor_user_id=user.id, actor_label=user.human_id, detail=detail,
+    )
+
+
+class NetworkImport(BaseModel):
+    source: Literal["neighbors", "suricata"]
+    sensor: str = Field(min_length=1, max_length=64)
+    interface: str = Field(min_length=1, max_length=64)
+    subnet: str = Field(min_length=1, max_length=43)
+    authorized: StrictBool
+    content: str = Field(min_length=1, max_length=2_000_000)
+
+
+@router.post("/network/import", dependencies=[Depends(require_roles("Administrator")), Depends(require_permissions("asset.read"))])
+def network_import(body: NetworkImport, session: DbSession, principal: RequireCsrf):
+    user = operator(session, principal)
+    if not body.authorized:
+        raise ApiError(403, "forbidden", "Explicit network authorization required.")
+    now = datetime.now(UTC)
+    try:
+        events, skipped = local_network.parse(body.source, body.sensor, body.interface, body.subnet, body.content, now)
+    except (ValueError, TypeError, KeyError, RecursionError, OverflowError):
+        raise ApiError(422, "invalid_report", "Check the approved subnet, timestamps and passive report format.") from None
+    added = local_network.import_events(session, user.organization_id, events, now)
+    audit_local(session, user, "NETWORK_METADATA_IMPORT", "network", body.source,
+                f"Added {added}; unique {len(events)}; skipped {skipped}.")
+    session.commit()
+    return {"added": added, "unique": len(events), "skipped": skipped}
+
+
+@router.get("/network/observations", dependencies=[Depends(require_permissions("asset.read"))])
+def network_observations(session: DbSession, principal: CurrentPrincipal):
+    user = operator(session, principal)
+    now = datetime.now(UTC)
+    events = local_network.recent_events(session, user.organization_id, now)
+    counts = dict(session.execute(select(LocalNetworkEvent.kind, func.count())
+        .where(LocalNetworkEvent.organization_id == user.organization_id,
+               LocalNetworkEvent.observed_at >= now - local_network.RETENTION)
+        .group_by(LocalNetworkEvent.kind)).all())
+    return {"retention_days": 30, "scope": "passive_selected_metadata", "counts": counts,
+            "items": [{
+                "id": str(row.id), "source": row.source, "sensor": row.sensor, "interface": row.interface,
+                "subnet": row.subnet, "kind": row.kind, "observed_at": row.observed_at,
+                "local_address": row.local_address, "peer_address": row.peer_address, "protocol": row.protocol,
+                "rule_id": row.rule_id, "sensor_level": row.rule_level,
+                "packet_count": row.packet_count, "byte_count": row.byte_count,
+                "device_identity": "discovered_not_managed",
+                "review_rules": local_detections.classify({"source": row.source, "kind": row.kind,
+                    "rule_level": row.rule_level, "protocol": row.protocol}),
+            } for row in events]}
+
+
+class SnapshotImport(BaseModel):
+    source: Literal["nvd", "kev", "epss", "osv"]
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    source_date: date
+    content: str = Field(min_length=1, max_length=2_000_000)
+
+
+@router.post("/intelligence/import", dependencies=[Depends(require_roles("Administrator")), Depends(require_permissions("vulnerability.manage"))])
+def intelligence_import(body: SnapshotImport, session: DbSession, principal: RequireCsrf):
+    user = operator(session, principal)
+    try:
+        matched = local_intelligence.import_snapshot(session, user.organization_id, body.source,
+            body.content.encode("utf-8"), body.sha256, body.source_date, datetime.now(UTC))
+    except (ValueError, TypeError, KeyError, InvalidOperation, csv.Error, RecursionError, OverflowError):
+        session.rollback()
+        raise ApiError(422, "invalid_snapshot", "Snapshot verification failed; previous facts retained.") from None
+    audit_local(session, user, "OFFLINE_INTELLIGENCE_IMPORT", "snapshot", body.source, f"Matched {matched} tracked CVEs.")
+    session.commit()
+    return {"matched": matched, "source": body.source, "source_date": body.source_date}
+
+
+@router.get("/intelligence/snapshots", dependencies=[Depends(require_permissions("vulnerability.read"))])
+def intelligence_snapshots(session: DbSession, principal: CurrentPrincipal):
+    user = operator(session, principal)
+    results = []
+    for source in sorted(local_intelligence.SOURCES):
+        row = session.scalar(select(LocalSnapshotImport).where(LocalSnapshotImport.organization_id == user.organization_id,
+            LocalSnapshotImport.source == source).order_by(LocalSnapshotImport.source_date.desc(),
+            LocalSnapshotImport.imported_at.desc()).limit(1))
+        results.append({"source": source, "state": "missing" if row is None else local_intelligence.freshness(row, datetime.now(UTC).date()),
+                        "source_date": row.source_date if row else None, "imported_at": row.imported_at if row else None,
+                        "sha256": row.sha256 if row else None, "rows": row.row_count if row else None,
+                        "matched": row.matched_count if row else None})
+    return results
+
+
+@router.get("/detections", dependencies=[Depends(require_permissions("detection.read"))])
+def detection_catalog(session: DbSession, principal: CurrentPrincipal):
+    user = operator(session, principal)
+    pack = local_detections.digest(local_detections.RULES)
+    row = session.scalar(select(LocalRuleValidation).where(LocalRuleValidation.organization_id == user.organization_id,
+        LocalRuleValidation.pack_sha256 == pack))
+    return {"version": local_detections.VERSION, "pack_sha256": pack, "rules": local_detections.RULES,
+            "validation": None if row is None else {"kind": "synthetic_metadata_fixtures",
+                "fixture_sha256": row.fixture_sha256, "passed": row.passed_count, "total": row.case_count,
+                "validated_at": row.validated_at}, "deployed": False}
+
+
+@router.post("/detections/validate", dependencies=[Depends(require_roles("Administrator")), Depends(require_permissions("detection.manage"))])
+def detection_validate(session: DbSession, principal: RequireCsrf):
+    user = operator(session, principal)
+    result = local_detections.record_validation(session, user.organization_id)
+    audit_local(session, user, "DETECTION_FIXTURE_VALIDATION", "detection_pack", local_detections.VERSION,
+                f"Passed {result['passed_count']} of {result['case_count']} synthetic fixtures.")
+    session.commit()
+    return result
+
+
+@router.get("/detections/review", dependencies=[Depends(require_permissions("alert.read")), Depends(require_permissions("detection.read"))])
+def detection_review(session: DbSession, principal: CurrentPrincipal):
+    user = operator(session, principal)
+    alerts = session.scalars(select(AlertReference).where(AlertReference.organization_id == user.organization_id,
+        AlertReference.data_origin == "wazuh").order_by(AlertReference.observed_at.desc()).limit(100)).all()
+    return {"scope": "latest_100_wazuh_references", "rule_pack_version": local_detections.VERSION,
+            "items": [{"alert_id": row.human_id, "status": row.status, "observed_at": row.observed_at,
+                       "review_rules": local_detections.classify({"source": "wazuh",
+                           "attack_technique": row.attack_technique_ids or []})} for row in alerts]}
+
+
+class TriageDecision(BaseModel):
+    status: Literal["new", "in_review", "resolved", "dismissed"]
+    severity: Literal["not_assigned", "low", "medium", "high", "critical"]
+    rationale: str = Field(min_length=3, max_length=2000)
+
+
+@router.post("/alerts/{alert_id}/triage", dependencies=[Depends(require_roles("Administrator")), Depends(require_permissions("alert.read"))])
+def triage_alert(alert_id: str, body: TriageDecision, session: DbSession, principal: RequireCsrf):
+    user = operator(session, principal)
+    row = session.scalar(select(AlertReference).where(AlertReference.organization_id == user.organization_id,
+        AlertReference.human_id == alert_id, AlertReference.data_origin == "wazuh").with_for_update())
+    if row is None:
+        raise ApiError(404, "not_found", "Local alert not found.")
+    if not body.rationale.strip() or not body.rationale.isprintable():
+        raise ApiError(422, "validation_error", "Provide a printable review rationale.")
+    row.status, row.severity = body.status, body.severity
+    audit_local(session, user, "ALERT_TRIAGE_DECISION", "alert", alert_id,
+                f"{body.status}; {body.severity}; {body.rationale}")
+    session.commit()
+    return {"id": alert_id, "status": body.status, "severity": body.severity}
+
+
+class SsvcDecision(BaseModel):
+    asset_id: str = Field(min_length=1, max_length=32)
+    decision: Literal["track", "track_star", "attend", "act", "pending_review"]
+    rationale: str = Field(min_length=3, max_length=2000)
+
+
+@router.post("/vulnerabilities/{vulnerability_id}/ssvc", dependencies=[Depends(require_roles("Administrator")), Depends(require_permissions("vulnerability.manage"))])
+def assess_ssvc(vulnerability_id: str, body: SsvcDecision, session: DbSession, principal: RequireCsrf):
+    user = operator(session, principal)
+    row = session.scalar(select(AssetVulnerability).join(Vulnerability, AssetVulnerability.vulnerability_id == Vulnerability.id).join(Asset, AssetVulnerability.asset_id == Asset.id).where(
+        Vulnerability.organization_id == user.organization_id, Asset.organization_id == user.organization_id,
+        Vulnerability.human_id == vulnerability_id, Asset.human_id == body.asset_id).with_for_update(of=AssetVulnerability))
+    if row is None:
+        raise ApiError(404, "not_found", "Local finding and asset not found.")
+    if not body.rationale.strip() or not body.rationale.isprintable():
+        raise ApiError(422, "validation_error", "Provide a printable analyst rationale.")
+    # Explicit human approval only; no automatic score or remediation action.
+    session.add(SsvcAssessment(asset_vulnerability_id=row.id, decision=body.decision, rationale=body.rationale))
+    audit_local(session, user, "SSVC_ANALYST_DECISION", "vulnerability", vulnerability_id,
+                f"Asset {body.asset_id}; decision {body.decision}.")
+    session.commit()
+    return {"vulnerability_id": vulnerability_id, "asset_id": body.asset_id, "decision": body.decision}
+
+
+@router.get("/intelligence/osv", dependencies=[Depends(require_permissions("vulnerability.read"))])
+def osv_references(session: DbSession, principal: CurrentPrincipal):
+    user = operator(session, principal)
+    rows = session.scalars(select(LocalOsvReference).where(
+        LocalOsvReference.organization_id == user.organization_id
+    ).order_by(LocalOsvReference.modified_at.desc()).limit(100)).all()
+    return {"scope": "CVE alias references only; package applicability not inferred",
+            "items": [{"advisory_id": row.advisory_id, "cve_id": row.cve_id,
+                       "modified_at": row.modified_at, "withdrawn_at": row.withdrawn_at,
+                       "snapshot_sha256": row.snapshot_sha256} for row in rows]}
