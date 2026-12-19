@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -33,7 +34,7 @@ class WizardTests(unittest.TestCase):
         self.docker.host = "unix:///var/run/docker.sock"
         self.docker.platform.return_value = "linux/amd64"
         self.docker.images.return_value = self.expected
-        self.docker.run.side_effect = lambda *args: '{"ID":"ci-disposable"}' if args[0] == "info" else ""
+        self.docker.run.side_effect = lambda *args: '{"ID":"ci-disposable","NCPU":4,"MemTotal":4294967296}' if args[0] == "info" else ""
         self.credentials = wizard.validate_live("Test Owner", "Test Workspace", "owner@example.invalid",
                                                 "DisposablePassword42!", "DisposablePassword42!")
 
@@ -130,6 +131,18 @@ class WizardTests(unittest.TestCase):
                 with wizard.locked_state(self.root):
                     self.fail("Second lock acquired")
 
+    def test_advisory_lock_released_after_process_exit_and_legacy_refused(self):
+        command = [sys.executable, "-c", "import os,sys; from pathlib import Path; "
+                   "from deploy.local.install_wizard import locked_state; "
+                   "lock=locked_state(Path(sys.argv[1])); lock.__enter__(); os._exit(0)", str(self.root)]
+        subprocess.run(command, check=True)
+        with wizard.locked_state(self.root):
+            self.assertTrue((self.root / ".setup.lock").is_file())
+        (self.root / ".setup.lock").write_text("setup in progress\n")
+        with self.assertRaisesRegex(wizard.SetupError, "legacy setup lock"):
+            with wizard.locked_state(self.root):
+                self.fail("Legacy lock was ignored")
+
     def test_compose_stdin_and_environment_scrubbing(self):
         self.docker.command = ["docker", "--host", "unix:///var/run/docker.sock"]
         self.docker.env = {"LIVE_DB": "unrelated-secret", "COMPOSE_FILE": "bad.yaml", "PATH": "/bin"}
@@ -145,3 +158,4 @@ class WizardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

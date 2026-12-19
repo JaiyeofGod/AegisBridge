@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import start
-from deploy.local import offline_bundle as bundle
+from deploy.local import offline_bundle as bundle, prerequisites
 
 ACCOUNT = ["exec", "-T", "api", "/app/apps/api/.venv/bin/python", "-m", "app.local_account"]
 URLS = {"live": "http://127.0.0.1:8788", "demo": "http://127.0.0.1:8787"}
@@ -41,19 +41,65 @@ def directory(path, private=False):
 
 @contextmanager
 def locked_state(root):
-    # The user's home directory is the trust boundary. Do not follow substituted
-    # app directories or auto-break another installer's lock.
+    """Persistent OS-released lock; interrupted upgrades can be recovered.
+
+    Legacy setup executables used file existence as the lock. Refuse any old
+    lock rather than automatically removing their potentially active sentinel.
+    Keeping the new file also prevents an older executable from concurrent use.
+    """
     directory(root.parent)
     directory(root, private=True)
     lock = root / ".setup.lock"
+    marker = b"AegisBridge advisory lock v2\n"
+    if linked(lock):
+        raise SetupError("Refusing linked installation lock.")
+    flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     try:
-        start.private_write(lock, "setup in progress\n")
+        fd = os.open(lock, flags | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
-        raise SetupError("Another setup may be running. Close it before retrying; do not remove its lock while active.") from None
+        if not lock.is_file() or linked(lock):
+            raise SetupError("Invalid setup lock.") from None
+        fd = os.open(lock, flags)
+    else:
+        try:
+            os.write(fd, marker)
+            os.fsync(fd)
+        except BaseException:
+            os.close(fd)
+            raise
+    acquired = False
     try:
+        if os.name != "nt":
+            stat = os.fstat(fd)
+            if stat.st_uid != os.getuid() or stat.st_mode & 0o077:
+                raise SetupError("Setup lock is not private.")
+        os.lseek(fd, 0, os.SEEK_SET)
+        if os.read(fd, len(marker) + 1) != marker:
+            raise SetupError("A legacy setup lock exists. Close the older wizard before recovering its lock.")
+        os.lseek(fd, 0, os.SEEK_SET)
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise SetupError("Another setup may be running. Close it before retrying.") from None
+        acquired = True
         yield
     finally:
-        lock.unlink()
+        try:
+            if acquired:
+                os.lseek(fd, 0, os.SEEK_SET)
+                if os.name == "nt":
+                    import msvcrt
+                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
 
 
 def bind_engine(root, docker):
@@ -143,10 +189,49 @@ def managed_mode(mode, path):
     return "LIVE_MANAGED_WAZUH=true" in path.read_text().splitlines()
 
 
+def volume_names(root, mode):
+    """Only locally generated immutable volume generation names are accepted."""
+    base = "aegisbridge-" + mode + "_"
+    marker = root / ("volumes-" + mode + ".json")
+    if linked(marker):
+        raise SetupError("Refusing linked volume generation marker.")
+    if not marker.exists():
+        return {suffix: base + suffix for suffix in ("db", "objects")}
+    names = json.loads(marker.read_text())
+    if (not isinstance(names, dict) or set(names) != {"db", "objects"}
+            or any(not isinstance(name, str) or not re.fullmatch(re.escape(base + suffix)
+                      + r"(?:_gen_[0-9a-f]{24})?", name) for suffix, name in names.items())):
+        raise SetupError("Invalid volume generation marker.")
+    return names
+
+
+def generation_override(root, mode):
+    # Compose accepts JSON configuration. Fixed validated names only; no input
+    # Compose files, external commands, container paths or arbitrary mounts.
+    names = volume_names(root, mode)
+    default = {suffix: "aegisbridge-" + mode + "_" + suffix for suffix in names}
+    if names == default:
+        return None
+    path = root / ("compose-volumes-" + mode + ".json")
+    if linked(path):
+        raise SetupError("Refusing linked volume override.")
+    raw = json.dumps({"volumes": {suffix: {"name": name, "external": True}
+                                 for suffix, name in names.items()}}, sort_keys=True)
+    if path.exists():
+        if not path.is_file() or path.read_text() != raw:
+            raise SetupError("Volume override differs from the verified generation.")
+    else:
+        start.private_write(path, raw)
+    return path
+
+
 def compose_runner(root, mode, path, docker):
     file = root / "deploy/local" / ("live.yaml" if mode == "live" else "compose.yaml")
     command = [*docker.command, "compose", "--project-name", "aegisbridge-" + mode,
                "--env-file", str(path), "-f", str(file)]
+    override = generation_override(root, mode)
+    if override:
+        command += ["-f", str(override)]
     if path.is_file() and managed_mode(mode, path):
         command += ["-f", str(root / "deploy/local/managed-wazuh.yaml")]
     environment = {k: v for k, v in docker.env.items() if not k.startswith(("LIVE_", "DEMO_", "COMPOSE_"))}
@@ -194,12 +279,18 @@ def install(root, mode, image_dir, digest, credentials, progress=lambda _: None,
     manifest = bundle.read_manifest(Path(image_dir), digest)
     progress("Local container engine and manifest checked.")
     with locked_state(root):
+        from deploy.local import workspace_upgrade
+        workspace_upgrade.require_idle(root)
         # Reject existing installations before downloading/loading any images.
         path = root / (".env.aegis-" + mode + ".local")
         if not path.exists():
             detect_existing(docker, "aegisbridge-" + mode)
             if mode == "live" and credentials is None:
                 raise SetupError("Enter your first administrator account before installing.")
+        try:
+            prerequisites.check(docker, manifest)
+        except ValueError as error:
+            raise SetupError(str(error)) from None
         bind_engine(root, docker)
         copy_configs(root)
         # Exact existing image IDs may be reused without copying a multi-GB archive.
@@ -239,3 +330,4 @@ def install(root, mode, image_dir, digest, credentials, progress=lambda _: None,
             result["password"] = next(line.split("=", 1)[1] for line in path.read_text().splitlines()
                                       if line.startswith("DEMO_ADMIN="))
         return result
+

@@ -2,7 +2,7 @@
 
 AegisBridge helps security teams track assets, investigate alerts, prioritize vulnerabilities and collect evidence for audits. It brings security operations and governance, risk and compliance (GRC) into one workspace. A separate cyber range catalog maps lab systems and their relationships.
 
-## Run locally
+## Run locally (developer/source preview)
 
 Install Git, Python 3.9+ and Docker with Compose v2.20+ using Linux containers. Start Docker Desktop on Mac or Windows. On Linux start Docker Engine with the Compose plugin. The initial build downloads software. No hosted account is needed to run the app.
 
@@ -43,8 +43,86 @@ pulling or building, and checks service health before offering the local URL.
 It refuses an existing source-launcher workspace; do not use it to migrate your
 existing lab. Private configuration and recovery files remain in
 `~/.aegisbridge/desktop-install`. Back up the recovery file offline. Graphical password recovery and data-preserving service controls are available.
-The preview does not automatically migrate existing installations. Signed production delivery, transactional upgrades/rollback and real-device acceptance remain pending.
+The preview does not automatically migrate existing installations. Signed production delivery, configuration/dependency migrations and real-device acceptance remain pending.
 Windows file protection uses the user's existing home directory ACLs.
+
+### Versioned offline release media (preview)
+
+A release preparer can assemble one platform-specific folder from trusted
+installer, application-image, Docker-runtime and (Linux only) Wazuh media.
+The folder contains an independently authenticated `release.json` catalog:
+
+- `installer/`: the native EXE, DMG or DEB for the selected platform.
+- `application/`: exact application image archive and manifest.
+- `runtime/`: vendor runtime files and runtime manifest.
+- `wazuh/`: pinned Wazuh image archive and source configuration (Linux).
+
+On a trusted build computer, first obtain the existing component manifests,
+native setup package and third-party runtime packages through authorized
+channels. Preserve the independent SHA-512 values. Assemble with:
+
+```sh
+python3 -m deploy.local.release_media assemble ./release-0.1.0-windows \
+  --version 0.1.0 --revision EXACT_SOURCE_COMMIT_SHA \
+  --target windows/amd64 \
+  --application ./app-media --application-sha512 TRUSTED_APP_DIGEST \
+  --runtime ./runtime-media --runtime-sha512 TRUSTED_RUNTIME_DIGEST \
+  --installer ./AegisBridgeSetup-windows.exe --installer-sha512 TRUSTED_INSTALLER_DIGEST
+```
+
+For Linux add `--wazuh ./wazuh-media --wazuh-sha512 TRUSTED_WAZUH_DIGEST`
+and select `linux/amd64`. macOS targets are `macos/amd64` and `macos/arm64`;
+use the matching native DMG. Verify the completed folder with
+`python3 -m deploy.local.release_media verify ./release-0.1.0-windows --sha512 TRUSTED_RELEASE_DIGEST --target windows/amd64`.
+Assembly copies only explicitly allowed payloads, verifies staged bytes and
+refuses an existing destination. It does not download, publish, execute or
+redistribute vendor software.
+
+On the target, independently verify the native installer before running it,
+then select **Use release media** in the installed GUI and enter the separately
+trusted release digest. The app, runtime and Linux monitoring components are
+selected automatically. **Check prerequisites** verifies the local Docker
+engine, Compose, minimum CPU/RAM, platform and host staging capacity; the
+daemon's own disk capacity still needs sufficient space. Each actual import or
+runtime installation verifies its staged bytes again. **Install Docker** and
+**Set up monitoring** still require explicit permission.
+
+This is an assembly and guided-install preview, not a signed production
+distribution. Complete vendor dependencies (including virtualization and OS
+dependencies), licensing, offline feed data, physical installation and actual cross-platform upgrade/rollback
+acceptance still require independent validation. No release archive is
+automatically published or downloaded.
+
+### One-command Windows setup from prepared release media (preview)
+
+From a trusted local copy of the setup tooling, use Windows PowerShell:
+
+```powershell
+.\deploy\local\packaging\install-windows.ps1 -Release 'E:\AegisBridge-release' -Sha512 TRUSTED_RELEASE_DIGEST
+```
+
+Here the folder and digest are supplied by the release preparer. The bootstrap
+verifies the independently trusted catalog, stages and checks the native
+installer, and launches it with the local release selected. Leave the launch
+option selected on the native installer's finish page. No separate Docker
+download, Git clone, Python installation or online package lookup is needed on
+the target **when complete runtime media and OS prerequisites are present**.
+For an already installed setup GUI, supply `--release PATH --release-sha512 DIGEST`
+to select the same verified media on any supported platform.
+
+Enter your local account details and choose **Verify and install**. If the local
+Docker executable is missing, the wizard offers the runtime installer included
+in the verified media. Vendor terms, administrator approval, OS prerequisites
+and possible reboot still apply. The wizard clears passwords before runtime
+installation; after the runtime is ready, launch the wizard with the same
+release again and enter the account details. An existing but stopped engine
+must be started; setup will not replace it automatically.
+
+This preview does not distribute Docker Desktop or other vendor components
+without authorization, does not remove the underlying container engine, and
+does not yet publish a WinGet or Homebrew package. A signed release with
+authorized complete vendor payloads is required before a public download
+command can be offered.
 
 ### Local Docker prerequisite installer
 
@@ -78,6 +156,36 @@ The restore refuses existing application resources, verifies file hashes and
 rejects unsafe tar entries before creating volumes. It does not restore Wazuh
 data or perform a schema upgrade; failed partial restores require explicit
 local intervention. Do not use the wizard to modify an existing source-based lab.
+
+### Cold offline application updates and rollback (preview)
+
+For a wizard-managed installation, select trusted media containing new app
+images for the **same platform and Compose configuration**. Stop both Live
+and Demo (if installed). Run **Stage offline update** with the trusted image
+manifest digest, then **Start** each workspace and verify sign-in, data and
+services. Use **Finish update** only after verifying all affected workspaces.
+
+The updater refuses existing non-wizard resources, running workspaces, changes
+to shared PostgreSQL/Valkey/SeaweedFS image identities and configuration changes.
+It creates a persistent recovery journal, retains old application images under
+local rollback aliases and clones each database/object volume through a
+read-only source mount before importing new images. Database migrations run
+only on the new generation. There is no volume deletion or network access.
+
+To undo an update, stop both workspaces and choose **Roll back update**. This
+selects the old images and original data volumes. Changes made after the update
+remain in the newer volumes; they are not merged back into the old database.
+An interrupted update refuses normal workspace startup until rollback succeeds.
+After rollback, start and verify each workspace, then finish the operation.
+The wizard retains previous generations and update history; it does not prune
+or automatically reclaim disk space. Save independently verified cold backups
+and recovery keys separately.
+
+This is a same-configuration update preview, not a general database/dependency
+migration engine. Wazuh data remains independently owned by its managed stack;
+combined Wazuh backup/restore is still pending. Old setup executables are
+blocked by the new persistent advisory lock; an interrupted legacy setup lock
+is deliberately not auto-removed.
 
 ### Offline managed Wazuh preview (Linux host)
 
@@ -271,3 +379,4 @@ Open `smoke-results/index.html` for timings and results. Browser failures can in
 Live Asset Inventory displays the last observed agent status separately from the last seen timestamp. After 30 minutes without a fresh monitoring observation, the displayed status is stale; a late older snapshot cannot overwrite a newer observation. The vulnerability poll pages distinct endpoint/CVE pairs, up to 1000 per run. If the bound is reached, the run is partial and the next scheduled poll resumes from the indexer continuation key. Findings and continuation are committed atomically; a failed poll does not advance the checkpoint. Completing the scan clears the checkpoint so the next cycle revisits earlier keys. Changing the configured indexer origin or reader resets the cursor. This is a rolling scan, not a point-in-time snapshot. Existing findings are never automatically closed due to absence from a partial or empty poll.
 
 Live Asset Inventory now shows each monitoring source’s latest result, last successful poll and (for vulnerability sync) last scan completion. Polls overdue by 12 minutes are distinguished from device status. The selected asset shows up to 100 reported health changes (including the first observation following a gap over 30 minutes); no synthetic outage events are inferred. History starts on upgrade, and repeated or out-of-order observations are not recorded. The Add device guide offers copy buttons and prompts for a private file path in the endpoint terminal, never for key content in the browser.
+
