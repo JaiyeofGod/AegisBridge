@@ -1,4 +1,5 @@
 """AegisBridge native offline setup preview (Python/Tk is bundled by release builds)."""
+import argparse
 import os
 import queue
 import shutil
@@ -11,7 +12,7 @@ import webbrowser
 
 from deploy.local import install_wizard as wizard
 from deploy.local import offline_bundle as bundle
-from deploy.local import runtime_setup, workspace_lifecycle as lifecycle
+from deploy.local import prerequisites, release_media, runtime_setup, workspace_lifecycle as lifecycle, workspace_upgrade
 
 
 def find_docker():
@@ -30,12 +31,32 @@ def find_docker():
     raise wizard.SetupError("Install and start a trusted local Docker engine with Compose first.")
 
 
+def selected_release(folder, digest):
+    path = Path(folder).absolute()
+    return path, release_media.read_index(path, digest.strip())
+
+
+def startup_release(argv, env):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--release")
+    parser.add_argument("--release-sha512")
+    parser.add_argument("--release-check", action="store_true")
+    args = parser.parse_args(argv)
+    folder, digest = args.release, args.release_sha512
+    if not folder and not digest:
+        folder, digest = env.get("AEGIS_SETUP_RELEASE"), env.get("AEGIS_SETUP_RELEASE_SHA512")
+    if bool(folder) != bool(digest) or (args.release_check and not folder):
+        parser.error("Supply both a release folder and its independently trusted SHA-512.")
+    return (selected_release(folder, digest) if folder else None), args.release_check
+
+
 class App:
-    def __init__(self, root):
+    def __init__(self, root, initial_release=None):
         self.root = root
         self.busy = False
         self.events = queue.Queue()
         self.result = None
+        self.release = None
         root.title("AegisBridge | Local setup")
         root.geometry("860x780")
         root.minsize(800, 740)
@@ -78,6 +99,9 @@ class App:
         self.browse = ttk.Button(frame, text="Browse…", command=self.choose)
         self.browse.grid(row=3, column=2, sticky="e", padx=(8, 0))
         self.controls.append(self.browse)
+        self.media = ttk.Button(frame, text="Use release media", command=self.choose_release)
+        self.media.grid(row=4, column=2, sticky="e", padx=(8, 0))
+        self.controls.append(self.media)
         self.note = ttk.Label(frame, wraplength=650, text=(
             "Use a trusted local Docker engine and a previously obtained image bundle. "
             "Verify its manifest digest through a separate trusted source. Existing source-based "
@@ -95,9 +119,12 @@ class App:
         self.bar.grid(row=13, column=0, columnspan=3, sticky="ew")
         buttons = ttk.Frame(frame)
         buttons.grid(row=14, column=0, columnspan=3, sticky="e", pady=(12, 0))
-        self.runtime = ttk.Button(buttons, text="Install Docker", command=self.install_runtime)
+        self.runtime = ttk.Button(buttons, text="Install runtime", command=self.install_runtime)
         self.runtime.pack(side="left", padx=(0, 8))
         self.controls.append(self.runtime)
+        preflight = ttk.Button(buttons, text="Check prerequisites", command=self.check_prerequisites)
+        preflight.pack(side="left", padx=(0, 8))
+        self.controls.append(preflight)
         self.launch = ttk.Button(buttons, text="Open workspace", command=self.open_workspace, state="disabled")
         self.launch.pack(side="right", padx=(8, 0))
         self.install = ttk.Button(buttons, text="Verify and install", command=self.begin)
@@ -113,7 +140,16 @@ class App:
         monitor = ttk.Button(frame, text="Set up monitoring (Linux)", command=self.setup_monitoring)
         monitor.grid(row=16, column=0, columnspan=3, sticky="w", pady=(8, 0))
         self.controls.append(monitor)
+        updates = ttk.Frame(frame)
+        updates.grid(row=17, column=0, columnspan=3, sticky="ew", pady=(8, 0))
+        for action, title in (("update", "Stage offline update"), ("rollback", "Roll back update"),
+                              ("finish_update", "Finish update")):
+            button = ttk.Button(updates, text=title, command=lambda a=action: self.maintain(a))
+            button.pack(side="left", padx=(0, 8))
+            self.controls.append(button)
         self.mode_changed()
+        if initial_release:
+            self.select_release(initial_release)
         self.root.after(100, self.poll)
 
     def mode_changed(self):
@@ -125,7 +161,55 @@ class App:
     def choose(self):
         path = filedialog.askdirectory(parent=self.root, mustexist=True)
         if path:
+            self.release = None
             self.values["directory"].set(path)
+
+    def choose_release(self):
+        folder = filedialog.askdirectory(parent=self.root, mustexist=True, title="Verified offline release")
+        if not folder:
+            return
+        digest = simpledialog.askstring("Release verification", "Enter the independently trusted release.json SHA-512:", parent=self.root)
+        if not digest:
+            return
+        try:
+            selected = selected_release(folder, digest)
+        except (ValueError, OSError, KeyError, TypeError):
+            self.status.set("Release verification failed. Check its trusted digest, platform and required components.")
+            return
+        self.select_release(selected)
+
+    def select_release(self, selection):
+        folder, selected = selection
+        self.release = selection
+        self.values["directory"].set(str(folder / "application"))
+        self.values["digest"].set(selected["components"]["application"])
+        self.status.set("Release " + selected["version"] + " manifests verified. Enter account details and select Verify and install. If the local runtime is missing, setup will offer to install it from the release media.")
+
+    def check_prerequisites(self):
+        if self.busy:
+            return
+        try:
+            values = {key: value.get() for key, value in self.values.items()}
+            manifest = bundle.read_manifest(Path(values["directory"]), values["digest"].strip())
+            executable = find_docker()
+        except (ValueError, OSError, KeyError, TypeError) as error:
+            self.status.set(str(error) if isinstance(error, wizard.SetupError) else "Select a verified application bundle and install/start local Docker first.")
+            return
+        self.busy = True
+        for control in self.controls:
+            control.configure(state="disabled")
+        self.bar.start(12)
+        self.status.set("Checking local Docker resources and staging space…")
+        def work():
+            try:
+                result = prerequisites.check(bundle.LocalDocker(executable=executable), manifest)
+                self.events.put(("runtime", f"Local engine ready: {result['cpu']} CPUs, {result['memory_gib']} GiB RAM. "
+                                 + ("Verified images cached." if result["cached"] else "Host staging space available. Image import will also require Docker disk space.")))
+            except ValueError as error:
+                self.events.put(("error", str(error)))
+            except (Exception, SystemExit):
+                self.events.put(("error", "Local Docker is unavailable. Start its service or complete vendor setup or reboot, then retry."))
+        threading.Thread(target=work, daemon=False).start()
 
     def setup_monitoring(self):
         if self.busy:
@@ -133,12 +217,16 @@ class App:
         if not sys.platform.startswith("linux"):
             self.status.set("Managed offline Wazuh currently requires a Linux host or Linux VM.")
             return
-        folder = filedialog.askdirectory(parent=self.root, mustexist=True, title="Verified Wazuh media")
-        if not folder:
-            return
-        digest = simpledialog.askstring("Wazuh media verification", "Enter the independently trusted Wazuh manifest SHA-512:", parent=self.root)
-        if not digest:
-            return
+        if self.release and "wazuh" in self.release[1]["components"]:
+            folder = self.release[0] / "wazuh"
+            digest = self.release[1]["components"]["wazuh"]
+        else:
+            folder = filedialog.askdirectory(parent=self.root, mustexist=True, title="Verified Wazuh media")
+            if not folder:
+                return
+            digest = simpledialog.askstring("Wazuh media verification", "Enter the independently trusted Wazuh manifest SHA-512:", parent=self.root)
+            if not digest:
+                return
         if not messagebox.askyesno("Install local monitoring",
                 "Prepare verified local Wazuh services and restart Live to connect its read-only worker? Existing source-based Wazuh installations will not be taken over.",
                 parent=self.root):
@@ -164,11 +252,34 @@ class App:
             return
         mode = self.mode.get()
         credentials = None
-        restore_folder = restore_digest = None
+        restore_folder = restore_digest = update_folder = update_digest = None
         try:
             executable = find_docker()
         except wizard.SetupError as error:
             self.status.set(str(error))
+            return
+        if action == "update":
+            if self.release:
+                update_folder = self.release[0] / "application"
+                update_digest = self.release[1]["components"]["application"]
+            else:
+                update_folder = filedialog.askdirectory(parent=self.root, mustexist=True, title="Verified update image bundle")
+                if not update_folder:
+                    return
+                update_digest = simpledialog.askstring("Update verification", "Enter the independently trusted manifest SHA-512:", parent=self.root)
+                if not update_digest:
+                    return
+            if not messagebox.askyesno("Stage local update",
+                    "Stop both workspaces first. This will copy data to new local volumes and retain previous images and original volumes. The update requires disk space for full data copies and images. Proceed?",
+                    parent=self.root):
+                return
+        if action == "rollback" and not messagebox.askyesno("Roll back local update",
+                "Stop both workspaces first. Select the previous image and data generation? Changes since the update remain in the newer volumes, not in the restored workspace.",
+                parent=self.root):
+            return
+        if action == "finish_update" and not messagebox.askyesno("Finish verified update",
+                "Archive the rollback point after verifying every installed workspace? Previous volumes and images remain; the quick rollback action will no longer select them.",
+                parent=self.root):
             return
         if action == "restore":
             restore_folder = filedialog.askdirectory(parent=self.root, mustexist=True, title="Select private backup folder")
@@ -206,6 +317,12 @@ class App:
                 docker = bundle.LocalDocker(executable=executable)
                 if action == "restore":
                     result = lifecycle.restore(wizard.default_state(), Path(restore_folder), restore_digest.strip(), docker)
+                elif action == "update":
+                    result = workspace_upgrade.update(wizard.default_state(), Path(update_folder), update_digest.strip(), docker)
+                elif action == "rollback":
+                    result = workspace_upgrade.rollback(wizard.default_state(), docker)
+                elif action == "finish_update":
+                    result = workspace_upgrade.finish(wizard.default_state(), docker)
                 else:
                     result = lifecycle.execute(wizard.default_state(), mode, action, docker, credentials)
                 self.events.put(("maintenance", result))
@@ -218,12 +335,16 @@ class App:
     def install_runtime(self):
         if self.busy:
             return
-        folder = filedialog.askdirectory(parent=self.root, mustexist=True, title="Verified Docker runtime media")
-        if not folder:
-            return
-        digest = simpledialog.askstring("Trusted runtime digest", "Enter the independently trusted SHA-512 of runtime.json:", parent=self.root)
-        if not digest:
-            return
+        if self.release:
+            folder = self.release[0] / "runtime"
+            digest = self.release[1]["components"]["runtime"]
+        else:
+            folder = filedialog.askdirectory(parent=self.root, mustexist=True, title="Verified Docker runtime media")
+            if not folder:
+                return
+            digest = simpledialog.askstring("Trusted runtime digest", "Enter the independently trusted SHA-512 of runtime.json:", parent=self.root)
+            if not digest:
+                return
         if not messagebox.askyesno("Install local Docker engine",
                 "Install the verified vendor runtime on this computer? It may request administrator approval, vendor terms, prerequisites or a reboot. Existing application data will not be modified.",
                 parent=self.root):
@@ -256,7 +377,18 @@ class App:
             credentials = None
             if mode == "live" and any(values[k] for k in ("name", "organization", "email", "password", "confirmation")):
                 credentials = wizard.validate_live(*(values[k] for k in ("name", "organization", "email", "password", "confirmation")))
-            executable = find_docker()
+            try:
+                executable = find_docker()
+            except wizard.SetupError:
+                if self.release is None:
+                    raise
+                # No account or workspace mutation until the runtime is ready.
+                # Consent and vendor dialogs still apply; do not keep credentials
+                # in memory or on screen while a separate installer runs.
+                self.values["password"].set("")
+                self.values["confirmation"].set("")
+                self.install_runtime()
+                return
         except wizard.SetupError as error:
             self.status.set(str(error))
             return
@@ -331,14 +463,29 @@ def main():
         assert len(bundle.config_hashes()) == 3
         assert tk.Tcl().eval("info patchlevel")
         return
-    root = tk.Tk()
-    App(root)
     if sys.argv[1:] == ["--ui-test"]:
+        root = tk.Tk()
+        App(root)
         root.update_idletasks()
         root.destroy()
         return
+    try:
+        initial, check_only = startup_release(sys.argv[1:], os.environ)
+    except (ValueError, OSError, KeyError, TypeError):
+        if "--release-check" in sys.argv[1:]:
+            raise SystemExit("Release verification failed.")
+        root = tk.Tk()
+        root.withdraw()
+        messagebox.showerror("AegisBridge setup", "Release verification failed. Use a trusted release and its separately obtained digest.", parent=root)
+        root.destroy()
+        raise SystemExit(1)
+    if check_only:
+        return
+    root = tk.Tk()
+    App(root, initial_release=initial)
     root.mainloop()
 
 
 if __name__ == "__main__":
     main()
+
