@@ -2,7 +2,7 @@
 
 AegisBridge helps security teams track assets, investigate alerts, prioritize vulnerabilities and collect evidence for audits. It brings security operations and governance, risk and compliance (GRC) into one workspace. A separate cyber range catalog maps lab systems and their relationships.
 
-## Run locally
+## Run locally (developer/source preview)
 
 Install Git, Python 3.9+ and Docker with Compose v2.20+ using Linux containers. Start Docker Desktop on Mac or Windows. On Linux start Docker Engine with the Compose plugin. The initial build downloads software. No hosted account is needed to run the app.
 
@@ -45,6 +45,53 @@ existing lab. Private configuration and recovery files remain in
 `~/.aegisbridge/desktop-install`. Back up the recovery file offline. Graphical password recovery and data-preserving service controls are available.
 The preview does not automatically migrate existing installations. Signed production delivery, transactional upgrades/rollback and real-device acceptance remain pending.
 Windows file protection uses the user's existing home directory ACLs.
+
+### Versioned offline release media (preview)
+
+A release preparer can assemble one platform-specific folder from trusted
+installer, application-image, Docker-runtime and (Linux only) Wazuh media.
+The folder contains an independently authenticated `release.json` catalog:
+
+- `installer/`: the native EXE, DMG or DEB for the selected platform.
+- `application/`: exact application image archive and manifest.
+- `runtime/`: vendor runtime files and runtime manifest.
+- `wazuh/`: pinned Wazuh image archive and source configuration (Linux).
+
+On a trusted build computer, first obtain the existing component manifests,
+native setup package and third-party runtime packages through authorized
+channels. Preserve the independent SHA-512 values. Assemble with:
+
+```sh
+python3 -m deploy.local.release_media assemble ./release-0.1.0-windows \
+  --version 0.1.0 --revision EXACT_SOURCE_COMMIT_SHA \
+  --target windows/amd64 \
+  --application ./app-media --application-sha512 TRUSTED_APP_DIGEST \
+  --runtime ./runtime-media --runtime-sha512 TRUSTED_RUNTIME_DIGEST \
+  --installer ./AegisBridgeSetup-windows.exe --installer-sha512 TRUSTED_INSTALLER_DIGEST
+```
+
+For Linux add `--wazuh ./wazuh-media --wazuh-sha512 TRUSTED_WAZUH_DIGEST`
+and select `linux/amd64`. macOS targets are `macos/amd64` and `macos/arm64`;
+use the matching native DMG. Verify the completed folder with
+`python3 -m deploy.local.release_media verify ./release-0.1.0-windows --sha512 TRUSTED_RELEASE_DIGEST --target windows/amd64`.
+Assembly copies only explicitly allowed payloads, verifies staged bytes and
+refuses an existing destination. It does not download, publish, execute or
+redistribute vendor software.
+
+On the target, independently verify the native installer before running it,
+then select **Use release media** in the installed GUI and enter the separately
+trusted release digest. The app, runtime and Linux monitoring components are
+selected automatically. **Check prerequisites** verifies the local Docker
+engine, Compose, minimum CPU/RAM, platform and host staging capacity; the
+daemon's own disk capacity still needs sufficient space. Each actual import or
+runtime installation verifies its staged bytes again. **Install Docker** and
+**Set up monitoring** still require explicit permission.
+
+This is an assembly and guided-install preview, not a signed production
+distribution. Complete vendor dependencies (including virtualization and OS
+dependencies), licensing, offline feed data, physical installation, upgrade and
+rollback acceptance still require independent validation. No release archive is
+automatically published or downloaded.
 
 ### Local Docker prerequisite installer
 
@@ -271,3 +318,4 @@ Open `smoke-results/index.html` for timings and results. Browser failures can in
 Live Asset Inventory displays the last observed agent status separately from the last seen timestamp. After 30 minutes without a fresh monitoring observation, the displayed status is stale; a late older snapshot cannot overwrite a newer observation. The vulnerability poll pages distinct endpoint/CVE pairs, up to 1000 per run. If the bound is reached, the run is partial and the next scheduled poll resumes from the indexer continuation key. Findings and continuation are committed atomically; a failed poll does not advance the checkpoint. Completing the scan clears the checkpoint so the next cycle revisits earlier keys. Changing the configured indexer origin or reader resets the cursor. This is a rolling scan, not a point-in-time snapshot. Existing findings are never automatically closed due to absence from a partial or empty poll.
 
 Live Asset Inventory now shows each monitoring source’s latest result, last successful poll and (for vulnerability sync) last scan completion. Polls overdue by 12 minutes are distinguished from device status. The selected asset shows up to 100 reported health changes (including the first observation following a gap over 30 minutes); no synthetic outage events are inferred. History starts on upgrade, and repeated or out-of-order observations are not recorded. The Add device guide offers copy buttons and prompts for a private file path in the endpoint terminal, never for key content in the browser.
+

@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import start
-from deploy.local import offline_bundle as bundle
+from deploy.local import offline_bundle as bundle, prerequisites
 
 ACCOUNT = ["exec", "-T", "api", "/app/apps/api/.venv/bin/python", "-m", "app.local_account"]
 URLS = {"live": "http://127.0.0.1:8788", "demo": "http://127.0.0.1:8787"}
@@ -200,6 +200,10 @@ def install(root, mode, image_dir, digest, credentials, progress=lambda _: None,
             detect_existing(docker, "aegisbridge-" + mode)
             if mode == "live" and credentials is None:
                 raise SetupError("Enter your first administrator account before installing.")
+        try:
+            prerequisites.check(docker, manifest)
+        except ValueError as error:
+            raise SetupError(str(error)) from None
         bind_engine(root, docker)
         copy_configs(root)
         # Exact existing image IDs may be reused without copying a multi-GB archive.
@@ -239,3 +243,4 @@ def install(root, mode, image_dir, digest, credentials, progress=lambda _: None,
             result["password"] = next(line.split("=", 1)[1] for line in path.read_text().splitlines()
                                       if line.startswith("DEMO_ADMIN="))
         return result
+

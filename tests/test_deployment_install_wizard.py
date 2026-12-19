@@ -33,7 +33,7 @@ class WizardTests(unittest.TestCase):
         self.docker.host = "unix:///var/run/docker.sock"
         self.docker.platform.return_value = "linux/amd64"
         self.docker.images.return_value = self.expected
-        self.docker.run.side_effect = lambda *args: '{"ID":"ci-disposable"}' if args[0] == "info" else ""
+        self.docker.run.side_effect = lambda *args: '{"ID":"ci-disposable","NCPU":4,"MemTotal":4294967296}' if args[0] == "info" else ""
         self.credentials = wizard.validate_live("Test Owner", "Test Workspace", "owner@example.invalid",
                                                 "DisposablePassword42!", "DisposablePassword42!")
 
@@ -145,3 +145,4 @@ class WizardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

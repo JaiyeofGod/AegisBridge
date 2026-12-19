@@ -11,7 +11,7 @@ import webbrowser
 
 from deploy.local import install_wizard as wizard
 from deploy.local import offline_bundle as bundle
-from deploy.local import runtime_setup, workspace_lifecycle as lifecycle
+from deploy.local import prerequisites, release_media, runtime_setup, workspace_lifecycle as lifecycle
 
 
 def find_docker():
@@ -36,6 +36,7 @@ class App:
         self.busy = False
         self.events = queue.Queue()
         self.result = None
+        self.release = None
         root.title("AegisBridge | Local setup")
         root.geometry("860x780")
         root.minsize(800, 740)
@@ -78,6 +79,9 @@ class App:
         self.browse = ttk.Button(frame, text="Browse…", command=self.choose)
         self.browse.grid(row=3, column=2, sticky="e", padx=(8, 0))
         self.controls.append(self.browse)
+        self.media = ttk.Button(frame, text="Use release media", command=self.choose_release)
+        self.media.grid(row=4, column=2, sticky="e", padx=(8, 0))
+        self.controls.append(self.media)
         self.note = ttk.Label(frame, wraplength=650, text=(
             "Use a trusted local Docker engine and a previously obtained image bundle. "
             "Verify its manifest digest through a separate trusted source. Existing source-based "
@@ -98,6 +102,9 @@ class App:
         self.runtime = ttk.Button(buttons, text="Install Docker", command=self.install_runtime)
         self.runtime.pack(side="left", padx=(0, 8))
         self.controls.append(self.runtime)
+        preflight = ttk.Button(buttons, text="Check prerequisites", command=self.check_prerequisites)
+        preflight.pack(side="left", padx=(0, 8))
+        self.controls.append(preflight)
         self.launch = ttk.Button(buttons, text="Open workspace", command=self.open_workspace, state="disabled")
         self.launch.pack(side="right", padx=(8, 0))
         self.install = ttk.Button(buttons, text="Verify and install", command=self.begin)
@@ -125,7 +132,51 @@ class App:
     def choose(self):
         path = filedialog.askdirectory(parent=self.root, mustexist=True)
         if path:
+            self.release = None
             self.values["directory"].set(path)
+
+    def choose_release(self):
+        folder = filedialog.askdirectory(parent=self.root, mustexist=True, title="Verified offline release")
+        if not folder:
+            return
+        digest = simpledialog.askstring("Release verification", "Enter the independently trusted release.json SHA-512:", parent=self.root)
+        if not digest:
+            return
+        try:
+            selected = release_media.read_index(Path(folder), digest.strip())
+        except (ValueError, OSError, KeyError, TypeError):
+            self.status.set("Release verification failed. Check its trusted digest, platform and required components.")
+            return
+        self.release = (Path(folder), selected)
+        self.values["directory"].set(str(Path(folder) / "application"))
+        self.values["digest"].set(selected["components"]["application"])
+        self.status.set("Release " + selected["version"] + " manifests verified. Check prerequisites, then install. Runtime and monitoring media are selected automatically.")
+
+    def check_prerequisites(self):
+        if self.busy:
+            return
+        try:
+            values = {key: value.get() for key, value in self.values.items()}
+            manifest = bundle.read_manifest(Path(values["directory"]), values["digest"].strip())
+            executable = find_docker()
+        except (ValueError, OSError, KeyError, TypeError) as error:
+            self.status.set(str(error) if isinstance(error, wizard.SetupError) else "Select a verified application bundle and install/start local Docker first.")
+            return
+        self.busy = True
+        for control in self.controls:
+            control.configure(state="disabled")
+        self.bar.start(12)
+        self.status.set("Checking local Docker resources and staging space…")
+        def work():
+            try:
+                result = prerequisites.check(bundle.LocalDocker(executable=executable), manifest)
+                self.events.put(("runtime", f"Local engine ready: {result['cpu']} CPUs, {result['memory_gib']} GiB RAM. "
+                                 + ("Verified images cached." if result["cached"] else "Host staging space available. Image import will also require Docker disk space.")))
+            except ValueError as error:
+                self.events.put(("error", str(error)))
+            except (Exception, SystemExit):
+                self.events.put(("error", "Local Docker is unavailable. Start its service or complete vendor setup or reboot, then retry."))
+        threading.Thread(target=work, daemon=False).start()
 
     def setup_monitoring(self):
         if self.busy:
@@ -133,12 +184,16 @@ class App:
         if not sys.platform.startswith("linux"):
             self.status.set("Managed offline Wazuh currently requires a Linux host or Linux VM.")
             return
-        folder = filedialog.askdirectory(parent=self.root, mustexist=True, title="Verified Wazuh media")
-        if not folder:
-            return
-        digest = simpledialog.askstring("Wazuh media verification", "Enter the independently trusted Wazuh manifest SHA-512:", parent=self.root)
-        if not digest:
-            return
+        if self.release and "wazuh" in self.release[1]["components"]:
+            folder = self.release[0] / "wazuh"
+            digest = self.release[1]["components"]["wazuh"]
+        else:
+            folder = filedialog.askdirectory(parent=self.root, mustexist=True, title="Verified Wazuh media")
+            if not folder:
+                return
+            digest = simpledialog.askstring("Wazuh media verification", "Enter the independently trusted Wazuh manifest SHA-512:", parent=self.root)
+            if not digest:
+                return
         if not messagebox.askyesno("Install local monitoring",
                 "Prepare verified local Wazuh services and restart Live to connect its read-only worker? Existing source-based Wazuh installations will not be taken over.",
                 parent=self.root):
@@ -218,12 +273,16 @@ class App:
     def install_runtime(self):
         if self.busy:
             return
-        folder = filedialog.askdirectory(parent=self.root, mustexist=True, title="Verified Docker runtime media")
-        if not folder:
-            return
-        digest = simpledialog.askstring("Trusted runtime digest", "Enter the independently trusted SHA-512 of runtime.json:", parent=self.root)
-        if not digest:
-            return
+        if self.release:
+            folder = self.release[0] / "runtime"
+            digest = self.release[1]["components"]["runtime"]
+        else:
+            folder = filedialog.askdirectory(parent=self.root, mustexist=True, title="Verified Docker runtime media")
+            if not folder:
+                return
+            digest = simpledialog.askstring("Trusted runtime digest", "Enter the independently trusted SHA-512 of runtime.json:", parent=self.root)
+            if not digest:
+                return
         if not messagebox.askyesno("Install local Docker engine",
                 "Install the verified vendor runtime on this computer? It may request administrator approval, vendor terms, prerequisites or a reboot. Existing application data will not be modified.",
                 parent=self.root):
@@ -342,3 +401,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
