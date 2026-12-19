@@ -106,3 +106,40 @@ def register(name, approved, *, agent_ip=None):
     print(f"Registered {name} (ID {agent_id}). Private key saved to {destination}.")
     print("The endpoint is not connected yet. Do not share the key.")
     return destination
+
+
+
+STATUS_ROW = re.compile(r"^\s*ID: (\d+), Name: ([^,]+), IP: ([^,]+), ([^,\n]+)\s*$")
+
+
+def observed_status(output, name, agent_id):
+    """Read only the specified registered identity; never infer absence as active."""
+    matches = [match.groups() for line in output.splitlines()
+               if (match := STATUS_ROW.fullmatch(line))
+               and (match[1] == agent_id or match[2].casefold() == name.casefold())]
+    if len(matches) != 1 or matches[0][:2] != (agent_id, name):
+        raise ValueError("Agent identity is absent or ambiguous; verify registration on the manager.")
+    return {"Active": "active", "Disconnected": "disconnected", "Never connected": "never_connected",
+            "Pending": "pending"}.get(matches[0][3].strip(), "unknown")
+
+
+def wait_active(name, agent_id, seconds=120):
+    """Bounded retry of manager status, not an endpoint command or new enrollment."""
+    name = validate_name(name)
+    if not re.fullmatch(r"\d{3,8}", agent_id or "") or int(agent_id) == 0:
+        raise ValueError("Enter the registered non-manager agent ID.")
+    if type(seconds) is not int or not 0 <= seconds <= 300:
+        raise ValueError("Wait duration must be 0–300 seconds.")
+    wazuh.check_local_docker()
+    stack = wazuh.validated_home()
+    deadline = time.monotonic() + seconds
+    while True:
+        state = observed_status(manager_call(stack, "/var/ossec/bin/agent_control", "-l"), name, agent_id)
+        if state == "active":
+            print(f"PASS {name} (ID {agent_id}) is Active on the manager; inventory polling may take longer.")
+            return True
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            print(f"NOT READY {name} (ID {agent_id}): {state}. Check local service and isolated TCP 1514 routing; retry without re-enrolling.")
+            return False
+        time.sleep(min(5, remaining))

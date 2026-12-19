@@ -31,6 +31,23 @@ jobs:
           python -m pip install pyinstaller==6.12.0
           python setup_gui.py --self-test
           python -m PyInstaller --noconfirm --clean --onedir --windowed --name AegisBridgeSetup --add-data "deploy/local/compose.yaml:deploy/local" --add-data "deploy/local/live.yaml:deploy/local" --add-data "deploy/local/managed-wazuh.yaml:deploy/local" setup_gui.py
+      - name: Build standalone POSIX endpoint setup preview
+        if: runner.os != 'Windows'
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile --name AegisBridgeAgent --paths . deploy/local/agent.py
+          dist/AegisBridgeAgent plan
+      - name: Verify offline endpoint media using disposable package bytes
+        run: python -m unittest discover -s tests -p 'test_deployment_endpoint_media.py' -v
+      - name: Save explicit endpoint helper preview
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: endpoint-helper-${{ matrix.os }}
+          path: |
+            dist/AegisBridgeAgent
+            deploy/local/windows-agent.ps1
+          if-no-files-found: error
+          retention-days: 7
       - name: Verify frozen application configuration and Tk runtime
         run: python -c "import subprocess,sys; from pathlib import Path; p=Path('dist/AegisBridgeSetup.app/Contents/MacOS/AegisBridgeSetup' if sys.platform=='darwin' else 'dist/AegisBridgeSetup/AegisBridgeSetup.exe' if sys.platform=='win32' else 'dist/AegisBridgeSetup/AegisBridgeSetup'); subprocess.run([str(p.resolve()), '--self-test'], check=True)"
       - name: Exercise frozen graphical interface under Linux display

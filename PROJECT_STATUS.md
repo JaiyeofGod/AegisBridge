@@ -151,3 +151,8 @@ Still verify at Phase 1 start:
 - Do not download datasets, install Wazuh, or fabricate evidence
 
 
+
+## Offline endpoint media and readiness follow-up
+
+- Native endpoint helper preview builds use PyInstaller on Linux/macOS and native PowerShell on Windows. Offline kit assembly verifies independently trusted helper and pinned package digests, binds target and exact filenames, and rejects extra files. Keys remain separate; native installer signatures and private-route guards still apply.
+- Read-only exact name/ID connection readiness polls are bounded and return nonzero on timeout; no automatic re-registration, remote command, revocation or deletion. Tested with disposable fixtures; real fresh device onboarding, production signing and complete runtime/OS dependencies remain open.

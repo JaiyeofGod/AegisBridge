@@ -596,8 +596,10 @@ def repair_certificates():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["preflight", "prepare", "repair-certificates", "enable-local-enrollment", "start", "status", "stop", "connect", "agents", "enroll", "register", "enable-sync", "enable-lab-network", "disable-lab-network"])
+    parser.add_argument("action", choices=["preflight", "prepare", "repair-certificates", "enable-local-enrollment", "start", "status", "stop", "connect", "agents", "enroll", "register", "wait-agent", "enable-sync", "enable-lab-network", "disable-lab-network"])
     parser.add_argument("--name")
+    parser.add_argument("--agent-id")
+    parser.add_argument("--wait-seconds", type=int, default=120)
     parser.add_argument("--bind-ip")
     parser.add_argument("--agent-ip")
     parser.add_argument("--isolated-lab", action="store_true")
@@ -630,6 +632,13 @@ def main():
                             args.apply, args.isolated_lab)
             except ValueError as error:
                 sys.exit(str(error))
+        elif args.action == "wait-agent":
+            from deploy.local.enrollment import wait_active
+            try:
+                if not wait_active(args.name, args.agent_id, args.wait_seconds):
+                    sys.exit(1)
+            except ValueError as error:
+                sys.exit(str(error))
         elif args.action == "register":
             from deploy.local.enrollment import register
             try:
@@ -658,3 +667,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
