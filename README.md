@@ -455,3 +455,22 @@ authenticated local administrator session and CSRF token. None deploys a rule,
 suppresses alerts, executes commands, or remediates an endpoint automatically.
 Physical network isolation, sensor installation, real-event acceptance and
 production feed distribution remain separate gates.
+
+### Local workflow development preview (Phase 7–10)
+
+Live-only authenticated endpoints under `/api/v1/local/workflows` extend existing incident,
+risk, governance, identity and dataset records. See the request models in `apps/api/app/api/v1/local_workflows.py` for exact request
+bodies; interactive API documentation remains disabled in Live. Mutation endpoints require CSRF and the corresponding role permissions. Case exports
+verify evidence bytes locally (maximum 32 MiB per object) and include a canonical metadata hash,
+not a digital signature. Governance mappings are operator-declared references, not official
+framework equivalence. Access review approvals never automatically grant privileges.
+
+The console-only `app.local_account create-user` command receives JSON on stdin with
+`email`, `name`, `password`, `role` (non-privileged initial role) and `new_key`
+(64 hex characters). Use only from the trusted local Live API container; generate and securely
+retain the recovery key offline. Never put secrets in command-line arguments or logs.
+
+For reproducible, authorized local research, `python -m app.services.local_research --sha256 DIGEST --authorized`
+reads numeric CSV from stdin; header `split,label,f1,...`, explicit train/test labels 0/1,
+fixed-point features 0–1, distinct vectors. The API additionally records declared source,
+revision and license metadata. Neither tool downloads data or sends predictions elsewhere.

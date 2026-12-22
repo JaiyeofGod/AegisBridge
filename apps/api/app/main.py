@@ -64,6 +64,9 @@ def create_app() -> FastAPI:
         from app.api.v1.local import router as local_router
 
         application.include_router(local_router)
+        from app.api.v1.local_workflows import router as workflows_router
+
+        application.include_router(workflows_router)
 
     def custom_openapi() -> dict:
         if application.openapi_schema:
@@ -99,3 +102,4 @@ def create_app() -> FastAPI:
 
 
 app = create_app()
+

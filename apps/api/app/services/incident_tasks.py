@@ -11,6 +11,7 @@ from app.api.errors import ApiError, not_found
 from app.core.config import get_settings
 from app.models.identity import User
 from app.models.incident import Incident, IncidentTask
+from app.models.local_workflows import LocalCaseContext
 from app.schemas.common import Page
 from app.schemas.incidents import (
     ACTIVE_TASK_STATUSES,
@@ -68,7 +69,7 @@ def create_incident_task(
     incident_id: str,
     body: IncidentTaskCreate,
 ) -> IncidentTaskRecord:
-    incident = _incident_by_human_id(session, incident_id)
+    incident = _editable_incident(session, principal, incident_id)
     title = _clean_title(body.title)
     assignee_id = _resolve_assignee_id(session, incident, body.assignee)
     now = datetime.now(UTC)
@@ -109,7 +110,7 @@ def update_incident_task(
     if not payload:
         raise ApiError(422, "validation_error", "At least one task field is required.")
 
-    incident = _incident_by_human_id(session, incident_id)
+    incident = _editable_incident(session, principal, incident_id)
     task = _task_for_incident(session, incident, task_id, for_update=True)
     if expected is not None:
         _assert_fresh(task.updated_at, expected)
@@ -214,6 +215,19 @@ def _audit(
     )
 
 
+def _editable_incident(session, principal, incident_id):
+    if not get_settings().is_local_live():
+        return _incident_by_human_id(session, incident_id)
+    incident = session.scalar(select(Incident).where(Incident.human_id == incident_id).with_for_update())
+    if incident is None or incident.organization_id != session.get(User, principal.user_id).organization_id:
+        raise not_found("Incident", incident_id)
+    if incident.status in ("closed", "resolved") and session.scalar(
+        select(LocalCaseContext.id).where(LocalCaseContext.incident_id == incident.id)
+    ):
+        raise ApiError(409, "conflict", "Closed case tasks cannot be edited.")
+    return incident
+
+
 def _incident_by_human_id(session: Session, incident_id: str) -> Incident:
     incident = session.scalar(select(Incident).where(Incident.human_id == incident_id))
     if incident is None:
@@ -308,3 +322,4 @@ def _record(incident_human_id: str, task: IncidentTask) -> IncidentTaskRecord:
         created_at=task.created_at,
         updated_at=task.updated_at,
     )
+

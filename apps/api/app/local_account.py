@@ -8,12 +8,15 @@ import re
 import sys
 from datetime import UTC, datetime
 
-from sqlalchemy import select, text, update
+from sqlalchemy import func, select, text, update
+from uuid import uuid4
 
 from app.bootstrap import BootstrapError, bootstrap_administrator, validate_bootstrap_password
 from app.core.db import SessionLocal
 from app.models.auth import AuthSession, UserCredential
-from app.models.identity import User
+from app.models.identity import User, Role, UserRole
+from app.security.permissions import SEVEN_ROLES, PRIVILEGED_ROLES
+from app.services.administration import _sync_role_catalog_entitlements
 from app.models.integration import Integration
 from app.models.organization import Organization
 from app.security.passwords import hash_password
@@ -25,6 +28,37 @@ def digest(key: str) -> str:
     if not re.fullmatch(r"[0-9a-f]{64}", key):
         raise BootstrapError("Invalid recovery key.")
     return hashlib.sha256(bytes.fromhex(key)).hexdigest()
+
+
+def create_user(db, org, data, replacement):
+    email = normalize_email(data["email"])
+    if len(email) > 254 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        raise BootstrapError("Enter a valid email address.")
+    validate_bootstrap_password(data["password"], email)
+    name = data["name"].strip()
+    role_name = data.get("role", "Read Only")
+    if role_name not in SEVEN_ROLES or role_name in PRIVILEGED_ROLES:
+        raise BootstrapError("Provision a non-privileged role first; elevation requires a separate administrator action.")
+    if not 1 <= len(name) <= 200:
+        raise BootstrapError("Name must be 1–200 characters.")
+    if db.scalar(select(User.id).where(func.lower(User.email) == email)):
+        raise BootstrapError("Account already exists.")
+    role = db.scalar(select(Role).where(Role.organization_id == org.id, Role.name == role_name))
+    if role is None:
+        raise BootstrapError("Local role catalog is unavailable.")
+    row = User(organization_id=org.id, human_id=f"USR-{uuid4().hex[:16].upper()}",
+        email=email, display_name=name, timezone_name="UTC", account_status="active")
+    db.add(row)
+    db.flush()
+    db.add(UserRole(user_id=row.id, role_id=role.id))
+    db.add(UserCredential(user_id=row.id, password_hash=hash_password(data["password"]),
+        algorithm="argon2id", recovery_digest=replacement))
+    _sync_role_catalog_entitlements(db, row.id, [role_name])
+    record_audit_event(db, organization_id=org.id, action="LOCAL_USER_PROVISION",
+        object_type="user", object_id=row.human_id, result="success",
+        actor_user_id=None, actor_label="local_console", source="local_console",
+        detail=f"Non-privileged initial role: {role_name}.")
+    return row.human_id
 
 
 def main() -> None:
@@ -64,6 +98,9 @@ def main() -> None:
                 )
             )
             db.scalars(select(UserCredential)).one().recovery_digest = replacement
+            return
+        if action == "create-user" and org is not None and org.data_origin == "operator":
+            print(create_user(db, org, data, replacement))
             return
         if action != "reset" or org is None or org.data_origin != "operator":
             raise BootstrapError("Cannot initialize this workspace.")
@@ -108,3 +145,4 @@ if __name__ == "__main__":
         main()
     except BootstrapError as error:
         raise SystemExit(str(error)) from None
+

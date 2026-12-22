@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['**']
-    paths: ['setup_gui.py', 'start.py', 'deploy/local/**', '.github/workflows/install-wizard.yml', 'tests/test_deployment_install_wizard.py', 'tests/test_deployment_guided_setup.py']
+    paths: ['setup_gui.py', 'start.py', 'deploy/local/**', 'apps/api/app/local_account.py', 'migrations/versions/**', '.github/workflows/install-wizard.yml', 'tests/test_deployment_install_wizard.py', 'tests/test_deployment_guided_setup.py']
   pull_request:
     branches: [main]
 permissions:
@@ -115,4 +115,5 @@ jobs:
             dist/AegisBridgeSetup-linux-*.deb
           if-no-files-found: error
           retention-days: 7
+
 

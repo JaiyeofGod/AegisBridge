@@ -608,6 +608,12 @@ print("PASS hardened Live startup guards")
                 input="SMOKE_EMAIL = " + repr(EMAIL) + "\nSMOKE_PASSWORD = " + repr(new) + "\n" +
                       (ROOT / "tests/local_security_smoke.py").read_text(),
             )
+        with step("Local incident, GRC, IAM and research workflows"):
+            live.run(
+                ["exec", "-T", "api", "/app/apps/api/.venv/bin/python", "-"],
+                input="SMOKE_EMAIL = " + repr(EMAIL) + "\nSMOKE_PASSWORD = " + repr(new) + "\n" +
+                      (ROOT / "tests/local_workflows_smoke.py").read_text(),
+            )
         with step("Live login throttling"):
             client = pw.request.new_context(base_url=BASE)
             try:

@@ -18,6 +18,9 @@ from starlette.responses import StreamingResponse
 from app.api.errors import ApiError, not_found
 from app.core.config import get_settings
 from app.models.evidence import Evidence, EvidenceControlLink, EvidenceObject
+from app.models.identity import User
+from app.models.incident import IncidentEvidence
+from app.models.local_workflows import LocalControlTrace
 from app.schemas.evidence import EvidenceDetail, EvidenceObjectDeleteResult
 from app.security.rbac import AuthenticatedPrincipal
 from app.services.audit_write import record_audit_event
@@ -41,6 +44,8 @@ def upload_evidence_object(
     settings = get_settings()
     backend = storage or get_object_storage()
     evidence = _load_evidence(session, evidence_id, for_update=True)
+    if settings.is_local_live() and evidence.organization_id != session.get(User, principal.user_id).organization_id:
+        raise ApiError(404, "not_found", "Local evidence not found.")
     if evidence.stored_object is not None:
         raise ApiError(
             409,
@@ -163,6 +168,11 @@ def download_evidence_object(
     settings = get_settings()
     backend = storage or get_object_storage()
     evidence = _load_evidence(session, evidence_id, for_update=False)
+    if settings.is_local_live():
+        if not principal.has_permission("evidence.download"):
+            raise ApiError(403, "forbidden", "Evidence download permission required.")
+        if evidence.organization_id != session.get(User, principal.user_id).organization_id:
+            raise ApiError(404, "not_found", "Local evidence not found.")
     obj = evidence.stored_object
     if obj is None:
         raise ApiError(404, "not_found", f"Evidence {evidence_id} has no stored object.")
@@ -208,10 +218,17 @@ def delete_evidence_object(
     settings = get_settings()
     backend = storage or get_object_storage()
     evidence = _load_evidence(session, evidence_id, for_update=True)
+    if settings.is_local_live() and evidence.organization_id != session.get(User, principal.user_id).organization_id:
+        raise ApiError(404, "not_found", "Local evidence not found.")
     obj = evidence.stored_object
     if obj is None:
         raise ApiError(404, "not_found", f"Evidence {evidence_id} has no stored object.")
 
+    if settings.is_local_live() and (
+        session.scalar(select(IncidentEvidence.id).where(IncidentEvidence.evidence_id == evidence.id).limit(1))
+        or session.scalar(select(LocalControlTrace.id).where(LocalControlTrace.evidence_id == evidence.id).limit(1))
+    ):
+        raise ApiError(409, "conflict", "Linked investigation/control evidence must be preserved.")
     object_key = obj.object_key
     filename = obj.original_filename
     size_bytes = obj.size_bytes
@@ -303,3 +320,4 @@ def _content_disposition(filename: str) -> str:
 
 def _guarded_stream(stream: Iterator[bytes]) -> Iterator[bytes]:
     yield from stream
+

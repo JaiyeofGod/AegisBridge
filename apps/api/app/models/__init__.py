@@ -63,6 +63,7 @@ from app.models.incident import (
 )
 from app.models.integration import Integration, IntegrationSyncRun, LocalAlertCheckpoint, LocalFindingCheckpoint, SyncJob, SyncState
 from app.models.intelligence_sync import IntelligenceSyncRun
+from app.models.local_workflows import LocalAccessRequest, LocalCaseContext, LocalControlTrace, LocalControlTarget
 from app.models.local_security import LocalNetworkEvent, LocalOsvReference, LocalRuleValidation, LocalSnapshotImport
 from app.models.organization import BusinessProcess, Department, Organization
 from app.models.policy import Policy, PolicyAcknowledgement, PolicyControlMapping, PolicyVersion
@@ -88,6 +89,10 @@ __all__ = [
     "LocalOsvReference",
     "LocalRuleValidation",
     "LocalSnapshotImport",
+    "LocalAccessRequest",
+    "LocalCaseContext",
+    "LocalControlTrace",
+    "LocalControlTarget",
     "AccessEntitlement",
     "AccessReview",
     "AccessReviewFinding",
