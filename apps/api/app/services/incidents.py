@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.api.errors import ApiError, not_found
 from app.core.config import get_settings
 from app.models.identity import User
+from app.models.local_workflows import LocalCaseContext
 from app.models.incident import Incident, IncidentEvidence, IncidentTask
 from app.schemas.common import Page
 from app.schemas.incidents import (
@@ -93,6 +94,13 @@ def update_incident(
         raise ApiError(422, "validation_error", "At least one incident field is required.")
 
     incident = _load_incident(session, incident_id, for_update=True)
+    if get_settings().is_local_live():
+        if incident.organization_id != session.get(User, principal.user_id).organization_id:
+            raise ApiError(404, "not_found", "Local incident not found.")
+        context = session.scalar(select(LocalCaseContext).where(LocalCaseContext.incident_id == incident.id))
+        if context and payload.get("status") in CLOSED_STATUSES:
+            if any(task.status in ACTIVE_TASK_STATUSES for task in incident.tasks) or not incident.evidence_links:
+                raise ApiError(409, "conflict", "Complete review tasks and link verified evidence before closure.")
     if expected is not None:
         _assert_fresh(
             incident.updated_at,
@@ -234,3 +242,4 @@ def _list_item(incident: Incident) -> IncidentListItem:
         open_task_count=open_tasks,
         evidence_count=len(incident.evidence_links),
     )
+

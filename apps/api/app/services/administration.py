@@ -5,12 +5,13 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.errors import ApiError, not_found
 from app.core.config import get_settings
 from app.models.audit import AuditEvent
+from app.models.auth import AuthSession
 from app.models.identity import (
     AccessEntitlement,
     AccessReview,
@@ -174,6 +175,8 @@ def update_access_review(
         raise ApiError(422, "validation_error", "At least one access-review field is required.")
 
     review = _load_access_review(session, review_id, for_update=True)
+    if get_settings().is_local_live() and review.human_id.startswith("ARL-"):
+        raise ApiError(409, "conflict", "Use the local review finding workflow.")
     if expected is not None:
         _assert_fresh(
             review.updated_at,
@@ -227,7 +230,11 @@ def update_user_status(
     if not payload:
         raise ApiError(422, "validation_error", "At least one user field is required.")
 
+    if get_settings().is_local_live():
+        session.execute(text("SELECT pg_advisory_xact_lock(18882155)"))
     user = _load_user(session, user_id, for_update=True)
+    if get_settings().is_local_live() and user.organization_id != session.get(User, principal.user_id).organization_id:
+        raise ApiError(404, "not_found", "Local user not found.")
     if expected is not None:
         _assert_fresh(
             user.updated_at,
@@ -249,6 +256,8 @@ def update_user_status(
             )
         user.account_status = new_status
         user.updated_at = datetime.now(UTC)
+        if get_settings().is_local_live():
+            session.execute(update(AuthSession).where(AuthSession.user_id == user.id, AuthSession.revoked_at.is_(None)).values(revoked_at=user.updated_at))
         settings = get_settings()
         record_audit_event(
             session,
@@ -279,7 +288,11 @@ def replace_user_roles(
         raise ApiError(422, "validation_error", "At least one role is required.")
 
     normalized = _normalize_role_names(requested)
+    if get_settings().is_local_live():
+        session.execute(text("SELECT pg_advisory_xact_lock(18882155)"))
     user = _load_user(session, user_id, for_update=True)
+    if get_settings().is_local_live() and user.organization_id != session.get(User, principal.user_id).organization_id:
+        raise ApiError(404, "not_found", "Local user not found.")
     if expected is not None:
         _assert_fresh(
             user.updated_at,
@@ -310,6 +323,8 @@ def replace_user_roles(
     _sync_role_catalog_entitlements(session, user.id, new_names)
 
     user.updated_at = datetime.now(UTC)
+    if get_settings().is_local_live():
+        session.execute(update(AuthSession).where(AuthSession.user_id == user.id, AuthSession.revoked_at.is_(None)).values(revoked_at=user.updated_at))
     settings = get_settings()
     record_audit_event(
         session,
@@ -548,3 +563,4 @@ def _role(session: Session, role: Role) -> RoleListItem:
         )
     codes = sorted(set(catalog) | set(stored))
     return RoleListItem(id=role.name, name=role.name, summary=role.summary, permissions=codes)
+

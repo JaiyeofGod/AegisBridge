@@ -182,3 +182,11 @@ Still verify at Phase 1 start:
   correlation/suppression and investigation ownership/handoff, physical benign scenario
   acceptance, and dedicated UI for these new workflows. Do not mark phases complete
   solely from synthetic fixtures.
+
+### Phase 7–10 local workflow development preview
+
+- Local case API creates manual investigation tasks, timeline notes and alert/risk/vulnerability links. Evidence bytes are verified before linking and manifest export. Closure requires finished tasks and linked evidence; no remote endpoint response is executed.
+- Local risk and control references, current/target profile, operator-declared cross-framework relationships and exact test/evidence traceability extend existing governance and policy APIs. Synthetic smoke coverage is not an official framework mapping or audit certification.
+- Local console user provisioning, independent access requests and review snapshots, audit export and session revocation support account lifecycle. Approval is not a grant; an authorized administrator must separately change roles.
+- The offline numeric CSV classifier compares a majority baseline and nearest centroid on explicit train/test splits with a supplied SHA-256, resource bounds and deterministic manifests. No external inference or raw-row storage; license authorization is operator-declared.
+- Still open: dedicated UI for these endpoints, full vendor risk and formal framework content, full grant/approval lifecycle, MFA, comprehensive legacy-route isolation audit, directory and optional Velociraptor integration, legal approval and real dataset experiments, physical acceptance. Synthetic CI fixtures do not complete entire phases.
