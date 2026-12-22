@@ -2,6 +2,8 @@
 import hashlib
 import json
 import tempfile
+import shutil
+import subprocess
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -57,6 +59,38 @@ class ReleaseTests(unittest.TestCase):
         self.app()
         self.runtime()
         self.installer()
+
+    @unittest.skipUnless(shutil.which("openssl"), "OpenSSL required for signature fixture")
+    def test_signed_release_tamper_and_trust(self):
+        from deploy.local import release_signature as signatures
+        self.prepare()
+        digest = release_media.seal(self.root, self.version, self.rev, self.target)
+        with tempfile.TemporaryDirectory() as outside:
+            private, public = Path(outside) / "key.pem", Path(outside) / "public.pem"
+            subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519", "-out", str(private)], check=True, capture_output=True)
+            subprocess.run(["openssl", "pkey", "-in", str(private), "-pubout", "-out", str(public)], check=True, capture_output=True)
+            pin = signatures.fingerprint(public)
+            with self.assertRaises(ValueError):
+                signatures.sign(self.root, digest, self.target, private, public, "0" * 64)
+            signatures.sign(self.root, digest, self.target, private, public, pin)
+            self.assertEqual(signatures.verify(self.root, self.target, public, pin)[0], digest)
+            with self.assertRaises(ValueError):
+                signatures.verify(self.root, self.target, public, "0" * 64)
+            extra = self.root / "extra"
+            extra.write_text("disposable unexpected file")
+            with self.assertRaisesRegex(ValueError, "Unexpected file"):
+                signatures.verify(self.root, self.target, public, pin)
+            extra.unlink()
+            archive = self.root / "application" / bundle.ARCHIVE
+            previous = archive.read_bytes()
+            archive.write_bytes(b"x" * len(previous))
+            with self.assertRaises(ValueError):
+                signatures.verify(self.root, self.target, public, pin)
+            archive.write_bytes(previous)
+            path = self.root / signatures.SIG
+            path.write_bytes(b"x" * 64)
+            with self.assertRaises(subprocess.CalledProcessError):
+                signatures.verify(self.root, self.target, public, pin)
 
     def test_seal_and_read_windows(self):
         self.prepare()

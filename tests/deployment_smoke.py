@@ -369,6 +369,14 @@ def browser_test(pw, password):
         reduced_motion="reduce",
         viewport={"width": 1440, "height": 960},
     )
+    external = []
+    def local_only(route):
+        if route.request.url.startswith((BASE + "/", "blob:", "data:", "about:")):
+            route.continue_()
+        else:
+            external.append(1)
+            route.abort()
+    context.route("**/*", local_only)
     page = context.new_page()
     page.set_default_timeout(20000)
     traced = False
@@ -388,7 +396,12 @@ def browser_test(pw, password):
     )
     try:
         page.goto("/signin")
-        page.locator('input[name="email"]').fill(EMAIL)
+        email_field = page.get_by_label("Work email", exact=True)
+        password_field = page.get_by_label("Password", exact=True)
+        email_field.focus()
+        page.keyboard.press("Tab")
+        check(password_field.evaluate("el => el === document.activeElement"), "Sign-in keyboard order")
+        email_field.fill(EMAIL)
         check(page.get_by_test_id("dev-email-hint").count() == 0, "Demo hint visible")
         page.locator('input[name="password"]').fill(password)
         page.get_by_role("button", name="Continue with email").click()
@@ -466,6 +479,7 @@ def browser_test(pw, password):
             page.goto("/" + route)
             page.locator("main").first.wait_for()
             check(page.url == BASE + "/" + route, "Unexpected navigation")
+        check(not external, "Browser attempted an external request during Live navigation")
         check(not errors, f"Browser or server errors: {errors[:5]}")
         failed = False
     finally:
@@ -480,6 +494,42 @@ def browser_test(pw, password):
             if not failed:
                 for video in OUT.glob("*.webm"):
                     video.unlink()
+
+
+def local_assurance_smoke(pw, stack):
+    """Limited DAST and actual container boundary inventory on disposable stack."""
+    client = pw.request.new_context(base_url=BASE)
+    try:
+        for path in ("/api/v1/auth/me", "/api/v1/administration/users", "/api/v1/evidence",
+                     "/api/v1/assets", "/api/v1/local/workflows/controls/profile"):
+            response = client.get(path)
+            check(response.status == 401, "Unauthenticated protected route exposed")
+            check("nosniff" in response.headers.get("x-content-type-options", ""), "Missing content-type guard")
+        session = client.get("/api/v1/auth/session")
+        check("no-store" in session.headers.get("cache-control", ""), "Session response cacheable")
+        page = client.get("/signin")
+        check("deny" in page.headers.get("x-frame-options", "").lower(), "Missing frame protection")
+        check("connect-src 'self'" in page.headers.get("content-security-policy", ""), "Missing local connection policy")
+        cors = client.options("/api/v1/auth/login", headers={
+            "Origin": "https://unauthorized.invalid", "Access-Control-Request-Method": "POST"})
+        check("access-control-allow-origin" not in cors.headers, "Untrusted CORS origin allowed")
+    finally:
+        client.dispose()
+    network = stack.project + "_default"
+    internal = subprocess.check_output(["docker", "network", "inspect", network, "--format", "{{.Internal}}"], text=True).strip()
+    check(internal == "true", "Backend network is not internal")
+    for service in ("api", "worker", "scheduler", "postgres", "valkey", "seaweedfs"):
+        cid = stack.run(["ps", "-q", service], capture_output=True).stdout.strip()
+        check(bool(re.fullmatch(r"[0-9a-f]{12,64}", cid)), "Missing disposable service")
+        networks = json.loads(subprocess.check_output(
+            ["docker", "inspect", cid, "--format", "{{json .NetworkSettings.Networks}}"], text=True))
+        check(set(networks) == {network}, "Backend attached outside internal network")
+        ports = json.loads(subprocess.check_output(
+            ["docker", "inspect", cid, "--format", "{{json .HostConfig.PortBindings}}"], text=True))
+        check(not ports, "Backend service publishes a host port")
+    stack.run(["exec", "-T", "api", "/app/apps/api/.venv/bin/python", "-c",
+               "import socket; assert socket.getaddrinfo('postgres', 5432); assert socket.getaddrinfo('valkey', 6379)"])
+    print("PASS limited loopback DAST, internal backend network, no backend published ports and local DNS")
 
 
 def suite(pw, folder):
@@ -582,6 +632,8 @@ print("PASS hardened Live startup guards")
             live.run(["down"])
             live.run(["up", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "480"])
             post_deploy("live", live.run)
+        with step("Local security boundary, DNS and read-only DAST"):
+            local_assurance_smoke(pw, live)
         with step("Wazuh metadata recovery and alert deduplication"):
             live.run(
                 ["exec", "-T", "api", "/app/apps/api/.venv/bin/python", "-"],
