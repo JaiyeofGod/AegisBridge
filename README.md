@@ -459,8 +459,8 @@ production feed distribution remain separate gates.
 ### Local workflow development preview (Phase 7–10)
 
 Live-only authenticated endpoints under `/api/v1/local/workflows` extend existing incident,
-risk, governance, identity and dataset records. See the running API schema for exact request
-bodies. Mutation endpoints require CSRF and the corresponding role permissions. Case exports
+risk, governance, identity and dataset records. See the request models in `apps/api/app/api/v1/local_workflows.py` for exact request
+bodies; interactive API documentation remains disabled in Live. Mutation endpoints require CSRF and the corresponding role permissions. Case exports
 verify evidence bytes locally (maximum 32 MiB per object) and include a canonical metadata hash,
 not a digital signature. Governance mappings are operator-declared references, not official
 framework equivalence. Access review approvals never automatically grant privileges.

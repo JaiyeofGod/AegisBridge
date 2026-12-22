@@ -264,11 +264,6 @@ def delete_evidence_object(
 
 def get_evidence_detail(session: Session, evidence_id: str) -> EvidenceDetail:
     evidence = _load_evidence(session, evidence_id, for_update=False)
-    if settings.is_local_live():
-        if not principal.has_permission("evidence.download"):
-            raise ApiError(403, "forbidden", "Evidence download permission required.")
-        if evidence.organization_id != session.get(User, principal.user_id).organization_id:
-            raise ApiError(404, "not_found", "Local evidence not found.")
     return _detail(evidence)
 
 
