@@ -500,10 +500,10 @@ def local_assurance_smoke(pw, stack):
     """Limited DAST and actual container boundary inventory on disposable stack."""
     client = pw.request.new_context(base_url=BASE)
     try:
-        for path in ("/api/v1/auth/me", "/api/v1/administration/users", "/api/v1/evidence",
+        for path in ("/api/v1/auth/me", "/api/v1/administration/users", "/api/v1/evidence/EV-0001",
                      "/api/v1/assets", "/api/v1/local/workflows/controls/profile"):
             response = client.get(path)
-            check(response.status == 401, "Unauthenticated protected route exposed")
+            check(response.status == 401, f"Expected authentication denial for {path}, got HTTP {response.status}")
             check("nosniff" in response.headers.get("x-content-type-options", ""), "Missing content-type guard")
         session = client.get("/api/v1/auth/session")
         check("no-store" in session.headers.get("cache-control", ""), "Session response cacheable")
