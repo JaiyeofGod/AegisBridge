@@ -102,7 +102,7 @@ def refresh_vulnerability_intelligence_route(
     configuration. `vulnerability.manage` and CSRF are required. There is no
     refresh-all route.
     """
-    if os.getenv("AEGIS_LOCAL_LIVE") == "1" and not get_settings().vulnerability_sync_enabled:
+    if get_settings().is_local_live() or os.getenv("AEGIS_LOCAL_LIVE") == "1":
         raise ApiError(403, "offline", "External CVE lookups are disabled in this workspace.")
     transport = open_transport(get_settings())
     try:
@@ -114,3 +114,4 @@ def refresh_vulnerability_intelligence_route(
         )
     finally:
         transport.close()
+

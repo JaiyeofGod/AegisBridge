@@ -85,6 +85,8 @@ def require_local_live(settings: Settings) -> None:
         or (settings.aws_secret_access_key or "").lower() in (_WEAK_SECRETS | _DEV_STORAGE_KEYS)
     ):
         issues.append("Object storage must use the private SeaweedFS service with credentials.")
+    if settings.vulnerability_sync_enabled or settings.threat_intel_sync_enabled:
+        issues.append("Live requires disabled public feeds; use verified offline media.")
     if settings.wazuh_enabled:
         try:
             issues.extend(_wazuh_issues(settings, []))
@@ -290,3 +292,4 @@ def _hostname(value: str) -> str:
 
 def _host_list(value: str) -> list[str]:
     return [item.strip().lower() for item in value.split(",") if item.strip()]
+

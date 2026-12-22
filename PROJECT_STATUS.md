@@ -165,3 +165,20 @@ Still verify at Phase 1 start:
 - Local Live alert synchronization: bounded oldest-first windows, durable search-after and atomic checkpoint/record commit, outage catch-up with overlap, duplicate suppression and analyst-state preservation. Existing nonlocal behavior retained. Index retention and delayed events outside the overlap are not guaranteed to be recoverable. Physical lab restart and outage acceptance remains open.
 - Automated smoke coverage includes disposable Wazuh manager revocation and cold restore plus synthetic HTTP against disposable PostgreSQL for alert backlog and interrupted transactions. No owner data is used. Completion of these acceptance tests is not a production sign-off.
 
+
+
+### Phase 4–6 local security review increment
+
+- Passive private-subnet neighbor and Suricata metadata intake with explicit approval,
+  deduplication, minimized fields, discovered-only identity and 30-day retention.
+- Offline digest/date-verified NVD, KEV, EPSS, OSV and pinned ATT&CK imports; public
+  vulnerability/threat feed jobs and individual CVE lookups blocked in Live.
+- Experimental versioned 12-rule metadata review pack, 36 synthetic fixtures,
+  administrator-approved alert triage and SSVC decisions. Not a deployed Sigma engine.
+- Deployment smoke exercises authenticated API and database paths with disposable data.
+- Still open: native sensor/router provisioning, full network and DNS anomaly workflow,
+  physical range isolation acceptance, signed feed distribution, real endpoint findings
+  enrichment, full OSV package applicability, full Sigma/Sysmon rule deployment,
+  correlation/suppression and investigation ownership/handoff, physical benign scenario
+  acceptance, and dedicated UI for these new workflows. Do not mark phases complete
+  solely from synthetic fixtures.

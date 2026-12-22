@@ -378,7 +378,7 @@ Each five-minute poll handles up to 500 recent alerts, bounded paginated invento
 
 ## Optional public CVE updates
 
-Live starts with an internal backend network. Enabling Wazuh or setting `LIVE_FEEDS=true` allows outbound networking. Only enable feeds if you permit external CVE queries. The existing daily worker uses NVD, CISA KEV and FIRST EPSS at 06:00 UTC. Queries can disclose tracked CVE IDs. Leave feeds disabled to use local records alone. Stop and restart Live after changing these settings.
+Live does not permit public vulnerability or threat-intelligence feed jobs or manual CVE lookups. Keep `LIVE_FEEDS=false`. Use independently verified offline snapshots instead; see the local security preview below. Wazuh connectivity is configured separately.
 
 ## Other installation options
 
@@ -423,3 +423,35 @@ For same-version cold Wazuh recovery, stop Live and managed Wazuh and keep them 
 
 Live alert synchronization now resumes bounded oldest-first windows from durable PostgreSQL checkpoints; failed fetches and interrupted writes do not advance them. Overlap helps catch delayed events; this is not an immutable index snapshot, and retention or late events outside the overlap can still cause gaps. A partial scan is not a complete inventory.
 
+
+
+### Local security review preview (Phases 4–6)
+
+Live administrators can import authorized private-LAN neighbor observations and selected
+Suricata EVE alert/flow/DNS metadata via `POST /api/v1/local/network/import`. Supply
+`source` (neighbors or suricata), `sensor`, `interface`, `subnet`, `authorized: true`
+and `content` (neighbor JSON or EVE JSONL). On Linux, run
+`python3 -m deploy.local.passive_neighbors --help` for the existing neighbor-cache
+exporter. No scanning or packet capture is performed. Observe only a network you
+own or have permission to monitor. Discovered addresses are not enrolled agents;
+network observations expire after 30 days. Review with `GET /api/v1/local/network/observations`.
+
+Import NVD API 2.0 complete batches, CISA KEV catalogs, FIRST EPSS uncompressed daily
+CSV, and OSV JSON through `POST /api/v1/local/intelligence/import` with `source`,
+`sha256`, `source_date` and `content`. Obtain the expected digest and date from a
+trusted independent source; calculating a hash of an untrusted download alone does
+not establish authenticity. The API accepts up to 2 MB; for larger files (64 MiB)
+and pinned ATT&CK STIX bundles, use the local API container with
+`python -m app.local_intelligence --help` and pass the file on standard input.
+Provenance and freshness are available at `GET /api/v1/local/intelligence/snapshots`.
+OSV links are CVE alias references, not proof of package applicability.
+
+Use `GET /api/v1/local/detections`, `POST /api/v1/local/detections/validate` and
+`GET /api/v1/local/detections/review` for the experimental metadata review pack.
+These rules classify existing sensor metadata, not independently detected attacks.
+Explicit administrator review is supported by `POST /api/v1/local/alerts/{id}/triage`
+and `POST /api/v1/local/vulnerabilities/{id}/ssvc`. All HTTP mutations require an
+authenticated local administrator session and CSRF token. None deploys a rule,
+suppresses alerts, executes commands, or remediates an endpoint automatically.
+Physical network isolation, sensor installation, real-event acceptance and
+production feed distribution remain separate gates.

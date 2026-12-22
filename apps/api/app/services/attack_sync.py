@@ -54,6 +54,8 @@ def sync_attack_enterprise(
 ) -> AttackSyncResult:
     """Fetch or accept a bundle, then replace the normalized release in one transaction."""
     runtime = settings or get_settings()
+    if runtime.is_local_live() and payload is None:
+        return _failed("offline_only")
     fetched_at = now or datetime.now(UTC)
     try:
         body = payload if payload is not None else fetch_attack_bundle(runtime)
@@ -97,41 +99,45 @@ def _persist(
     fetched_at: datetime,
 ) -> None:
     with session_factory() as session:
-        release = session.scalar(
-            select(AttackRelease).where(
-                AttackRelease.domain == DOMAIN,
-                AttackRelease.version == catalog.release_version,
-            )
-        )
-        if release is None:
-            release = AttackRelease(
-                domain=DOMAIN,
-                version=catalog.release_version,
-                source=catalog.source,
-                stix_version=catalog.stix_version,
-                bundle_sha256=digest,
-                fetched_at=fetched_at,
-                active=False,
-            )
-            session.add(release)
-            session.flush()
-        release.source = catalog.source
-        release.stix_version = catalog.stix_version
-        release.bundle_sha256 = digest
-        release.fetched_at = fetched_at
-        _replace_catalog(session, release.id, catalog)
-        current = session.scalars(
-            select(AttackRelease).where(
-                AttackRelease.domain == DOMAIN,
-                AttackRelease.active.is_(True),
-                AttackRelease.id != release.id,
-            )
-        )
-        for row in current:
-            row.active = False
-        session.flush()
-        release.active = True
+        _persist_catalog(session, catalog, digest, fetched_at)
         session.commit()
+
+
+def _persist_catalog(session: Session, catalog: ParsedCatalog, digest: str, fetched_at: datetime) -> None:
+    release = session.scalar(
+        select(AttackRelease).where(
+            AttackRelease.domain == DOMAIN,
+            AttackRelease.version == catalog.release_version,
+        )
+    )
+    if release is None:
+        release = AttackRelease(
+            domain=DOMAIN,
+            version=catalog.release_version,
+            source=catalog.source,
+            stix_version=catalog.stix_version,
+            bundle_sha256=digest,
+            fetched_at=fetched_at,
+            active=False,
+        )
+        session.add(release)
+        session.flush()
+    release.source = catalog.source
+    release.stix_version = catalog.stix_version
+    release.bundle_sha256 = digest
+    release.fetched_at = fetched_at
+    _replace_catalog(session, release.id, catalog)
+    current = session.scalars(
+        select(AttackRelease).where(
+            AttackRelease.domain == DOMAIN,
+            AttackRelease.active.is_(True),
+            AttackRelease.id != release.id,
+        )
+    )
+    for row in current:
+        row.active = False
+    session.flush()
+    release.active = True
 
 
 def _replace_catalog(session: Session, release_id: UUID, catalog: ParsedCatalog) -> None:
@@ -227,3 +233,4 @@ def _failed(reason: str) -> AttackSyncResult:
         "revoked_count": 0,
         "deprecated_count": 0,
     }
+

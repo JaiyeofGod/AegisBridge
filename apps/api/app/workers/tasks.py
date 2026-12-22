@@ -135,3 +135,20 @@ def local_inventory_task(source: str) -> None:
         from app.services.local_wazuh import synchronize
 
         synchronize(source)
+
+
+
+@celery_app.task(name="local.network_retention", queue="integrations", max_retries=0)
+def local_network_retention_task() -> None:
+    if not get_settings().is_local_live():
+        return
+    from datetime import UTC, datetime
+    from sqlalchemy import delete
+    from app.core.db import SessionLocal
+    from app.models.local_security import LocalNetworkEvent
+    from app.services.local_network import RETENTION
+
+    with SessionLocal.begin() as session:
+        session.execute(delete(LocalNetworkEvent).where(
+            LocalNetworkEvent.observed_at < datetime.now(UTC) - RETENTION
+        ))
