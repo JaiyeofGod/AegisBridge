@@ -4,8 +4,7 @@ No automatic service installation, router reconfiguration, active scanning of a
 home network, or MFA requirement is introduced. Use the single local workspace.
 The service is Linux-only (systemd and fcntl). Run under a dedicated non-root OS
 account with only the necessary input access and a private state directory.
-The local API account needs the relevant import/export permissions; the current
-local operator export requires the local administrator. Treat its credentials
+The local API account needs the relevant import/export permissions; use the narrowest role with the necessary permissions. Treat its credentials
 as sensitive. Do not put them in service arguments, environment or source control.
 
 Example systemd service settings (replace all paths and the account):
@@ -61,9 +60,9 @@ python3.12 -m venv ./sigma-venv
 ```
 Not a production-signed installer or general cross-platform dependency bundle.
 
-CI also builds the actual web image and scans its archive using a pinned Trivy
+CI also builds the actual web and API images and scans their archives using a pinned Trivy
 image and vendor database with the scan container network disabled. It verifies
-OS package inventory, not absence of vulnerabilities or every build-stage layer.
+OS package inventory and publishes digest-bound CI reports, not absence of vulnerabilities or every build-stage layer.
 Review findings and database freshness; remediation must be independently
 validated. Physical router, unattended service, offline install, signed media,
 and endpoint acceptance remain operator gates. ISO/IEC and PCI reference

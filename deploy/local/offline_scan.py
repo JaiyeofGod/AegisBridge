@@ -2,6 +2,8 @@
 import argparse
 import hashlib
 import json
+import os
+import sys
 import re
 import shutil
 import subprocess
@@ -33,7 +35,9 @@ def scan_command(image_id, source, cache, kind, report_format="json"):
             raise ValueError("Unsupported mount path.")
     return ["run", "--rm", "--pull=never", "--network=none", "--read-only",
             "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit=256",
-            "--memory=3g", "--cpus=2", "--tmpfs", "/tmp:rw,nosuid,nodev,size=512m",
+            "--memory=3g", "--cpus=2",
+            *(["--user", f"{os.getuid()}:{os.getgid()}"] if sys.platform.startswith("linux") else []),
+            "--env", "HOME=/tmp", "--tmpfs", "/tmp:rw,nosuid,nodev,size=512m",
             "--mount", f"type=bind,src={source},dst=/input,readonly",
             "--mount", f"type=bind,src={cache},dst=/cache",
             "--entrypoint", "trivy", image_id, kind, "--cache-dir", "/cache",

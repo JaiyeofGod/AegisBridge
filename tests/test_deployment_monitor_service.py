@@ -48,7 +48,7 @@ class MonitorTests(unittest.TestCase):
     def test_wheel_media_tamper(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            wheel = root / "demo_pkg-1.0-py3-none-any.whl"
+            wheel = root / "demo_pkg-1.0-1-py3-none-any.whl"
             wheel.write_bytes(b"disposable fake wheel")
             raw = wheelhouse.lock(root)
             (root/"requirements.lock").write_bytes(raw)

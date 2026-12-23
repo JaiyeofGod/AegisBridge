@@ -1,5 +1,7 @@
 import hashlib
 import json
+import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -15,6 +17,9 @@ class OfflineScannerTests(unittest.TestCase):
                     "--offline-scan", "--skip-db-update", "--skip-java-db-update", "--skip-check-update"):
             self.assertIn(arg, cmd)
         self.assertIn("type=bind,src=/private/input,dst=/input,readonly", cmd)
+        self.assertIn("HOME=/tmp", cmd)
+        if sys.platform.startswith("linux"):
+            self.assertEqual(cmd[cmd.index("--user")+1], f"{os.getuid()}:{os.getgid()}")
         with self.assertRaises(ValueError):
             scan_command("latest", Path("/private/input"), Path("/private/cache"), "fs")
 

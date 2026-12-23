@@ -4,7 +4,7 @@ import hashlib
 import re
 from pathlib import Path
 
-WHEEL = re.compile(r"([A-Za-z0-9_]+)-([A-Za-z0-9.]+)-(?:[A-Za-z0-9_.]+-){2}[A-Za-z0-9_.]+\.whl")
+WHEEL = re.compile(r"([A-Za-z0-9_]+)-([A-Za-z0-9.]+)-(?:[0-9][A-Za-z0-9_]*-)?(?:[A-Za-z0-9_.]+-){2}[A-Za-z0-9_.]+\.whl")
 
 
 def lock(directory):

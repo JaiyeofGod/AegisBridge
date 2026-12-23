@@ -198,7 +198,7 @@ def read_scan(path, expected, source):
             rule, name, version = row.get("VulnerabilityID"), row.get("PkgName"), row.get("InstalledVersion")
             severity = row.get("Severity", "UNKNOWN")
             if not all(isinstance(x, str) for x in (rule, name, version, severity)) or not (
-                PACKAGE.fullmatch(rule) and PACKAGE.fullmatch(name) and VERSION.fullmatch(version) and severity in SEVERITIES
+                PACKAGE.fullmatch(rule) and PACKAGE.fullmatch(name) and re.fullmatch(r"[A-Za-z0-9._+~:-]{1,100}", version) and severity in SEVERITIES
             ):
                 raise ValueError("Unsupported scanner vulnerability identity.")
             rows.append(finding("imported-vulnerability", rule, source, severity, component=name, version=version))
