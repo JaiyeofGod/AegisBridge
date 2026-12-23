@@ -2,6 +2,7 @@ import { BrandMark } from "@/components/navigation/BrandMark";
 import { primaryNav } from "@/components/navigation/nav-config";
 import { SidebarNavItem } from "@/components/navigation/SidebarNavItem";
 import { useAuthStatus } from "@/features/auth/useAuthSession";
+import { localLive } from "@/features/data-origin";
 import { cn } from "@/lib/cn";
 
 export function Sidebar({
@@ -32,6 +33,9 @@ export function Sidebar({
         {items.map((item) => (
           <SidebarNavItem key={item.to} item={item} onNavigate={onNavigate} />
         ))}
+        {localLive && auth.user?.data_origin === "operator" && (
+          <SidebarNavItem item={{ label: "Local workflows", to: "/local-operations", implemented: true }} onNavigate={onNavigate} />
+        )}
       </nav>
       <div className="border-t border-[var(--border)] p-4 text-xs text-[var(--muted)]">
         Portfolio demo environment

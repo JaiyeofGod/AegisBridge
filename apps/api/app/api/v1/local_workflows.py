@@ -23,6 +23,8 @@ from app.models.risk import Risk, RiskAssessment
 from app.models.soc import AlertReference
 from app.models.vulnerability import Vulnerability
 from app.schemas.incidents import IncidentSeverity
+from app.schemas.administration import UserRolesUpdate
+from app.services.administration import replace_user_roles
 from app.security.permissions import SEVEN_ROLES, permissions_for_roles
 from app.services.audit_write import record_audit_event
 from app.services import local_research
@@ -359,6 +361,32 @@ def decide_access(item: str, body: Decision, session: DbSession, principal: Requ
     audit(session, user, "LOCAL_ACCESS_DECISION", "access_request", item, f"{row.status}; no role changed.")
     session.commit()
     return {"id": item, "status": row.status}
+
+
+@router.post("/access/requests/{item}/grant", dependencies=[Depends(require_permissions("administration.manage", "user.role.manage"))])
+def grant_access(item: str, body: Note, session: DbSession, principal: RequireCsrf):
+    """Fulfill one approved request atomically, without replacing unrelated roles."""
+    user = actor(session, principal)
+    justification = checked_text(body.note)
+    session.execute(text("SELECT pg_advisory_xact_lock(18882155)"))
+    row = scoped(session, LocalAccessRequest, user.organization_id, item, lock=True)
+    if row.requester_id == user.id:
+        raise ApiError(403, "forbidden", "Requester cannot grant their own request.")
+    if row.status != "approved_pending_grant" or not row.reviewer_id or row.reviewer_id == row.requester_id:
+        raise ApiError(409, "conflict", "An independently approved pending grant is required.")
+    subject = session.scalar(select(User).where(User.id == row.requester_id, User.organization_id == user.organization_id)
+        .options(selectinload(User.role_links).selectinload(UserRole.role)).with_for_update())
+    if not subject or subject.account_status.lower() != "active":
+        raise ApiError(409, "conflict", "Requester must be an active local account.")
+    roles = {link.role.name for link in subject.role_links if link.role.organization_id == user.organization_id}
+    if row.role_name in roles:
+        raise ApiError(409, "conflict", "Requested role is already held; no additional grant was made.")
+    roles.add(row.role_name)
+    replace_user_roles(session, principal, subject.human_id, UserRolesUpdate(roles=sorted(roles)), commit=False)
+    row.status = "granted"
+    audit(session, user, "LOCAL_ACCESS_GRANT", "access_request", item, f"Granted {row.role_name}; {justification}")
+    session.commit()
+    return {"id": item, "status": "granted", "requester": subject.human_id, "role": row.role_name}
 
 
 @router.get("/access/requests")

@@ -479,6 +479,11 @@ def browser_test(pw, password):
             page.goto("/" + route)
             page.locator("main").first.wait_for()
             check(page.url == BASE + "/" + route, "Unexpected navigation")
+        page.get_by_role("link", name="Local workflows").click()
+        page.get_by_test_id("local-operations-page").wait_for()
+        page.get_by_role("button", name="Access governance").click()
+        page.get_by_role("form", name="View access requests").get_by_role("button", name="Load").click()
+        page.get_by_role("status").filter(has_text="Operation completed.").wait_for()
         check(not external, "Browser attempted an external request during Live navigation")
         check(not errors, f"Browser or server errors: {errors[:5]}")
         failed = False

@@ -2,8 +2,12 @@ import { lazy, Suspense, type ReactNode } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 
 import { LoadingState } from "@/components/feedback/LoadingState";
+import { localLive } from "@/features/data-origin";
 import { GuestOnly, RequireAuth } from "@/features/auth/RequireAuth";
 
+const LocalOperationsPage = lazy(() =>
+  import("@/features/local-operations/LocalOperationsPage").then((module) => ({ default: module.LocalOperationsPage })),
+);
 const SignInPage = lazy(() =>
   import("@/features/signin/SignInPage").then((module) => ({ default: module.SignInPage })),
 );
@@ -225,6 +229,7 @@ export function AppRouter() {
             </Protected>
           }
         />
+        {localLive && <Route path="/local-operations" element={<Protected><LocalOperationsPage /></Protected>} />}
         <Route path="*" element={<Navigate to="/signin" replace />} />
       </Routes>
     </Suspense>

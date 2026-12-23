@@ -4,6 +4,7 @@ import os
 import queue
 import shutil
 import sys
+import subprocess
 import threading
 import tkinter as tk
 from pathlib import Path
@@ -12,7 +13,7 @@ import webbrowser
 
 from deploy.local import install_wizard as wizard
 from deploy.local import offline_bundle as bundle
-from deploy.local import prerequisites, release_media, runtime_setup, workspace_lifecycle as lifecycle, workspace_upgrade
+from deploy.local import prerequisites, release_media, release_signature, runtime_setup, workspace_lifecycle as lifecycle, workspace_upgrade
 
 
 def find_docker():
@@ -31,8 +32,18 @@ def find_docker():
     raise wizard.SetupError("Install and start a trusted local Docker engine with Compose first.")
 
 
-def selected_release(folder, digest):
+def selected_release(folder, digest=None, public_key=None, fingerprint=None):
     path = Path(folder).absolute()
+    signature = path / release_signature.SIG
+    if signature.exists() or signature.is_symlink() or public_key or fingerprint:
+        if not public_key or not fingerprint:
+            raise ValueError("Signed media requires an independent public key and fingerprint.")
+        verified, data = release_signature.verify(path, runtime_setup.target(), public_key, fingerprint.strip())
+        if digest and verified != digest.strip().lower():
+            raise ValueError("Release digest does not match verified signature.")
+        return path, data
+    if not digest:
+        raise ValueError("Unsigned preview media requires its independent digest.")
     return path, release_media.read_index(path, digest.strip())
 
 
@@ -40,14 +51,17 @@ def startup_release(argv, env):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--release")
     parser.add_argument("--release-sha512")
+    parser.add_argument("--release-public-key")
+    parser.add_argument("--release-fingerprint")
     parser.add_argument("--release-check", action="store_true")
     args = parser.parse_args(argv)
     folder, digest = args.release, args.release_sha512
     if not folder and not digest:
         folder, digest = env.get("AEGIS_SETUP_RELEASE"), env.get("AEGIS_SETUP_RELEASE_SHA512")
-    if bool(folder) != bool(digest) or (args.release_check and not folder):
-        parser.error("Supply both a release folder and its independently trusted SHA-512.")
-    return (selected_release(folder, digest) if folder else None), args.release_check
+    public_key, fingerprint = args.release_public_key, args.release_fingerprint
+    if bool(public_key) != bool(fingerprint) or bool(folder) != bool(digest or public_key) or (args.release_check and not folder):
+        parser.error("Supply a release folder and its independent digest or public key and fingerprint.")
+    return (selected_release(folder, digest, public_key, fingerprint) if folder else None), args.release_check
 
 
 class App:
@@ -168,15 +182,30 @@ class App:
         folder = filedialog.askdirectory(parent=self.root, mustexist=True, title="Verified offline release")
         if not folder:
             return
-        digest = simpledialog.askstring("Release verification", "Enter the independently trusted release.json SHA-512:", parent=self.root)
-        if not digest:
-            return
-        try:
-            selected = selected_release(folder, digest)
-        except (ValueError, OSError, KeyError, TypeError):
-            self.status.set("Release verification failed. Check its trusted digest, platform and required components.")
-            return
-        self.select_release(selected)
+        signature = Path(folder) / release_signature.SIG
+        digest = public_key = fingerprint = None
+        if signature.exists() or signature.is_symlink():
+            public_key = filedialog.askopenfilename(parent=self.root, title="Choose independently trusted publisher public key")
+            if not public_key:
+                return
+            fingerprint = simpledialog.askstring("Publisher trust", "Enter the independently trusted public-key SHA-256 fingerprint:", parent=self.root)
+            if not fingerprint:
+                return
+        else:
+            digest = simpledialog.askstring("Unsigned preview", "Enter the independently trusted release.json SHA-512:", parent=self.root)
+            if not digest:
+                return
+        self.busy = True
+        for control in self.controls:
+            control.configure(state="disabled")
+        self.bar.start(12)
+        self.status.set("Verifying release media. Large image archives may take several minutes…")
+        def work():
+            try:
+                self.events.put(("release", selected_release(folder, digest, public_key, fingerprint)))
+            except (ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError):
+                self.events.put(("error", "Release verification failed. Check publisher trust, digest, platform and components."))
+        threading.Thread(target=work, daemon=False).start()
 
     def select_release(self, selection):
         folder, selected = selection
@@ -427,7 +456,9 @@ class App:
                 for control in self.controls:
                     control.configure(state="normal")
                 self.mode_changed()
-                if kind == "maintenance":
+                if kind == "release":
+                    self.select_release(value)
+                elif kind == "maintenance":
                     self.status.set(value["message"])
                     if "url" in value:
                         self.result = value
@@ -471,7 +502,7 @@ def main():
         return
     try:
         initial, check_only = startup_release(sys.argv[1:], os.environ)
-    except (ValueError, OSError, KeyError, TypeError):
+    except (ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError):
         if "--release-check" in sys.argv[1:]:
             raise SystemExit("Release verification failed.")
         root = tk.Tk()

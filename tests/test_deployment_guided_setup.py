@@ -7,7 +7,7 @@ import sys
 import unittest
 from unittest.mock import Mock, patch
 
-from deploy.local import release_media
+from deploy.local import release_media, release_signature
 import setup_gui
 import test_deployment_release_media as fixtures
 
@@ -35,6 +35,23 @@ class GuidedSetupTests(unittest.TestCase):
                 setup_gui.startup_release([], {**env, "AEGIS_SETUP_RELEASE_SHA512": "0" * 128})
             with self.assertRaises(SystemExit):
                 setup_gui.startup_release(["--release", str(self.root)], env)
+
+    def test_signed_media_requires_independent_key_and_cannot_bypass_signature(self):
+        self.prepare()
+        digest = release_media.seal(self.root, self.version, self.rev, self.target)
+        (self.root / release_signature.SIG).write_bytes(b"fixture-signature")
+        with patch.object(release_media.runtime_setup, "target", return_value=self.target):
+            with self.assertRaises(ValueError):
+                setup_gui.selected_release(self.root, digest)
+            data = release_media.read_index(self.root, digest, self.target)
+            with patch.object(release_signature, "verify", return_value=(digest, data)) as verify:
+                selection, check = setup_gui.startup_release(["--release", str(self.root),
+                    "--release-public-key", "trusted.pem", "--release-fingerprint", "a" * 64, "--release-check"], {})
+                self.assertTrue(check)
+                self.assertEqual(selection, (self.root, data))
+                verify.assert_called_once()
+                with self.assertRaises(ValueError):
+                    setup_gui.selected_release(self.root, "0" * 128, "trusted.pem", "a" * 64)
 
     def test_existing_engine_or_missing_runtime_routing(self):
         app = Mock()

@@ -208,3 +208,27 @@ Still verify at Phase 1 start:
   enforcement, full offline OS/runtime media, broader upgrade migrations,
   complete physical WAN-denied acceptance and production release publication.
   No production certification or supported-OS claim from synthetic tests.
+
+### Local workflow and release closeout increment
+
+- Local Live workflow page exposes passive sensor imports and observation reports,
+  offline intelligence snapshots, SSVC, detection review, investigation creation,
+  evidence and manifests, risk/control profiles, access requests/reviews and
+  bounded numeric research. Uses existing CSRF client and server permissions;
+  Demo does not expose these workflows. Results can be saved locally.
+- Approved access requests now have an explicit separate grant transaction:
+  no self-grants, preserves unrelated roles, requires an active same-organization
+  requester, revokes changed-account sessions and records an audit event.
+- Signed release media prompts for independently pinned Ed25519 trust material
+  and verifies full bytes in background; unsigned preview media remains a
+  distinct digest-only path. Native publisher signatures, trusted key distribution
+  and enforcement in every platform bootstrap are not yet complete.
+- Optional offline scanner runner uses an independently pinned cached scanner
+  image, independently hashed database files, read-only input mounts and a
+  network-disabled disposable container. Local command fixture passed; actual
+  scanner/database and installed-image scans still require verified public media.
+- Remaining software: native sensor support, full Sigma integration, MFA,
+  broader GRC/vendor content, complete source/installed-image scanner coverage,
+  comprehensive legacy authorization review, production runtime media and
+  platform signing; physical acceptance remains open. CI status is established
+  by the exact commit workflow runs, not this development note.

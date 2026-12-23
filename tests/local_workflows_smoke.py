@@ -95,6 +95,14 @@ with TestClient(app, base_url="http://127.0.0.1:8788") as client:
         call("POST", f"/access/requests/{req['id']}/decision", {"decision":"approve","note":"Separate grant required"})
         assert call("GET", "/access/requests", who=viewer, csrf=vheaders)[0]["status"] == "approved_pending_grant"
         call("POST", "/risks", {"title":"Denied","statement":"Denied","likelihood":1,"impact":1}, code=403, who=viewer, csrf=vheaders)
+        call("POST", f"/access/requests/{own['id']}/grant", {"note":"Self grant denied"}, code=403)
+        call("POST", f"/access/requests/{req['id']}/grant", {"note":"Grant approved local role"}, code=403, who=viewer, csrf=vheaders)
+        grant = call("POST", f"/access/requests/{req['id']}/grant", {"note":"Grant approved local role"})
+        assert grant["status"] == "granted"
+        assert viewer.get("/api/v1/auth/me").status_code == 401
+        call("POST", f"/access/requests/{req['id']}/grant", {"note":"Replay denied"}, code=409)
+        vheaders = login(viewer,"reader@smoke.example",password)
+        assert set(viewer.get("/api/v1/auth/me").json()["roles"]) == {"Read Only", "SOC Analyst"}
         review = call("POST", "/access/reviews", {"name":"CI access review"})
         call("POST", f"/access/reviews/{review['id']}/{admin_id}", {"decision":"retain","note":"Self review denied"}, code=403)
         call("POST", f"/access/reviews/{review['id']}/{reader_id}", {"decision":"retain","note":"Least privilege reviewed"})
