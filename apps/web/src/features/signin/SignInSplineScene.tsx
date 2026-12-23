@@ -89,7 +89,6 @@ export function SignInSplineScene() {
     let application: Application | undefined;
     let observer: ResizeObserver | undefined;
     let canvas: HTMLCanvasElement | undefined;
-    let timeout: number | undefined;
     const controller = new AbortController();
 
     const release = () => {
@@ -113,7 +112,7 @@ export function SignInSplineScene() {
       setStatus("error");
     };
 
-    timeout = window.setTimeout(fail, LOAD_TIMEOUT);
+    const timeout = window.setTimeout(fail, LOAD_TIMEOUT);
     void (async () => {
       const backend = await selectRenderer();
       if (!active) return;

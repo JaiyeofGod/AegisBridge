@@ -190,3 +190,21 @@ Still verify at Phase 1 start:
 - Local console user provisioning, independent access requests and review snapshots, audit export and session revocation support account lifecycle. Approval is not a grant; an authorized administrator must separately change roles.
 - The offline numeric CSV classifier compares a majority baseline and nearest centroid on explicit train/test splits with a supplied SHA-256, resource bounds and deterministic manifests. No external inference or raw-row storage; license authorization is operator-declared.
 - Still open: dedicated UI for these endpoints, full vendor risk and formal framework content, full grant/approval lifecycle, MFA, comprehensive legacy-route isolation audit, directory and optional Velociraptor integration, legal approval and real dataset experiments, physical acceptance. Synthetic CI fixtures do not complete entire phases.
+
+### Phase 11–12 local assurance and release hardening preview
+
+- Deterministic CycloneDX lockfile inventory; bounded, redacted tracked-source
+  secret patterns and selected AST review. Digest-bound Trivy JSON findings
+  import with manual disposition continuity; missing scanner output is not run.
+- New source/installer assurance, frontend checks and targeted security-contract
+  CI jobs; limited disposable loopback DAST, backend network/port and local DNS
+  assertions, and same-origin browser navigation checks.
+- Optional independently pinned Ed25519 signed-release verification checks the
+  entire prepared media tree; authenticated CMS encrypted cold-backup envelope
+  for local application or managed Wazuh backup directories, preserving originals.
+- Local operations and ASVS-aligned subset assessment guide added. Remaining:
+  full scanner/database distribution and actual scan evidence, full ASVS/type
+  coverage, image-layer SBOM, native publisher signing/notarization, wizard trust
+  enforcement, full offline OS/runtime media, broader upgrade migrations,
+  complete physical WAN-denied acceptance and production release publication.
+  No production certification or supported-OS claim from synthetic tests.

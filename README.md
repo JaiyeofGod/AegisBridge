@@ -474,3 +474,12 @@ For reproducible, authorized local research, `python -m app.services.local_resea
 reads numeric CSV from stdin; header `split,label,f1,...`, explicit train/test labels 0/1,
 fixed-point features 0–1, distinct vectors. The API additionally records declared source,
 revision and license metadata. Neither tool downloads data or sends predictions elsewhere.
+
+### Local security assurance and release hardening (Phase 11–12 preview)
+
+See [local security assurance](docs/security/LOCAL_ASSURANCE.md) for redacted
+source review, deterministic lockfile SBOM, offline scanner report import and
+ASVS-aligned assessment. See [offline operations](docs/deployment/OFFLINE_OPERATIONS.md)
+for independently pinned release signatures, authenticated cold backup
+envelopes and physical offline acceptance. These are development/operator
+previews; CI does not certify a production installer or use customer data.
