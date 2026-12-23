@@ -10,6 +10,7 @@ export type AppRoutePath =
   | "/threat-intelligence"
   | "/cyber-range"
   | "/reports"
+  | "/local-operations"
   | "/administration"
   | "/account/profile"
   | "/account/security"
