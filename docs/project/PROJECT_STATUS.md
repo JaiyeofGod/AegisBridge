@@ -215,3 +215,12 @@ Still verify at Phase 1 start:
 - Authorized selected-metadata Sigma export via UI/API, exact event bytes and SHA-256; actual pySigma synthetic smoke added to CI. Not continuous rule execution or raw log coverage. 
 - Verified NIST OSCAL revision 5 catalog reference conversion with digest-bound batches; actual licensed/source catalog acquisition and import remain operator tasks.
 - See docs/deployment/CONTINUOUS_METADATA.md. MFA and existing sign-in artwork unchanged. Physical sensor, production dependencies/signing and independent full coverage acceptance remain open.
+
+
+## Phase 13 — native distribution development preview
+
+- Added a Docker-independent Linux Demo process supervisor, isolated native rootfs build/smoke workflow, target-bound split media verification, Windows WSL2 import preview and macOS virtualization capability probe. Existing Docker Compose and Live constraints are unchanged.
+- Local native contract suite: 15 tests passed (synthetic files/processes). Full existing local tests in a partial source snapshot cannot verify omitted Spline assets. Hosted exact-head native smoke, packaging, security and existing deployment workflows remain pending when this entry is authored; do not infer success.
+- No native Live release, Wazuh guest provisioning, platform installers, GUI integration, production signing or physical acceptance yet. See [Phase 13 native distribution](../deployment/NATIVE_DISTRIBUTION.md).
+
+- Initial hosted push/PR native smoke at `27ff0d1` built the real rootfs, initialized PostgreSQL, applied all migrations, seeded and authenticated the Demo account, and passed UI/API/storage/access checks in the WAN-disconnected namespace. It failed during stop/restart. Added a listener-vs-TIME_WAIT regression and restart diagnostics; 16 local native contract tests passed. Exact corrected-head hosted tests remain pending.

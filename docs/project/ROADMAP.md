@@ -180,3 +180,8 @@ The [original roadmap](https://github.com/JaiyeofGod/AegisBridge/blob/90ed76fc33
 
 Retain the approved Figma design, sign-in/overview, reduced-motion/accessibility work and original non-goals: no second SIEM, malware execution platform, full scanner from scratch, IAM provider replacement, unlicensed framework republishing or offensive activity outside authorized lab.
 
+
+
+## Phase 13 — Docker-free native distribution (additive extension)
+
+Owner-approved extension to the 12-phase roadmap. Preserve existing Docker deployment and all prior acceptance gates. See [native distribution plan and evidence](../deployment/NATIVE_DISTRIBUTION.md) for the nine subphases and explicit completion gates. Native Live remains gated on equivalent security isolation and actual device acceptance.
