@@ -139,6 +139,62 @@ class LinuxNativeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 workspace(other)
 
+    def test_native_live_separation_and_environment(self):
+        from deploy.native.demo import workspace, environment, nginx_config
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "live"
+            credentials = workspace(root, "live")
+            self.assertNotIn("admin", credentials)
+            self.assertEqual(workspace(root, "live"), credentials)
+            with self.assertRaises(ValueError):
+                workspace(root, "demo")
+            _, app = environment(root, credentials, "live")
+            self.assertEqual(app["AEGIS_LOCAL_LIVE"], "1")
+            self.assertIn("@postgres:15432", app["DATABASE_URL"])
+            self.assertIn("@valkey:16379", app["REDIS_URL"])
+            self.assertEqual(app["S3_ENDPOINT_URL"], "http://seaweedfs:8333")
+            self.assertEqual(app["CORS_ORIGINS"], "http://127.0.0.1:8788")
+            self.assertNotIn("AEGIS_DEV_ADMIN_PASSWORD", app)
+            self.assertEqual(app["THREAT_INTEL_SYNC_ENABLED"], "false")
+            self.assertIn("listen 127.0.0.1:8788;", nginx_config(
+                root, Path("/opt/live"), Path("/etc/mime"), "live"))
+
+    def test_live_requires_actual_loopback_isolation(self):
+        from deploy.native.live import require_isolation
+        address = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0))
+        with patch("socket.if_nameindex", return_value=[(1, "lo"), (2, "eth0")]):
+            with self.assertRaises(ValueError):
+                require_isolation()
+        with patch("socket.if_nameindex", return_value=[(1, "lo")]), patch(
+                "socket.getaddrinfo", return_value=[address]):
+            require_isolation(True)
+        with patch("socket.if_nameindex", return_value=[(1, "lo")]), patch(
+                "socket.getaddrinfo", return_value=[(*address[:4], ("10.0.0.2", 0))]):
+            with self.assertRaises(ValueError):
+                require_isolation()
+
+    def test_live_private_input_and_recovery(self):
+        from deploy.native.live import private_json, initialize_account
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            account = state / "account.json"
+            account.write_text(json.dumps(dict(email="ci@example.test", name="CI",
+                 organization="CI", password="synthetic-password")))
+            account.chmod(0o644)
+            with self.assertRaises(ValueError):
+                private_json(account, ("email", "name", "organization", "password"))
+            account.chmod(0o600)
+            with patch("deploy.native.live.account_command", side_effect=["empty", ""]) as call:
+                initialize_account("python", {}, state, state, account)
+                keys = list(state.glob("recovery-*.txt"))
+                self.assertEqual(len(keys), 1)
+                self.assertEqual(keys[0].stat().st_mode & 0o777, 0o600)
+                self.assertEqual(call.call_args.args[-1]["new_key"], keys[0].read_text().strip())
+            with patch("deploy.native.live.account_command", return_value="ready"):
+                initialize_account("python", {}, state, state, None)
+                with self.assertRaises(ValueError):
+                    initialize_account("python", {}, state, state, account)
+
     def test_port_probe_refuses_active_listener_and_allows_reuse(self):
         from deploy.native import demo
         with socket.socket() as server:

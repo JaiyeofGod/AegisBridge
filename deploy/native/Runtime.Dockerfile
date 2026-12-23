@@ -7,7 +7,9 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 COPY apps/web apps/web
 ENV VITE_LOCAL_LIVE=false VITE_API_BASE_URL=http://127.0.0.1:8787
 RUN sed -i '/<link rel="preconnect" href="https:\/\/fonts.googleapis.com"/,/<title>AegisBridge<\/title>/{ /<title>/!d; }' apps/web/index.html \
-    && pnpm install --frozen-lockfile && pnpm --filter @aegisbridge/web build
+    && pnpm install --frozen-lockfile && pnpm --filter @aegisbridge/web build \
+    && mv apps/web/dist /build/demo-dist \
+    && VITE_LOCAL_LIVE=true VITE_API_BASE_URL=http://127.0.0.1:8788 pnpm --filter @aegisbridge/web build
 
 FROM python:3.14.8-slim-bookworm AS api
 COPY --from=ghcr.io/astral-sh/uv:0.13.3 /uv /bin/uv
@@ -32,7 +34,8 @@ COPY --from=api /usr/local/ /usr/local/
 COPY --from=api /opt/aegisbridge /opt/aegisbridge
 COPY --from=valkey /usr/local/bin/valkey-server /usr/local/bin/valkey-server
 COPY --from=seaweed /usr/bin/weed /usr/local/bin/weed
-COPY --from=web /build/apps/web/dist /opt/aegisbridge-web
+COPY --from=web /build/demo-dist /opt/aegisbridge-web
+COPY --from=web /build/apps/web/dist /opt/aegisbridge-web-live
 COPY deploy/native /opt/aegisbridge/deploy/native
 COPY deploy/local/default.conf deploy/local/verify.py /opt/aegisbridge/deploy/local/
 WORKDIR /opt/aegisbridge

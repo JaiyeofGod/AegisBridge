@@ -61,3 +61,73 @@ run_once
 # A second launch exercises restart using the same persistent Demo database.
 echo "Restarting the existing native Demo workspace"
 run_once
+
+echo "Preparing isolated Live preview with a synthetic HTTPS indexer"
+printf '\n127.0.0.1 postgres valkey seaweedfs wazuh.indexer\n' >> "$root/etc/hosts"
+install -d -m 0700 -o 10001 -g 10001 "$root/home/aegis-native/live-state"
+install -d -m 0755 "$root/run/aegis-ca"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1   -keyout "$root/run/aegis-ca/ci-key.pem" -out "$root/run/aegis-ca/wazuh.pem"   -subj /CN=wazuh.indexer -addext subjectAltName=DNS:wazuh.indexer   -addext basicConstraints=critical,CA:TRUE >/dev/null 2>&1
+chmod 0600 "$root/run/aegis-ca/ci-key.pem"
+chmod 0644 "$root/run/aegis-ca/wazuh.pem"
+python3 - "$root" <<'PY'
+import hashlib, json, os, secrets, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+home = root / "home/aegis-native"
+for name, content in {
+    "ci-account.json": {"email": "native-ci@example.test", "name": "Native CI",
+                        "organization": "Disposable CI", "password": secrets.token_hex(24)},
+    "ci-reader.json": {"username": "ci-reader", "password": "disposable-only",
+        "ca_sha256": hashlib.sha256((root / "run/aegis-ca/wazuh.pem").read_bytes()).hexdigest()},
+}.items():
+    path = home / name
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as file:
+        json.dump(content, file)
+    os.chown(path, 10001, 10001)
+PY
+chroot "$root" /bin/sh -c 'cd /opt/aegisbridge && exec /usr/local/bin/python3.14 -m deploy.native.indexer_fixture /run/aegis-ca/wazuh.pem /run/aegis-ca/ci-key.pem' &
+fixture=$!
+trap 'kill -TERM "$fixture" 2>/dev/null || true; wait "$fixture" || true' EXIT
+sleep 2
+live_args=(--state /home/aegis-native/live-state --mode live
+ --python /opt/aegisbridge/apps/api/.venv/bin/python
+ --postgres-bin /usr/lib/postgresql/18/bin
+ --valkey /usr/local/bin/valkey-server --weed /usr/local/bin/weed
+ --nginx /usr/sbin/nginx --mime /etc/nginx/mime.types
+ --dist /opt/aegisbridge-web-live --isolated-test-guest
+ --wazuh-reader /home/aegis-native/ci-reader.json)
+live_once() {
+  chroot --userspec=10001:10001 "$root" /bin/sh -c '
+    cd /opt/aegisbridge
+    exec /usr/local/bin/python3.14 -m deploy.native.demo "$@"
+  ' sh "${live_args[@]}" "$@" &
+  runner=$!
+  trap 'kill -TERM "$runner" "$fixture" 2>/dev/null || true; wait "$runner" || true; wait "$fixture" || true' EXIT
+  for i in $(seq 1 180); do
+    if ! kill -0 "$runner" 2>/dev/null; then
+      wait "$runner"; return 1
+    fi
+    if chroot --userspec=10001:10001 "$root" /bin/sh -c '
+      cd /opt/aegisbridge
+      /usr/local/bin/python3.14 -c "from deploy.local.verify import verify; verify(\"live\")"
+    ' >/dev/null 2>&1; then break; fi
+    sleep 2
+  done
+  chroot --userspec=10001:10001 "$root" /bin/sh -c '
+    cd /opt/aegisbridge
+    /usr/local/bin/python3.14 -c "from deploy.local.verify import verify; verify(\"live\")" &&
+    /usr/local/bin/python3.14 -m deploy.native.live_smoke
+  '
+  if ss -H -lnt | awk '{print $4}' | grep -Eq '^([*]|0\.0\.0\.0|\[::\]):'; then
+    echo "Unexpected wildcard listener" >&2; return 1
+  fi
+  kill -TERM "$runner"
+  wait "$runner"
+  trap 'kill -TERM "$fixture" 2>/dev/null || true; wait "$fixture" || true' EXIT
+}
+live_once --account-file /home/aegis-native/ci-account.json
+live_once
+kill -TERM "$fixture"
+wait "$fixture" || true
+trap - EXIT

@@ -25,7 +25,7 @@ recovery, and owner-only network monitoring. MFA stays out of scope.
 - Windows WSL2 preview import accepts only verified, target-specific tar media
   into a separate named distribution and new location. It does not start,
   unregister or reconfigure existing distributions, install WSL, or create a
-  native desktop installation. A Windows-target rootfs is not published yet.
+  native desktop installation. Windows-target rootfs preparation is added in the second increment.
 - macOS Virtualization capability probe: compile/run on hosted macOS; does not
   boot a guest, forward ports or provision a backend.
 - Dedicated CI contract matrix for Linux, Windows and macOS and Linux native
@@ -78,8 +78,39 @@ the LAN. Do not use a source checkout with a local .env file.
 | 13.8 Release | CI artifact preparation | Native release matrix, signed manifests, production publisher credentials, licenses, SBOM and remediation, publication |
 | 13.9 Acceptance | Contract tests and native Linux smoke workflow | All hosted checks, real device offline installation, monitoring, reboot, recovery, artwork and feature parity |
 
-A native Live deployment is deliberately refused in this increment: the
-current Live API validator requires the established private Compose topology.
-The native replacement must prove equivalent isolation, not weaken validation
-or silently bypass it. The existing Docker Demo/Live release path remains
-unchanged. No production readiness or whole-phase completion is claimed.
+## Second increment: isolated Live preview (not an installed product)
+
+The same runner now accepts `--mode live`. The state and built frontend must
+be separate from Demo; use `--dist /opt/aegisbridge-web-live`. The Live preview
+rejects all network interfaces except loopback and requires the private service
+hostnames to resolve exclusively to 127.0.0.1. It does not edit host networking.
+Use only a disposable isolated guest. It retains the existing API's Live
+configuration checks and starts the real scheduler. No development user is seeded.
+
+First launch requires `--account-file` pointing to an owner-only (0600) JSON file
+with email, name, organization and password strings. Credentials are sent to the
+existing local console through stdin. The account file is not removed; secure it
+after use. A fresh recovery candidate is written privately and durably before
+account creation; treat it as active only after the success message. Omit the
+account file for subsequent launches. This is not an account recovery UI.
+
+Optional `--wazuh-reader` accepts a separate owner-only JSON file containing
+username, password and ca_sha256 strings. Provision a dedicated read-only
+indexer identity and trusted CA at /run/aegis-ca/wazuh.pem in advance. The CA
+must be root-owned and non-writable by group/others. A pin and verified HTTPS
+handshake are mandatory. The indexer must be on the same loopback-only guest
+as wazuh.indexer:9200. The native runner does not provision Wazuh itself or
+admit real endpoint traffic.
+
+CI exercises the real worker and database using a synthetic HTTPS indexer,
+not Wazuh manager/indexer/dashboard or real endpoint logs. It checks account
+creation, authenticated routes, restart, and alert persistence. Windows amd64
+WSL import media is prepared from the identical tested Linux filesystem and
+independently verified; this is not proof of WSL boot or host connectivity.
+
+Remaining gates: actual Wazuh managed native provisioning and secure endpoint
+LAN path; bootable macOS guest; installed service/upgrade/backup lifecycle;
+graphical installers; cross-architecture and full offline OS prerequisites;
+production signing, SBOM and release publication; physical acceptance.
+The existing Docker Demo/Live path stays unchanged. Do not distribute or
+merge this Live preview as a production-ready release.

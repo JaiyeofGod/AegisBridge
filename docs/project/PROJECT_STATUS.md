@@ -224,3 +224,6 @@ Still verify at Phase 1 start:
 - No native Live release, Wazuh guest provisioning, platform installers, GUI integration, production signing or physical acceptance yet. See [Phase 13 native distribution](../deployment/NATIVE_DISTRIBUTION.md).
 
 - Initial hosted push/PR native smoke at `27ff0d1` built the real rootfs, initialized PostgreSQL, applied all migrations, seeded and authenticated the Demo account, and passed UI/API/storage/access checks in the WAN-disconnected namespace. It failed during stop/restart. Added a listener-vs-TIME_WAIT regression and restart diagnostics; 16 local native contract tests passed. Exact corrected-head hosted tests remain pending.
+
+- Main `455f1ab` hosted native preview, security, and post-deployment smoke workflows completed successfully. The native Demo restart gate is now verified in hosted CI.
+- Second increment adds a loopback-only native Live preview, separate private state/account setup and scheduler, pinned Wazuh HTTPS reader integration, synthetic alert ingestion smoke, and Windows amd64 WSL import media preparation. 19 local native contract tests passed. Exact-head push/PR workflows and all real-device gates remain pending; no actual native Wazuh server, host installer or production signing is claimed.

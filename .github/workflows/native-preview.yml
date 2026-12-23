@@ -43,7 +43,7 @@ jobs:
           docker rm "$id"
           mkdir "$RUNNER_TEMP/native-root"
           sudo tar -xf "$RUNNER_TEMP/native-preview.tar" -C "$RUNNER_TEMP/native-root"
-      - name: Run native processes without Docker, with WAN disconnected
+      - name: Run Demo and isolated Live processes without Docker, with WAN disconnected
         run: |
           sudo unshare --mount --net --pid --ipc --uts --fork bash deploy/native/guest_smoke.sh "$RUNNER_TEMP/native-root"
       - name: Prepare split verified preview rootfs after successful native smoke
@@ -51,6 +51,9 @@ jobs:
           python -m deploy.native.media split "$RUNNER_TEMP/native-preview.tar" "$RUNNER_TEMP/native-media" --target linux/amd64 --revision "${{ github.sha }}" > "$RUNNER_TEMP/native-digest.txt"
           python -m deploy.native.media stage "$RUNNER_TEMP/native-media" "$RUNNER_TEMP/native-verified" --target linux/amd64 --sha512 "$(cat "$RUNNER_TEMP/native-digest.txt")"
           cmp "$RUNNER_TEMP/native-preview.tar" "$RUNNER_TEMP/native-verified/native-preview.tar"
+          python -m deploy.native.media split "$RUNNER_TEMP/native-preview.tar" "$RUNNER_TEMP/native-wsl-media" --target windows/amd64 --revision "${{ github.sha }}" > "$RUNNER_TEMP/native-wsl-digest.txt"
+          python -m deploy.native.media stage "$RUNNER_TEMP/native-wsl-media" "$RUNNER_TEMP/native-wsl-verified" --target windows/amd64 --sha512 "$(cat "$RUNNER_TEMP/native-wsl-digest.txt")"
+          cmp "$RUNNER_TEMP/native-preview.tar" "$RUNNER_TEMP/native-wsl-verified/native-preview.tar"
       - name: Upload development-only verified runtime media
         if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -59,5 +62,16 @@ jobs:
           path: |
             ${{ runner.temp }}/native-media/
             ${{ runner.temp }}/native-digest.txt
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Upload development-only WSL import media
+        if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-windows-amd64-preview-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/native-wsl-media/
+            ${{ runner.temp }}/native-wsl-digest.txt
           if-no-files-found: error
           retention-days: 3
