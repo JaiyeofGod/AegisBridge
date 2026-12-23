@@ -51,6 +51,7 @@ with TestClient(app, base_url="http://127.0.0.1:8788") as client:
     try:
         assert client.get("/api/v1/risks").status_code == 403
         assert client.get(prefix+"/vendors").status_code == 403
+        assert client.post("/api/v1/local/detections/events/export", headers=headers, json={"source":"suricata","authorized":True}).status_code == 403
     finally:
         with SessionLocal.begin() as db:
             db.delete(db.get(Organization, foreign_id))

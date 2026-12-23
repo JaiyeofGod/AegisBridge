@@ -9,7 +9,7 @@ import { localLive } from "@/features/data-origin";
 import { apiGet, apiMutate } from "@/services/api-client";
 
 type Field = { name: string; label: string; kind?: "text" | "long" | "select" | "number" | "date" | "file" | "check"; options?: string[]; optional?: boolean; path?: boolean; max?: number };
-type Action = { label: string; route: string; method: "GET" | "POST" | "PUT"; permissions: string[]; admin?: boolean; fields?: Field[]; note?: string };
+type Action = { label: string; route: string; method: "GET" | "POST" | "PUT"; permissions: string[]; admin?: boolean; fields?: Field[]; note?: string; eventExport?: boolean };
 const local = "/api/v1/local";
 const wf = local + "/workflows";
 const id = (name: string, label: string): Field => ({ name, label, path: true, max: 32 });
@@ -34,6 +34,7 @@ const groups: { name: string; actions: Action[] }[] = [
     { label: "Record SSVC decision", route: local + "/vulnerabilities/:vulnerability_id/ssvc", method: "POST", permissions: ["vulnerability.manage"], admin: true, fields: [id("vulnerability_id", "Vulnerability record ID"), field("asset_id", "Asset record ID", 32), choice("decision", "Decision", ["pending_review", "track", "track_star", "attend", "act"]), rationale], note: "Records an analyst decision; does not execute remediation." },
   ] },
   { name: "Detection and SOC", actions: [
+    { label: "Export selected Sigma events", route: local + "/detections/events/export", method: "POST", permissions: ["alert.read", "asset.read", "detection.read"], fields: [choice("source", "Source", ["wazuh", "suricata"]), approval("I authorize this local metadata export.")], eventExport: true, note: "Latest 1,000 selected references from 24 hours, not raw logs. Save exact event bytes for the offline matcher." },
     { label: "Import verified Sigma review", route: wf + "/sigma/reviews", method: "POST", permissions: ["detection.manage"], fields: [hash, file(100_000), approval("I authorize this local Sigma report.")], note: "Import digest-bound pySigma evaluation counts, not raw endpoint logs or a deployment claim." },
     { label: "View Sigma reviews", route: wf + "/sigma/reviews", method: "GET", permissions: ["detection.read"] },
     { label: "View rule catalog", route: local + "/detections", method: "GET", permissions: ["detection.read"] },
@@ -115,8 +116,9 @@ function Operation({action}: {action: Action}) {
     finally { setBusy(false); }
   }
   function download() {
-    const url = URL.createObjectURL(new Blob([JSON.stringify(result, null, 2)], {type:"application/json"}));
-    const a = document.createElement("a"); a.href = url; a.download = "aegisbridge-local-result.json"; a.click(); URL.revokeObjectURL(url);
+    const content = action.eventExport && result && typeof result === "object" && "content" in result && typeof result.content === "string" ? result.content : undefined;
+    const url = URL.createObjectURL(new Blob([content ?? JSON.stringify(result, null, 2)], {type:"application/json"}));
+    const a = document.createElement("a"); a.href = url; a.download = content === undefined ? "aegisbridge-local-result.json" : "aegisbridge-sigma-events.json"; a.click(); URL.revokeObjectURL(url);
   }
   return <Panel title={action.label} description={action.note}>
     <form className="space-y-3" onSubmit={(e) => void submit(e)} aria-label={action.label}>

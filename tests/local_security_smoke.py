@@ -51,6 +51,15 @@ with TestClient(create_app(), base_url="http://127.0.0.1:8788") as client:
     assert "sensitive-marker" not in str(stored) and "192.168.21.3" not in str(stored)
     assert all(row["device_identity"] == "discovered_not_managed" for row in stored["items"])
     assert any("sensor-priority-1" in row["review_rules"] for row in stored["items"])
+    assert client.post(prefix + "/detections/events/export", json={"source":"suricata","authorized":True}).status_code == 403
+    request("POST", "/detections/events/export", {"source":"suricata","authorized":False}, 403)
+    exported = request("POST", "/detections/events/export", {"source":"suricata","authorized":True})
+    assert len(json.loads(exported["content"])) == 2 and exported["event_count"] == 2
+    assert exported["sha256"] == hashlib.sha256(exported["content"].encode()).hexdigest()
+    assert all(row["logsource"] == {"product":"suricata"} for row in json.loads(exported["content"]))
+    assert "192.168" not in exported["content"] and "private-marker" not in exported["content"]
+    assert any(row["data"]["rule_level"] == 1 for row in json.loads(exported["content"]) if row["data"]["kind"] == "alert")
+    print("PASS bounded selected Sigma metadata export, authorization and digest")
     print("PASS scoped passive metadata, authorization, deduplication and redaction")
 
     report = "hostname,cve,title\n" + "\n".join(f"ci-review-lab,{cid},Synthetic review" for cid in cves)

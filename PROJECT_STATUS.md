@@ -209,36 +209,9 @@ Still verify at Phase 1 start:
   complete physical WAN-denied acceptance and production release publication.
   No production certification or supported-OS claim from synthetic tests.
 
-### Local workflow and release closeout increment
+### Continuous metadata follow-up
 
-- Local Live workflow page exposes passive sensor imports and observation reports,
-  offline intelligence snapshots, SSVC, detection review, investigation creation,
-  evidence and manifests, risk/control profiles, access requests/reviews and
-  bounded numeric research. Uses existing CSRF client and server permissions;
-  Demo does not expose these workflows. Results can be saved locally.
-- Approved access requests now have an explicit separate grant transaction:
-  no self-grants, preserves unrelated roles, requires an active same-organization
-  requester, revokes changed-account sessions and records an audit event.
-- Signed release media prompts for independently pinned Ed25519 trust material
-  and verifies full bytes in background; unsigned preview media remains a
-  distinct digest-only path. Native publisher signatures, trusted key distribution
-  and enforcement in every platform bootstrap are not yet complete.
-- Optional offline scanner runner uses an independently pinned cached scanner
-  image, independently hashed database files, read-only input mounts and a
-  network-disabled disposable container. Local command fixture passed; actual
-  scanner/database and installed-image scans still require verified public media.
-- Remaining software: native sensor support, full Sigma integration, MFA,
-  broader GRC/vendor content, complete source/installed-image scanner coverage,
-  comprehensive legacy authorization review, production runtime media and
-  platform signing; physical acceptance remains open. CI status is established
-  by the exact commit workflow runs, not this development note.
-
-### Non-MFA security closeout increment
-
-- Owner explicitly excludes MFA from current implementation. Existing local account recovery, RBAC and session lifecycle remain unchanged in purpose.
-- Live rejects mixed-organization databases for authenticated requests. Disposable smoke enumerates protected API routes, verifies anonymous denial and missing CSRF denial; separate role and mixed-workspace fixtures. Full object-level authorization and production assessment remain separate.
-- Read-only IPv4 dnsmasq lease and sanitized Suricata exports, authorized DHCP intake and 24-hour DNS/flow summary use minimized metadata. No router login or active scanner; physical router integration remains unverified.
-- Optional offline pySigma matcher adapter and digest-bound versioned review manifests, vendor/service assessment history, verified licensed framework reference import and corresponding UI forms. Real pySigma wheelhouse and normalized sensor events must be acquired and verified independently; no raw logs or active rule deployment.
-- Cached Trivy image CycloneDX output and digest-checked image archives; explicit local assurance dispositions; actual scans and updated package verification require independent approved scanner/database media.
-- Offline runtime kit assembly, target APT simulation and optional offline Windows WSL package; signed verification-only preflight and exhaustive unsigned preview byte verification. Native production signing, full vendor dependency media and physical acceptance are not established.
-- Local disposable checks passed (141 tests, 1 skip, excluding five asset/decoder tests absent from scratch checkout). Hosted full exact-SHA smoke/assurance/packaging results must be checked. See docs/deployment/SECURITY_CLOSEOUT_2.md.
+- Foreground Linux EVE and dnsmasq collector uses only the loopback session API, owner-only checkpoints, minimized metadata, bounded batches, partial-line/retry handling and explicit stop on rotation or outage. No persistent daemon or native router administration.
+- Authorized selected-metadata Sigma export via UI/API, exact event bytes and SHA-256; actual pySigma synthetic smoke added to CI. Not continuous rule execution or raw log coverage. 
+- Verified NIST OSCAL revision 5 catalog reference conversion with digest-bound batches; actual licensed/source catalog acquisition and import remain operator tasks.
+- See docs/deployment/CONTINUOUS_METADATA.md. MFA and existing sign-in artwork unchanged. Physical sensor, production dependencies/signing and independent full coverage acceptance remain open.
