@@ -1,7 +1,7 @@
 # AegisBridge — Standard product roadmap
 
 **Version:** 3.0 | **Revised:** December 17, 2026  
-**Authority:** [Master requirements](MASTER_REQUIREMENTS.md) and [local-only distribution decision](docs/decisions/ADR-022-local-only-distribution.md).  
+**Authority:** [Master requirements](MASTER_REQUIREMENTS.md) and [local-only distribution decision](../decisions/ADR-022-local-only-distribution.md).  
 **Tracking:** [Project status](PROJECT_STATUS.md). This roadmap supersedes the original 0–24 phase numbering without dropping its applicable requirements.
 
 ## Product direction

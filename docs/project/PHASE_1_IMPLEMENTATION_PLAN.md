@@ -1,6 +1,6 @@
 # Phase 1 Implementation Plan — Repository Bootstrap
 
-> **Historical bootstrap plan:** this records the original Phase 1. The current Phase 1 includes native offline application installation, recovery and lifecycle gates; see [ROADMAP.md](ROADMAP.md) and [ADR-022](docs/decisions/ADR-022-local-only-distribution.md). Do not interpret legacy hosted references as current deployment instructions.
+> **Historical bootstrap plan:** this records the original Phase 1. The current Phase 1 includes native offline application installation, recovery and lifecycle gates; see [ROADMAP.md](ROADMAP.md) and [ADR-022](../decisions/ADR-022-local-only-distribution.md). Do not interpret legacy hosted references as current deployment instructions.
 
 **Document version:** 1.2  
 **Planning date:** October 20, 2026  

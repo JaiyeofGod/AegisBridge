@@ -17,4 +17,4 @@ GitHub is a development tool only: hosted runners may test disposable fixtures a
 
 Supersedes public Render hosting (ADR-009), R2 hosted evidence (ADR-010), outbound cloud lab bridge (ADR-012), and any conflicting earlier deployment/optional online integration instructions. SeaweedFS local S3-compatible storage and existing PostgreSQL/Valkey remain. Existing code, historical ADRs and hosted templates may still contain legacy paths; do not use them as release deployment instructions. Disable/remove cloud/online runtime paths, migrate to offline imports, and prove WAN-denied installation and operation before release. The current source-based launcher and native endpoint scripts are previews: they initially download packages/images; native **application** installers and offline bundles are not yet complete.
 
-Acceptance and phase exit gates are in [ROADMAP.md](../../ROADMAP.md). Current evidence and pending gates are in [PROJECT_STATUS.md](../../PROJECT_STATUS.md).
+Acceptance and phase exit gates are in [ROADMAP.md](../project/ROADMAP.md). Current evidence and pending gates are in [PROJECT_STATUS.md](../project/PROJECT_STATUS.md).

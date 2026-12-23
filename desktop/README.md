@@ -14,4 +14,4 @@ cargo test
 tauri build
 ```
 
-GitHub's disposable build matrix verifies Linux deb/rpm, Windows NSIS, and universal macOS dmg previews on push and PR. No real account, recovery key or monitoring data is included. These are developer previews, not finished offline release installers. See [ROADMAP Phase 1](../ROADMAP.md) and [local-only decision](../docs/decisions/ADR-022-local-only-distribution.md).
+GitHub's disposable build matrix verifies Linux deb/rpm, Windows NSIS, and universal macOS dmg previews on push and PR. No real account, recovery key or monitoring data is included. These are developer previews, not finished offline release installers. See [ROADMAP Phase 1](../docs/project/ROADMAP.md) and [local-only decision](../docs/decisions/ADR-022-local-only-distribution.md).
