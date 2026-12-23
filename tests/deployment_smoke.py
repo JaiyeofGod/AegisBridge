@@ -510,8 +510,9 @@ def local_assurance_smoke(pw, stack):
         page = client.get("/signin")
         check("deny" in page.headers.get("x-frame-options", "").lower(), "Missing frame protection")
         check("connect-src 'self'" in page.headers.get("content-security-policy", ""), "Missing local connection policy")
-        cors = client.options("/api/v1/auth/login", headers={
+        cors = client.fetch("/api/v1/auth/login", method="OPTIONS", headers={
             "Origin": "https://unauthorized.invalid", "Access-Control-Request-Method": "POST"})
+        check(cors.status == 400, f"Expected CORS preflight rejection, got HTTP {cors.status}")
         check("access-control-allow-origin" not in cors.headers, "Untrusted CORS origin allowed")
     finally:
         client.dispose()
