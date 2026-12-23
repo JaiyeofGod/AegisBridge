@@ -42,3 +42,25 @@ class OfflineScannerTests(unittest.TestCase):
             self.assertEqual(docker.run.call_count, 2)
             with self.assertRaises(ValueError):
                 scan(docker, image, src, db, h(data), h(meta), out, "fs")
+
+
+    def test_malformed_scanner_result_never_creates_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db, src = root / "db", root / "source"
+            db.mkdir()
+            src.mkdir()
+            data, meta = b"fixture-db", b"{}"
+            (db / "trivy.db").write_bytes(data)
+            (db / "metadata.json").write_bytes(meta)
+            image = "sha256:" + "a" * 64
+            digest = lambda value: hashlib.sha256(value).hexdigest()
+            for result in ("", "{}",
+                           json.dumps({"SchemaVersion": 2, "Results": []})):
+                with self.subTest(result=result):
+                    docker = Mock()
+                    docker.run.side_effect = [json.dumps([{"Id": image}]), result]
+                    output = root / "result.json"
+                    with self.assertRaises(ValueError):
+                        scan(docker, image, src, db, digest(data), digest(meta), output, "fs")
+                    self.assertFalse(output.exists())
