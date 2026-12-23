@@ -1,0 +1,63 @@
+name: Phase 13 native runtime preview
+on:
+  push:
+    branches: ['**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-contract:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.14'
+      - run: python -m unittest discover -s tests -p 'test_deployment_native_phase13.py' -v
+      - name: Compile and run macOS virtualization capability probe
+        if: runner.os == 'macOS'
+        run: |
+          swiftc deploy/native/macos_probe.swift -o "$RUNNER_TEMP/native-macos-probe"
+          "$RUNNER_TEMP/native-macos-probe"
+  native-linux-demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Assemble native Linux preview rootfs (build-time Docker only)
+        run: |
+          docker build -f deploy/native/Runtime.Dockerfile -t aegis-native-preview .
+          id=$(docker create aegis-native-preview)
+          docker export "$id" > "$RUNNER_TEMP/native-preview.tar"
+          docker rm "$id"
+          mkdir "$RUNNER_TEMP/native-root"
+          sudo tar -xf "$RUNNER_TEMP/native-preview.tar" -C "$RUNNER_TEMP/native-root"
+      - name: Run native processes without Docker, with WAN disconnected
+        run: |
+          sudo unshare --mount --net --pid --ipc --uts --fork bash deploy/native/guest_smoke.sh "$RUNNER_TEMP/native-root"
+      - name: Prepare split verified preview rootfs after successful native smoke
+        run: |
+          python -m deploy.native.media split "$RUNNER_TEMP/native-preview.tar" "$RUNNER_TEMP/native-media" --target linux/amd64 --revision "${{ github.sha }}" > "$RUNNER_TEMP/native-digest.txt"
+          python -m deploy.native.media stage "$RUNNER_TEMP/native-media" "$RUNNER_TEMP/native-verified" --target linux/amd64 --sha512 "$(cat "$RUNNER_TEMP/native-digest.txt")"
+          cmp "$RUNNER_TEMP/native-preview.tar" "$RUNNER_TEMP/native-verified/native-preview.tar"
+      - name: Upload development-only verified runtime media
+        if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-linux-amd64-preview-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/native-media/
+            ${{ runner.temp }}/native-digest.txt
+          if-no-files-found: error
+          retention-days: 3

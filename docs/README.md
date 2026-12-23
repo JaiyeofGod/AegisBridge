@@ -28,6 +28,7 @@ AegisBridge is a local-first security platform. The current [roadmap](project/RO
 - [Hosting and deployment requirements](deployment/HOSTING_AND_DEPLOYMENT.md)
 - [Offline operations](deployment/OFFLINE_OPERATIONS.md)
 - [Unattended assurance](deployment/UNATTENDED_ASSURANCE.md)
+- [Phase 13 — Docker-free native distribution](deployment/NATIVE_DISTRIBUTION.md)
 - [Continuous metadata](deployment/CONTINUOUS_METADATA.md)
 - [Security closeout](deployment/SECURITY_CLOSEOUT_2.md)
 - [Local lab Wazuh setup](lab/LENOVO_WAZUH_SETUP.md)
