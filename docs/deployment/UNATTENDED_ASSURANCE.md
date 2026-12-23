@@ -63,7 +63,7 @@ Not a production-signed installer or general cross-platform dependency bundle.
 CI also builds the actual web and API images and scans their archives using a pinned Trivy
 image and vendor database with the scan container network disabled. It verifies
 OS package inventory and publishes digest-bound CI reports, not absence of vulnerabilities or every build-stage layer.
-Review findings and database freshness; remediation must be independently
+The image builds apply available vendor OS security updates before application layers. Existing offline images do not update; build and verify new media while connected. Review findings and database freshness; remediation must be independently
 validated. Physical router, unattended service, offline install, signed media,
 and endpoint acceptance remain operator gates. ISO/IEC and PCI reference
 imports require authorized source material; the application does not distribute

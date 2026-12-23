@@ -1,5 +1,9 @@
 FROM python:3.14.8-slim-bookworm
 
+# Refresh the supported Debian base packages at image build time.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY --from=ghcr.io/astral-sh/uv:0.13.3 /uv /uvx /bin/
 
 RUN useradd --system --uid 10001 --create-home --home-dir /home/aegis aegis

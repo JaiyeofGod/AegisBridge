@@ -1,4 +1,5 @@
 """Real network-disabled scan of a CI-built application image; no host/customer data."""
+from collections import Counter
 import json
 import os
 from pathlib import Path
@@ -48,7 +49,11 @@ with tempfile.TemporaryDirectory() as tmp:
             if fmt == "cyclonedx":
                 names = {row["name"] for row in json.loads(report.read_bytes())["components"]}
                 assert expected.issubset(names), "Final image OS packages missing"
-        manifest = {"archive_sha256":archive_hash,"db_sha256":db_hash,"metadata_sha256":metadata_hash,
+        findings = [row for section in json.loads((output/f"{name}-json.json").read_bytes())["Results"]
+                    for row in section.get("Vulnerabilities") or []]
+        severity = dict(Counter(row["Severity"] for row in findings))
+        fixable = dict(Counter(row["Severity"] for row in findings if row.get("FixedVersion")))
+        manifest = {"severity": severity, "fixable": fixable, "archive_sha256":archive_hash,"db_sha256":db_hash,"metadata_sha256":metadata_hash,
                     "scanner_id":image_id,"reports":reports}
         (output/f"{name}-manifest.json").write_text(json.dumps(manifest, indent=2)+"\n")
         print(f"PASS real offline Trivy scan and final {name} image CycloneDX inventory")

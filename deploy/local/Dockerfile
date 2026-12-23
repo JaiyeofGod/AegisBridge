@@ -10,5 +10,7 @@ RUN sed -i '/<link rel="preconnect" href="https:\/\/fonts.googleapis.com"/,/<tit
 RUN pnpm install --frozen-lockfile && pnpm --filter @aegisbridge/web build
 
 FROM nginx:1.28-alpine
+# Apply available vendor security updates when building release images.
+RUN apk upgrade --no-cache
 COPY deploy/local/default.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/apps/web/dist /usr/share/nginx/html
