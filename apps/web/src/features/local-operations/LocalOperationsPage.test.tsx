@@ -37,6 +37,19 @@ describe("local workflows", () => {
     expect(screen.queryByRole("form",{name:"Grant approved role"})).not.toBeInTheDocument();
     expect(screen.getByRole("form",{name:"Request role"})).toBeInTheDocument();
   });
+  it("exposes vendor review to risk roles but not grant-only users", async () => {
+    mocks.user.permissions = ["risk.read", "risk.manage"];
+    render(<LocalOperationsPage />);
+    fireEvent.click(screen.getByRole("button", {name:"Vendor risk"}));
+    const form = screen.getByRole("form", {name:"Create vendor"});
+    fireEvent.change(within(form).getByLabelText("Vendor name"), {target:{value:"Example vendor"}});
+    fireEvent.change(within(form).getByLabelText("Service name"), {target:{value:"Example service"}});
+    fireEvent.change(within(form).getByLabelText("Service description"), {target:{value:"Local review"}});
+    fireEvent.submit(form);
+    expect(await screen.findByText("Operation completed.")).toBeInTheDocument();
+    expect(mocks.mutate).toHaveBeenCalledWith("POST","/api/v1/local/workflows/vendors",
+      {name:"Example vendor",service:"Example service",description:"Local review"});
+  });
   it("blocks non-operator data origins", () => {
     mocks.user.data_origin = "simulated";
     render(<LocalOperationsPage />);
@@ -45,3 +58,4 @@ describe("local workflows", () => {
     expect(mocks.mutate).not.toHaveBeenCalled();
   });
 });
+

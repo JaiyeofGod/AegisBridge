@@ -53,6 +53,16 @@ class GuidedSetupTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     setup_gui.selected_release(self.root, "0" * 128, "trusted.pem", "a" * 64)
 
+    def test_production_preflight_rejects_stripped_signature_and_unsigned_tamper(self):
+        self.prepare()
+        digest = release_media.seal(self.root, self.version, self.rev, self.target)
+        with patch.object(release_media.runtime_setup, "target", return_value=self.target):
+            with self.assertRaises(ValueError):
+                setup_gui.selected_release(self.root, digest, require_signature=True)
+            (self.root / "application" / "images.tar").write_bytes(b"x" * (self.root / "application" / "images.tar").stat().st_size)
+            with self.assertRaises(ValueError):
+                setup_gui.selected_release(self.root, digest)
+
     def test_existing_engine_or_missing_runtime_routing(self):
         app = Mock()
         app.busy = False
@@ -110,3 +120,4 @@ class GuidedSetupTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

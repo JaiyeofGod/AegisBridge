@@ -44,7 +44,7 @@ def read_manifest(folder, digest, expected=None):
     for name, checksum in files.items():
         if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_. +~-]{0,180}", name) or not isinstance(checksum, str) or not DIGEST.fullmatch(checksum):
             raise ValueError("Invalid runtime filename or checksum.")
-    if expected.startswith("windows/") and set(files) != {"Docker Desktop Installer.exe"}:
+    if expected.startswith("windows/") and ("Docker Desktop Installer.exe" not in files or set(files) - {"Docker Desktop Installer.exe", "wsl.msi"}):
         raise ValueError("Expected the official Docker Desktop installer.")
     if expected.startswith("macos/") and set(files) != {"Docker.dmg"}:
         raise ValueError("Expected the official Docker Desktop disk image.")
@@ -70,6 +70,33 @@ def run(args, **kwargs):
     return subprocess.run(args, check=True, **kwargs)
 
 
+def linux_dependency_plan(directory, files, *, execute=subprocess.run):
+    """Read-only target APT simulation: reject every missing local package/version.
+    No package download or modification happens in simulation.
+    """
+    env = dict(os.environ, LC_ALL="C")
+    packages = {}
+    paths = [str(directory / name) for name in sorted(files)]
+    for path in paths:
+        result = execute(["/usr/bin/dpkg-deb", "-f", path, "Package", "Version", "Architecture"],
+                         capture_output=True, text=True, check=True, timeout=30, env=env)
+        fields = dict(line.split(": ", 1) for line in result.stdout.splitlines() if ": " in line)
+        name, version, arch = fields["Package"], fields["Version"], fields["Architecture"]
+        if arch not in {"all", "amd64"} or name in packages:
+            raise ValueError("Incompatible or duplicate offline package.")
+        packages[name] = version
+    result = execute(["/usr/bin/apt-get", "-s", "--no-download", "--no-remove", "install", *paths],
+                     capture_output=True, text=True, check=True, timeout=120, env=env)
+    for line in result.stdout.splitlines():
+        if line.startswith("Remv "):
+            raise ValueError("Offline installation must not remove other packages.")
+        if line.startswith("Inst "):
+            match = re.match(r"^Inst ([^ ]+) (?:\[[^]]+\] )?\(([^ ]+)", line)
+            if not match or packages.get(match[1].split(":")[0]) != match[2]:
+                raise ValueError("Offline dependency closure incomplete; acquire all missing package versions.")
+    return len(packages)
+
+
 def install(folder, digest, authorized=False):
     if not authorized:
         raise ValueError("Local runtime installation requires explicit approval.")
@@ -81,6 +108,10 @@ def install(folder, digest, authorized=False):
         if system == "windows":
             # Keep the vendor UI and licensing prompt. Do not silently install WSL,
             # enable Windows features, accept terms or suppress elevation prompts.
+            if "wsl.msi" in manifest["files"]:
+                # Explicit local vendor dialog; never enable OS features, accept
+                # terms or invoke an online WSL installation command.
+                run(["msiexec.exe", "/i", str(directory / "wsl.msi")])
             executable = directory / "Docker Desktop Installer.exe"
             run([str(executable), "install", "--backend=wsl-2"])
         elif system == "macos":
@@ -105,9 +136,11 @@ def install(folder, digest, authorized=False):
                               if "=" in line and not line.startswith("#"))
             if os_release.get("ID", "").strip('"') not in ("debian", "ubuntu"):
                 raise ValueError("Offline Engine packages currently support Debian and Ubuntu.")
+            linux_dependency_plan(directory, manifest["files"])
             paths = [str(directory / name) for name in sorted(manifest["files"])]
             prefix = [] if os.geteuid() == 0 else ["/usr/bin/pkexec"]
             run([*prefix, "/usr/bin/dpkg", "--install", *paths], capture_output=True)
             run([*prefix, "/usr/bin/systemctl", "start", "docker"], capture_output=True)
     # Do not grant docker-group membership (root-equivalent) or start a remote context.
     # The caller probes the local engine after vendor configuration/reboot.
+

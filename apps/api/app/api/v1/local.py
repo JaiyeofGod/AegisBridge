@@ -183,7 +183,7 @@ def audit_local(session, user, action, kind, object_id, detail):
 
 
 class NetworkImport(BaseModel):
-    source: Literal["neighbors", "suricata"]
+    source: Literal["neighbors", "suricata", "dhcp"]
     sensor: str = Field(min_length=1, max_length=64)
     interface: str = Field(min_length=1, max_length=64)
     subnet: str = Field(min_length=1, max_length=43)
@@ -355,3 +355,20 @@ def osv_references(session: DbSession, principal: CurrentPrincipal):
             "items": [{"advisory_id": row.advisory_id, "cve_id": row.cve_id,
                        "modified_at": row.modified_at, "withdrawn_at": row.withdrawn_at,
                        "snapshot_sha256": row.snapshot_sha256} for row in rows]}
+
+
+@router.get("/network/summary", dependencies=[Depends(require_permissions("asset.read"))])
+def network_summary(session: DbSession, principal: CurrentPrincipal):
+    user = operator(session, principal)
+    cutoff = datetime.now(UTC) - timedelta(hours=24)
+    query = select(LocalNetworkEvent.source, LocalNetworkEvent.kind, LocalNetworkEvent.rule_id, func.count()).where(
+        LocalNetworkEvent.organization_id == user.organization_id,
+        LocalNetworkEvent.observed_at >= cutoff,
+    ).group_by(LocalNetworkEvent.source, LocalNetworkEvent.kind, LocalNetworkEvent.rule_id)
+    rows = session.execute(query).all()
+    count = session.scalar(select(func.count(func.distinct(LocalNetworkEvent.local_address))).where(
+        LocalNetworkEvent.organization_id == user.organization_id, LocalNetworkEvent.observed_at >= cutoff))
+    return {"window_hours": 24, "observed_addresses": count,
+            "observations": [{"source": source, "kind": kind, "rule_or_dns_code": code, "count": total}
+                             for source, kind, code, total in rows],
+            "limitations": "Observed metadata only; not a complete network inventory or evidence of compromise."}

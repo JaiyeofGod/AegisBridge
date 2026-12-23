@@ -23,8 +23,9 @@ const rationale = long("rationale", "Rationale");
 const roles = ["Administrator", "CISO", "GRC Analyst", "SOC Analyst", "Security Engineer", "Auditor", "Read Only"];
 const groups: { name: string; actions: Action[] }[] = [
   { name: "Network monitoring", actions: [
+    { label: "View 24-hour network summary", route: local + "/network/summary", method: "GET", permissions: ["asset.read"], note: "Counts selected DHCP, flow, alert and DNS response metadata; not a complete LAN scan." },
     { label: "View passive observations", route: local + "/network/observations", method: "GET", permissions: ["asset.read"], note: "Discovered devices are not enrolled endpoints; observations are retained for 30 days." },
-    { label: "Import authorized sensor metadata", route: local + "/network/import", method: "POST", permissions: ["asset.read"], admin: true, fields: [choice("source", "Source", ["neighbors", "suricata"]), field("sensor", "Sensor name", 64), field("interface", "Interface", 64), field("subnet", "Approved private subnet (CIDR)", 43), file(2_000_000), approval("I own or have explicit permission to monitor this subnet.")], note: "Import existing passive records only; no network scanning or packet capture is initiated." },
+    { label: "Import authorized sensor metadata", route: local + "/network/import", method: "POST", permissions: ["asset.read"], admin: true, fields: [choice("source", "Source", ["neighbors", "suricata", "dhcp"]), field("sensor", "Sensor name", 64), field("interface", "Interface", 64), field("subnet", "Approved private subnet (CIDR)", 43), file(2_000_000), approval("I own or have explicit permission to monitor this subnet.")], note: "Import existing passive records only; no network scanning or packet capture is initiated." },
   ] },
   { name: "Offline intelligence", actions: [
     { label: "View snapshot freshness", route: local + "/intelligence/snapshots", method: "GET", permissions: ["vulnerability.read"] },
@@ -33,6 +34,8 @@ const groups: { name: string; actions: Action[] }[] = [
     { label: "Record SSVC decision", route: local + "/vulnerabilities/:vulnerability_id/ssvc", method: "POST", permissions: ["vulnerability.manage"], admin: true, fields: [id("vulnerability_id", "Vulnerability record ID"), field("asset_id", "Asset record ID", 32), choice("decision", "Decision", ["pending_review", "track", "track_star", "attend", "act"]), rationale], note: "Records an analyst decision; does not execute remediation." },
   ] },
   { name: "Detection and SOC", actions: [
+    { label: "Import verified Sigma review", route: wf + "/sigma/reviews", method: "POST", permissions: ["detection.manage"], fields: [hash, file(100_000), approval("I authorize this local Sigma report.")], note: "Import digest-bound pySigma evaluation counts, not raw endpoint logs or a deployment claim." },
+    { label: "View Sigma reviews", route: wf + "/sigma/reviews", method: "GET", permissions: ["detection.read"] },
     { label: "View rule catalog", route: local + "/detections", method: "GET", permissions: ["detection.read"] },
     { label: "Validate synthetic fixtures", route: local + "/detections/validate", method: "POST", permissions: ["detection.manage"], admin: true, note: "Validates metadata rules only; does not deploy rules or generate real endpoint activity." },
     { label: "Review latest Wazuh references", route: local + "/detections/review", method: "GET", permissions: ["alert.read", "detection.read"] },
@@ -46,12 +49,19 @@ const groups: { name: string; actions: Action[] }[] = [
   ] },
   { name: "Governance and risk", actions: [
     { label: "Create risk", route: wf + "/risks", method: "POST", permissions: ["risk.manage"], fields: [field("title", "Title"), long("statement", "Risk statement", 8000), {name:"likelihood",label:"Likelihood (1–5)",kind:"number",max:5}, {name:"impact",label:"Impact (1–5)",kind:"number",max:5}] },
+    { label: "Import licensed framework references", route: wf + "/controls/import", method: "POST", permissions: ["control.manage"], fields: [choice("framework", "Framework", ["NIST-CSF", "CIS", "NIST-800-53"]), hash, file(500_000), approval("I have permission to use these references.")], note: "Existing controls will not be overwritten." },
     { label: "Create control reference", route: wf + "/controls", method: "POST", permissions: ["control.manage"], fields: [choice("framework", "Framework", ["NIST-CSF", "CIS", "NIST-800-53"]), field("code", "Control code", 32), field("title", "Operator-defined title")], note: "Operator-defined reference, not official framework equivalence or certification." },
     { label: "Map control references", route: wf + "/controls/:item/mapping", method: "POST", permissions: ["control.manage"], fields: [id("item", "Source control ID"), field("target_id", "Target control ID", 32)] },
     { label: "Set target status", route: wf + "/controls/:item/target", method: "PUT", permissions: ["control.manage"], fields: [id("item", "Control ID"), choice("status", "Target", ["implemented", "partially_implemented", "not_implemented", "not_applicable"]), rationale] },
     { label: "Link test evidence", route: wf + "/controls/:item/trace", method: "POST", permissions: ["control.manage", "evidence.read", "evidence.download"], fields: [id("item", "Control ID"), field("test_id", "Test ID", 32), field("evidence_id", "Evidence ID", 32)] },
     { label: "View and export control profile", route: wf + "/controls/profile", method: "GET", permissions: ["control.read"] },
     { label: "View risk trace", route: wf + "/risks/:item/trace", method: "GET", permissions: ["risk.read", "control.read", "evidence.read"], fields: [id("item", "Risk ID")] },
+  ] },
+  { name: "Vendor risk", actions: [
+    { label: "View vendors", route: wf + "/vendors", method: "GET", permissions: ["risk.read"] },
+    { label: "Create vendor", route: wf + "/vendors", method: "POST", permissions: ["risk.manage"], fields: [field("name", "Vendor name"), field("service", "Service name"), long("description", "Service description")] },
+    { label: "Assess vendor", route: wf + "/vendors/:item/assessments", method: "POST", permissions: ["risk.manage"], fields: [id("item", "Vendor ID"), choice("outcome", "Outcome", ["pending_review", "conditional", "rejected", "approved"]), long("notes", "Assessment rationale", 4000), choice("severity", "Finding severity", ["informational", "low", "medium", "high", "critical"]), long("finding", "Finding")], note: "Approval requires risk acceptance permission. Findings remain historical." },
+    { label: "View vendor assessment history", route: wf + "/vendors/:item", method: "GET", permissions: ["risk.read"], fields: [id("item", "Vendor ID")] },
   ] },
   { name: "Access governance", actions: [
     { label: "View access requests", route: wf + "/access/requests", method: "GET", permissions: [] },
@@ -136,3 +146,4 @@ export function LocalOperationsPage() {
     </>}
   </PageContainer></AppShell>;
 }
+

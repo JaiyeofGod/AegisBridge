@@ -39,6 +39,13 @@ with TestClient(create_app(), base_url="http://127.0.0.1:8788") as client:
            "payload": "sensitive-marker", "flow_id": 99}
     sensor = dict(neighbor, source="suricata", content=json.dumps(eve))
     assert request("POST", "/network/import", sensor)["added"] == 1
+    assert request("POST", "/network/import", dict(neighbor, source="dhcp"))["added"] == 1
+    dns = dict(eve, event_type="dns", dns={"rcode":"NXDOMAIN","rrname":"private-marker"})
+    assert request("POST", "/network/import", dict(sensor, content=json.dumps(dns)))["added"] == 1
+    summary = request("GET", "/network/summary")
+    assert summary["observed_addresses"] == 1
+    assert any(row["kind"] == "dns" and row["rule_or_dns_code"] == "NXDOMAIN" for row in summary["observations"])
+    assert "private-marker" not in str(summary)
     stored = request("GET", "/network/observations")
     assert stored["counts"]["discovered"] == 1 and stored["counts"]["alert"] == 1
     assert "sensitive-marker" not in str(stored) and "192.168.21.3" not in str(stored)

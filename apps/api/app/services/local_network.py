@@ -42,7 +42,7 @@ def parse(source, sensor, interface, subnet, content, now):
         raise ValueError("Invalid sensor or interface label.")
     if len(content.encode("utf-8")) > 2_000_000:
         raise ValueError("Report exceeds the metadata limit.")
-    if source == "neighbors":
+    if source in {"neighbors", "dhcp"}:
         rows = json.loads(content)
     elif source == "suricata":
         rows = [json.loads(line) for line in content.splitlines() if line.strip()]
@@ -59,7 +59,7 @@ def parse(source, sensor, interface, subnet, content, now):
                      protocol=None, peer_address=None, rule_id=None, rule_level=None,
                      packet_count=None, byte_count=None)
         token = None
-        if source == "neighbors":
+        if source in {"neighbors", "dhcp"}:
             if item.get("state") not in {"REACHABLE", "STALE", "DELAY", "PROBE", "PERMANENT"}:
                 skipped += 1
                 continue
@@ -68,7 +68,7 @@ def parse(source, sensor, interface, subnet, content, now):
             address = ipaddress.ip_address(item["ip"])
             if address not in net or address.is_multicast or address.is_unspecified:
                 raise ValueError("Neighbor outside the approved LAN.")
-            event.update(kind="discovered", local_address=str(address))
+            event.update(kind="dhcp" if source == "dhcp" else "discovered", local_address=str(address))
         else:
             kind = item.get("event_type")
             if kind not in {"alert", "flow", "dns"}:
@@ -100,6 +100,11 @@ def parse(source, sensor, interface, subnet, content, now):
                     raise ValueError("Missing flow metadata.")
                 event["packet_count"] = bounded_int(flow.get("pkts_toserver")) + bounded_int(flow.get("pkts_toclient"))
                 event["byte_count"] = bounded_int(flow.get("bytes_toserver")) + bounded_int(flow.get("bytes_toclient"))
+            elif kind == "dns":
+                # Retain only a known response category, never domain or query values.
+                dns = item.get("dns")
+                if isinstance(dns, dict) and dns.get("rcode") in {"NOERROR", "NXDOMAIN", "SERVFAIL", "REFUSED"}:
+                    event["rule_id"] = dns["rcode"]
             # Stable vendor identity is hashed, never retained in clear text.
             token = bounded_int(item["flow_id"], 2**64 - 1) if "flow_id" in item else None
         stamp = timestamp(item.get("timestamp"), now)

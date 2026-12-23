@@ -13,6 +13,7 @@ from app.api.errors import ApiError
 from app.core.config import Settings, get_settings
 from app.core.db import get_db
 from app.models.auth import AuthSession
+from app.models.organization import Organization
 from app.security.csrf import CSRF_HEADER_NAME, csrf_tokens_match
 from app.security.rbac import AuthenticatedPrincipal
 from app.services import auth as auth_service
@@ -46,12 +47,21 @@ def get_optional_principal(
     session: DbSession,
     settings: Annotated[Settings, Depends(get_settings_dep)],
 ) -> AuthenticatedPrincipal | None:
-    return auth_service.load_principal_from_token(
+    principal = auth_service.load_principal_from_token(
         session,
         raw_token=_cookie_token(request, settings),
         settings=settings,
         touch=True,
     )
+    # Live is a single private workspace, not a multi-tenant service.
+    # Legacy read services assume one organization. Fail closed on a mixed
+    # or accidentally restored database rather than expose another tenant.
+    if principal is not None and settings.is_local_live():
+        origins = session.execute(select(Organization.slug, Organization.data_origin).limit(2)).all()
+        if len(origins) != 1 or tuple(origins[0]) != (principal.organization_slug, "operator"):
+            raise ApiError(403, "forbidden", "Local workspace isolation check failed.")
+    return principal
+
 
 
 def get_current_principal(
@@ -145,3 +155,4 @@ def require_csrf_for_active_session(
     ):
         raise ApiError(403, "csrf_failed", CSRF_FAILURE_MESSAGE)
     return auth_session
+

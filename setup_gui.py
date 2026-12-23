@@ -32,10 +32,10 @@ def find_docker():
     raise wizard.SetupError("Install and start a trusted local Docker engine with Compose first.")
 
 
-def selected_release(folder, digest=None, public_key=None, fingerprint=None):
+def selected_release(folder, digest=None, public_key=None, fingerprint=None, *, require_signature=False):
     path = Path(folder).absolute()
     signature = path / release_signature.SIG
-    if signature.exists() or signature.is_symlink() or public_key or fingerprint:
+    if require_signature or signature.exists() or signature.is_symlink() or public_key or fingerprint:
         if not public_key or not fingerprint:
             raise ValueError("Signed media requires an independent public key and fingerprint.")
         verified, data = release_signature.verify(path, runtime_setup.target(), public_key, fingerprint.strip())
@@ -44,7 +44,10 @@ def selected_release(folder, digest=None, public_key=None, fingerprint=None):
         return path, data
     if not digest:
         raise ValueError("Unsigned preview media requires its independent digest.")
-    return path, release_media.read_index(path, digest.strip())
+    data = release_media.read_index(path, digest.strip())
+    release_media.validate_components(path, data, verify_bytes=True)
+    release_signature.exact_media(path, data, signed=False)
+    return path, data
 
 
 def startup_release(argv, env):
@@ -54,6 +57,7 @@ def startup_release(argv, env):
     parser.add_argument("--release-public-key")
     parser.add_argument("--release-fingerprint")
     parser.add_argument("--release-check", action="store_true")
+    parser.add_argument("--require-signature", action="store_true", help="Require signed media in verification-only production preflight.")
     args = parser.parse_args(argv)
     folder, digest = args.release, args.release_sha512
     if not folder and not digest:
@@ -61,7 +65,9 @@ def startup_release(argv, env):
     public_key, fingerprint = args.release_public_key, args.release_fingerprint
     if bool(public_key) != bool(fingerprint) or bool(folder) != bool(digest or public_key) or (args.release_check and not folder):
         parser.error("Supply a release folder and its independent digest or public key and fingerprint.")
-    return (selected_release(folder, digest, public_key, fingerprint) if folder else None), args.release_check
+    if args.require_signature and (not args.release_check or not public_key):
+        parser.error("Signed preflight requires --release-check and independent publisher trust.")
+    return (selected_release(folder, digest, public_key, fingerprint, require_signature=args.require_signature) if folder else None), args.release_check
 
 
 class App:
@@ -519,4 +525,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 

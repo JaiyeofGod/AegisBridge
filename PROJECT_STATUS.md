@@ -232,3 +232,13 @@ Still verify at Phase 1 start:
   comprehensive legacy authorization review, production runtime media and
   platform signing; physical acceptance remains open. CI status is established
   by the exact commit workflow runs, not this development note.
+
+### Non-MFA security closeout increment
+
+- Owner explicitly excludes MFA from current implementation. Existing local account recovery, RBAC and session lifecycle remain unchanged in purpose.
+- Live rejects mixed-organization databases for authenticated requests. Disposable smoke enumerates protected API routes, verifies anonymous denial and missing CSRF denial; separate role and mixed-workspace fixtures. Full object-level authorization and production assessment remain separate.
+- Read-only IPv4 dnsmasq lease and sanitized Suricata exports, authorized DHCP intake and 24-hour DNS/flow summary use minimized metadata. No router login or active scanner; physical router integration remains unverified.
+- Optional offline pySigma matcher adapter and digest-bound versioned review manifests, vendor/service assessment history, verified licensed framework reference import and corresponding UI forms. Real pySigma wheelhouse and normalized sensor events must be acquired and verified independently; no raw logs or active rule deployment.
+- Cached Trivy image CycloneDX output and digest-checked image archives; explicit local assurance dispositions; actual scans and updated package verification require independent approved scanner/database media.
+- Offline runtime kit assembly, target APT simulation and optional offline Windows WSL package; signed verification-only preflight and exhaustive unsigned preview byte verification. Native production signing, full vendor dependency media and physical acceptance are not established.
+- Local disposable checks passed (141 tests, 1 skip, excluding five asset/decoder tests absent from scratch checkout). Hosted full exact-SHA smoke/assurance/packaging results must be checked. See docs/deployment/SECURITY_CLOSEOUT_2.md.
