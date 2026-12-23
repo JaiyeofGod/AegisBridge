@@ -23,6 +23,8 @@ from app.models.risk import Risk, RiskAssessment
 from app.models.soc import AlertReference
 from app.models.vulnerability import Vulnerability
 from app.schemas.incidents import IncidentSeverity
+from app.schemas.administration import UserRolesUpdate
+from app.services.administration import replace_user_roles
 from app.security.permissions import SEVEN_ROLES, permissions_for_roles
 from app.services.audit_write import record_audit_event
 from app.services import local_research
@@ -34,7 +36,9 @@ PLAYBOOKS = {
     "endpoint": ("Review endpoint evidence", "Document owner-approved containment plan", "Verify remediation and recovery"),
     "network": ("Review authorized sensor context", "Document network containment decision", "Verify restored authorized connectivity"),
 }
-FRAMEWORKS = {"NIST-CSF": ("NIST CSF", "2.0"), "CIS": ("CIS Controls", "8.1"), "NIST-800-53": ("NIST SP 800-53", "5")}
+FRAMEWORKS = {"NIST-CSF": ("NIST CSF", "2.0"), "CIS": ("CIS Controls", "8.1"), "NIST-800-53": ("NIST SP 800-53", "5"),
+              "NIST-800-171": ("NIST SP 800-171", "3"), "ISO-27001": ("ISO/IEC 27001", "2022"),
+              "PCI-DSS": ("PCI DSS", "4.0.1")}
 MAX_EVIDENCE = 32 * 1024 * 1024
 
 
@@ -217,7 +221,7 @@ def create_risk(body: RiskCreate, session: DbSession, principal: RequireCsrf):
 
 
 class ControlCreate(Input):
-    framework: Literal["NIST-CSF", "CIS", "NIST-800-53"]
+    framework: Literal["NIST-CSF", "CIS", "NIST-800-53", "NIST-800-171", "ISO-27001", "PCI-DSS"]
     code: str = Field(pattern=r"^[A-Za-z0-9()._-]{1,32}$")
     title: str = Field(min_length=1, max_length=200)
 
@@ -359,6 +363,32 @@ def decide_access(item: str, body: Decision, session: DbSession, principal: Requ
     audit(session, user, "LOCAL_ACCESS_DECISION", "access_request", item, f"{row.status}; no role changed.")
     session.commit()
     return {"id": item, "status": row.status}
+
+
+@router.post("/access/requests/{item}/grant", dependencies=[Depends(require_permissions("administration.manage", "user.role.manage"))])
+def grant_access(item: str, body: Note, session: DbSession, principal: RequireCsrf):
+    """Fulfill one approved request atomically, without replacing unrelated roles."""
+    user = actor(session, principal)
+    justification = checked_text(body.note)
+    session.execute(text("SELECT pg_advisory_xact_lock(18882155)"))
+    row = scoped(session, LocalAccessRequest, user.organization_id, item, lock=True)
+    if row.requester_id == user.id:
+        raise ApiError(403, "forbidden", "Requester cannot grant their own request.")
+    if row.status != "approved_pending_grant" or not row.reviewer_id or row.reviewer_id == row.requester_id:
+        raise ApiError(409, "conflict", "An independently approved pending grant is required.")
+    subject = session.scalar(select(User).where(User.id == row.requester_id, User.organization_id == user.organization_id)
+        .options(selectinload(User.role_links).selectinload(UserRole.role)).with_for_update())
+    if not subject or subject.account_status.lower() != "active":
+        raise ApiError(409, "conflict", "Requester must be an active local account.")
+    roles = {link.role.name for link in subject.role_links if link.role.organization_id == user.organization_id}
+    if row.role_name in roles:
+        raise ApiError(409, "conflict", "Requested role is already held; no additional grant was made.")
+    roles.add(row.role_name)
+    replace_user_roles(session, principal, subject.human_id, UserRolesUpdate(roles=sorted(roles)), commit=False)
+    row.status = "granted"
+    audit(session, user, "LOCAL_ACCESS_GRANT", "access_request", item, f"Granted {row.role_name}; {justification}")
+    session.commit()
+    return {"id": item, "status": "granted", "requester": subject.human_id, "role": row.role_name}
 
 
 @router.get("/access/requests")
@@ -527,3 +557,192 @@ def control_profile(session: DbSession, principal: CurrentPrincipal):
                       "target_rationale": target.rationale if target else None})
     return manifest({"format": "local-control-profile-v1", "scope": "operator-declared references, not certification",
                      "controls": items})
+
+
+
+class FrameworkImport(Input):
+    framework: Literal["NIST-CSF", "CIS", "NIST-800-53", "NIST-800-171", "ISO-27001", "PCI-DSS"]
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    authorized: StrictBool
+    content: str = Field(min_length=1, max_length=500_000)
+
+
+@router.post("/controls/import", dependencies=[Depends(require_permissions("control.manage"))])
+def import_controls(body: FrameworkImport, session: DbSession, principal: RequireCsrf):
+    """Import separately acquired licensed references; never claim official mappings."""
+    from app.services.local_catalog import framework_rows
+    user = actor(session, principal)
+    if not body.authorized:
+        raise ApiError(403, "forbidden", "Explicit content authorization is required.")
+    try:
+        rows = framework_rows(body.content, body.sha256)
+    except (ValueError, TypeError, KeyError, RecursionError):
+        raise ApiError(422, "invalid_report", "Invalid framework snapshot or digest.") from None
+    session.execute(text("SELECT pg_advisory_xact_lock(18882152)"))
+    name, release = FRAMEWORKS[body.framework]
+    framework = session.scalar(select(Framework).where(Framework.code == body.framework))
+    if framework is None:
+        framework = Framework(code=body.framework, name=name)
+        session.add(framework)
+        session.flush()
+    version = session.scalar(select(FrameworkVersion).where(FrameworkVersion.framework_id == framework.id, FrameworkVersion.version_label == release))
+    if version is None:
+        version = FrameworkVersion(framework_id=framework.id, version_label=release, is_current=True)
+        session.add(version)
+        session.flush()
+    existing = {row.control_code: row for row in session.scalars(select(Control).where(
+        Control.organization_id == user.organization_id, Control.control_code.in_([r["code"] for r in rows])))}
+    additions = []
+    for entry in rows:
+        prior = existing.get(entry["code"])
+        if prior:
+            if prior.framework_version_id != version.id or prior.title != entry["title"] or prior.family != entry["family"]:
+                raise ApiError(409, "conflict", "An existing control differs; no controls overwritten.")
+        else:
+            additions.append(Control(organization_id=user.organization_id, framework_version_id=version.id,
+                human_id=identifier("CTRL"), control_code=entry["code"], title=entry["title"], family=entry["family"]))
+    session.add_all(additions)
+    audit(session, user, "LOCAL_FRAMEWORK_IMPORT", "framework", body.framework,
+          f"Version {release}; digest {body.sha256}; added {len(additions)}; preserved {len(existing)}.")
+    session.commit()
+    return {"added": len(additions), "preserved": len(existing), "version": release, "sha256": body.sha256}
+
+
+class VendorCreate(Input):
+    name: str = Field(min_length=1, max_length=200)
+    service: str = Field(min_length=1, max_length=200)
+    description: str = Field(min_length=1, max_length=2000)
+
+
+@router.post("/vendors", dependencies=[Depends(require_permissions("risk.manage"))])
+def create_vendor(body: VendorCreate, session: DbSession, principal: RequireCsrf):
+    from app.models.vendor import Vendor, VendorService
+    user = actor(session, principal)
+    name = checked_text(body.name)
+    session.execute(text("SELECT pg_advisory_xact_lock(18882153)"))
+    if session.scalar(select(Vendor.id).where(Vendor.organization_id == user.organization_id, Vendor.name == name)):
+        raise ApiError(409, "conflict", "Vendor already exists.")
+    vendor = Vendor(organization_id=user.organization_id, human_id=identifier("VND"), name=name, status="pending_review")
+    session.add(vendor)
+    session.flush()
+    session.add(VendorService(vendor_id=vendor.id, name=checked_text(body.service), description=checked_text(body.description)))
+    audit(session, user, "LOCAL_VENDOR_CREATE", "vendor", vendor.human_id, "Vendor and service registered for review.")
+    session.commit()
+    return {"id": vendor.human_id, "status": vendor.status}
+
+
+class VendorReview(Input):
+    outcome: Literal["pending_review", "approved", "conditional", "rejected"]
+    notes: str = Field(min_length=3, max_length=4000)
+    severity: Literal["informational", "low", "medium", "high", "critical"]
+    finding: str = Field(min_length=3, max_length=2000)
+
+
+@router.post("/vendors/{item}/assessments", dependencies=[Depends(require_permissions("risk.manage"))])
+def assess_vendor(item: str, body: VendorReview, session: DbSession, principal: RequireCsrf):
+    from app.models.vendor import Vendor, VendorAssessment, VendorFinding
+    user = actor(session, principal)
+    vendor = scoped(session, Vendor, user.organization_id, item, lock=True)
+    # Approval is a human risk decision, not a numerical score or outside certification.
+    if body.outcome == "approved" and not principal.has_permission("risk.accept"):
+        raise ApiError(403, "forbidden", "Risk acceptance permission required.")
+    if body.outcome == "approved" and body.severity in {"high", "critical"}:
+        raise ApiError(409, "conflict", "High or critical finding requires conditional or rejected review.")
+    assessment = VendorAssessment(vendor_id=vendor.id, outcome=body.outcome, notes=checked_text(body.notes))
+    session.add(assessment)
+    session.flush()
+    session.add(VendorFinding(vendor_assessment_id=assessment.id, summary=checked_text(body.finding), severity=body.severity))
+    vendor.status = body.outcome
+    audit(session, user, "LOCAL_VENDOR_ASSESS", "vendor", item, f"Manual assessment {assessment.id}; outcome {body.outcome}.")
+    session.commit()
+    return {"id": item, "assessment_id": str(assessment.id), "status": vendor.status}
+
+
+@router.get("/vendors", dependencies=[Depends(require_permissions("risk.read"))])
+def list_vendors(session: DbSession, principal: CurrentPrincipal):
+    from app.models.vendor import Vendor
+    user = actor(session, principal)
+    rows = session.scalars(select(Vendor).where(Vendor.organization_id == user.organization_id)
+                           .order_by(Vendor.human_id).limit(101)).all()
+    return {"items": [{"id": x.human_id, "name": x.name, "status": x.status} for x in rows[:100]],
+            "truncated": len(rows) > 100}
+
+
+@router.get("/vendors/{item}", dependencies=[Depends(require_permissions("risk.read"))])
+def vendor_detail(item: str, session: DbSession, principal: CurrentPrincipal):
+    from app.models.vendor import Vendor, VendorAssessment
+    user = actor(session, principal)
+    vendor = scoped(session, Vendor, user.organization_id, item)
+    rows = session.scalars(select(VendorAssessment).where(VendorAssessment.vendor_id == vendor.id)
+                           .order_by(VendorAssessment.assessed_at.desc(), VendorAssessment.id).limit(101)).all()
+    return {"id": item, "name": vendor.name, "status": vendor.status,
+        "services": [{"name": s.name, "description": s.description} for s in vendor.services],
+        "assessments": [{"id": str(a.id), "outcome": a.outcome, "notes": a.notes,
+                         "assessed_at": a.assessed_at.isoformat(),
+                         "findings": [{"summary": f.summary, "severity": f.severity} for f in a.findings]}
+                        for a in rows[:100]], "truncated": len(rows) > 100}
+
+
+class SigmaReviewImport(Input):
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    content: str = Field(min_length=1, max_length=100_000)
+    authorized: StrictBool
+
+
+@router.post("/sigma/reviews", dependencies=[Depends(require_permissions("detection.manage"))])
+def import_sigma_review(body: SigmaReviewImport, session: DbSession, principal: RequireCsrf):
+    from app.models.detection import Detection, DetectionVersion, ValidationRun
+    from app.services.local_catalog import sigma_report
+    user = actor(session, principal)
+    if not body.authorized:
+        raise ApiError(403, "forbidden", "Explicit local report authorization required.")
+    try:
+        report = sigma_report(body.content, body.sha256)
+    except (ValueError, TypeError, KeyError, RecursionError):
+        raise ApiError(422, "invalid_report", "Invalid Sigma report or digest.") from None
+    session.execute(text("SELECT pg_advisory_xact_lock(18882154)"))
+    marker = "sigma-review:" + body.sha256
+    count = 0
+    for row in report["rules"]:
+        ref = "sigma:" + row["id"]
+        detection = session.scalar(select(Detection).where(Detection.organization_id == user.organization_id,
+                                                           Detection.sigma_reference == ref))
+        if detection is None:
+            detection = Detection(organization_id=user.organization_id, human_id=identifier("DET"),
+                name=ref, status="experimental", sigma_reference=ref, data_source="operator supplied normalized events",
+                wazuh_mapping_status="not_deployed", validation_state="not_validated")
+            session.add(detection)
+            session.flush()
+        label = report["rules_sha256"][:32]
+        version_row = session.scalar(select(DetectionVersion).where(DetectionVersion.detection_id == detection.id,
+                                                                    DetectionVersion.version_label == label))
+        summary = "Sigma rule collection SHA-256: " + report["rules_sha256"]
+        if version_row and version_row.logic_summary != summary:
+            raise ApiError(409, "conflict", "Rule version identity conflict.")
+        if version_row is None:
+            version_row = DetectionVersion(detection_id=detection.id, version_label=label, logic_summary=summary, is_current=False)
+            session.add(version_row)
+            session.flush()
+        if session.scalar(select(ValidationRun.id).where(ValidationRun.detection_version_id == version_row.id,
+                                                        ValidationRun.notes.startswith(marker))) is None:
+            session.add(ValidationRun(detection_version_id=version_row.id, result="not_validated",
+                notes=f"{marker}; engine {report['engine_version']}; events {report['event_count']}; matches {row['matches']}; event digest {report['events_sha256']}"))
+            count += 1
+    audit(session, user, "LOCAL_SIGMA_REVIEW", "detection", "sigma-import",
+          f"Imported {count} rule review records. No validation or deployment claim.")
+    session.commit()
+    return {"added": count, "rules": len(report["rules"]), "sha256": body.sha256, "coverage": "operator_report_not_independently_verified"}
+
+
+@router.get("/sigma/reviews", dependencies=[Depends(require_permissions("detection.read"))])
+def list_sigma_reviews(session: DbSession, principal: CurrentPrincipal):
+    from app.models.detection import Detection, DetectionVersion, ValidationRun
+    user = actor(session, principal)
+    rows = session.execute(select(Detection, DetectionVersion, ValidationRun)
+        .join(DetectionVersion, DetectionVersion.detection_id == Detection.id)
+        .join(ValidationRun, ValidationRun.detection_version_id == DetectionVersion.id)
+        .where(Detection.organization_id == user.organization_id, ValidationRun.notes.startswith("sigma-review:"))
+        .order_by(ValidationRun.ran_at.desc(), ValidationRun.id).limit(101)).all()
+    return {"items": [{"id": d.human_id, "rule": d.sigma_reference, "collection": v.logic_summary,
+                       "report": run.notes, "reviewed_at": run.ran_at.isoformat()} for d,v,run in rows[:100]],
+            "truncated": len(rows) > 100, "coverage": "operator_report_not_independently_verified"}

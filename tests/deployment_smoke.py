@@ -10,11 +10,13 @@ import sys
 import tempfile
 import time
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from deploy.local import network_watch, passive_router
 from deploy.local.verify import check, post_deploy
 from deploy.local.wazuh import ensure_ca_directory
 
@@ -479,6 +481,11 @@ def browser_test(pw, password):
             page.goto("/" + route)
             page.locator("main").first.wait_for()
             check(page.url == BASE + "/" + route, "Unexpected navigation")
+        page.get_by_role("link", name="Local workflows").click()
+        page.get_by_test_id("local-operations-page").wait_for()
+        page.get_by_role("button", name="Access governance").click()
+        page.get_by_role("form", name="View access requests").get_by_role("button", name="Load").click()
+        page.get_by_role("status").filter(has_text="Operation completed.").wait_for()
         check(not external, "Browser attempted an external request during Live navigation")
         check(not errors, f"Browser or server errors: {errors[:5]}")
         failed = False
@@ -661,6 +668,27 @@ print("PASS hardened Live startup guards")
                 input="SMOKE_EMAIL = " + repr(EMAIL) + "\nSMOKE_PASSWORD = " + repr(new) + "\n" +
                       (ROOT / "tests/local_security_smoke.py").read_text(),
             )
+        with step("Foreground collector real local HTTP and replay"):
+            with tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                source = root / "eve.json"
+                row = {"timestamp": datetime.now(UTC).isoformat(), "event_type": "dns",
+                       "src_ip": "192.168.20.5", "dest_ip": "192.168.21.1",
+                       "dns": {"rcode": "NXDOMAIN", "rrname": "disposable.example"}}
+                source.write_text(json.dumps(row) + "\n")
+                local_session = network_watch.LocalSession(8788)
+                try:
+                    local_session.login(EMAIL, new)
+                    with network_watch.locked_state(root / "state") as checkpoint:
+                        def collect():
+                            return network_watch.poll(source, "suricata", passive_router.subnet("192.168.20.0/24"),
+                                                      "ci-collector", "eth1", checkpoint, "disposable", local_session.send)
+                        check(collect()["added"] == 1, "Collector failed to ingest")
+                        check(collect() is None, "Collector repeated checkpoint")
+                        checkpoint.unlink()
+                        check(collect()["added"] == 0, "Collector replay duplicated data")
+                finally:
+                    local_session.close()
         with step("Local incident, GRC, IAM and research workflows"):
             live.run(
                 ["exec", "-T", "api", "/app/apps/api/.venv/bin/python", "-"],
@@ -698,6 +726,7 @@ if __name__ == "__main__":
         subprocess.run(["docker", "compose", "version"], check=True)
     with tempfile.TemporaryDirectory() as temp, sync_playwright() as playwright:
         suite(playwright, Path(temp))
+
 
 
 

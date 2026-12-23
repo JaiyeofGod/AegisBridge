@@ -208,3 +208,10 @@ Still verify at Phase 1 start:
   enforcement, full offline OS/runtime media, broader upgrade migrations,
   complete physical WAN-denied acceptance and production release publication.
   No production certification or supported-OS claim from synthetic tests.
+
+### Continuous metadata follow-up
+
+- Foreground Linux EVE and dnsmasq collector uses only the loopback session API, owner-only checkpoints, minimized metadata, bounded batches, partial-line/retry handling and explicit stop on rotation or outage. No persistent daemon or native router administration.
+- Authorized selected-metadata Sigma export via UI/API, exact event bytes and SHA-256; actual pySigma synthetic smoke added to CI. Not continuous rule execution or raw log coverage. 
+- Verified NIST OSCAL revision 5 catalog reference conversion with digest-bound batches; actual licensed/source catalog acquisition and import remain operator tasks.
+- See docs/deployment/CONTINUOUS_METADATA.md. MFA and existing sign-in artwork unchanged. Physical sensor, production dependencies/signing and independent full coverage acceptance remain open.

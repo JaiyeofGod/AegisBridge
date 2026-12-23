@@ -1,6 +1,8 @@
 """Phase 7–10 disposable authenticated acceptance, no real customer data."""
 import hashlib
 import secrets
+import json
+import re
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -21,13 +23,73 @@ def login(client, email, password):
 
 with TestClient(app, base_url="http://127.0.0.1:8788") as client:
     assert client.get(prefix+"/controls/profile").status_code == 401
+    # Enumerate the actual registered v1 surface from the generated schema.
+    # Do not probe health, login/session or anonymous idempotent logout.
+    public = {"/api/v1/health", "/api/v1/health/live", "/api/v1/health/ready",
+              "/api/v1/auth/login", "/api/v1/auth/session", "/api/v1/auth/logout"}
+    paths = app.openapi()["paths"]
+    assert len(paths) >= 40
+    protected = [(method.upper(), re.sub(r"\{[^}]+\}", "NOT-FOUND", path))
+                 for path, methods in paths.items() if path.startswith("/api/v1/") and path not in public
+                 for method in methods if method in {"get","post","put","patch","delete"}]
+    # No body: relationship-link endpoints explicitly reject request bodies
+    # before CSRF evaluation, so exercise the correct request shape.
+    for method, path in protected:
+        response = client.request(method, path)
+        assert response.status_code == 401, (method, path, response.status_code)
+
     headers = login(client, SMOKE_EMAIL, SMOKE_PASSWORD)
+    for method, path in protected:
+        if method != "GET":
+            response = client.request(method, path)
+            assert response.status_code == 403, (method, path, response.status_code)
+    with SessionLocal.begin() as db:
+        foreign = Organization(name="Mixed restore fixture", slug="ci-mixed-restore", environment_label="CI", data_origin="simulated")
+        db.add(foreign)
+        db.flush()
+        foreign_id = foreign.id
+    try:
+        assert client.get("/api/v1/risks").status_code == 403
+        assert client.get(prefix+"/vendors").status_code == 403
+        assert client.post("/api/v1/local/detections/events/export", headers=headers, json={"source":"suricata","authorized":True}).status_code == 403
+    finally:
+        with SessionLocal.begin() as db:
+            db.delete(db.get(Organization, foreign_id))
+    print(f"PASS {len(protected)} actual routes reject anonymous access; all protected mutations reject missing CSRF; mixed workspace denied")
+
     def call(method, path, body=None, code=200, *, local=True, who=client, csrf=headers):
         r = who.request(method, (prefix if local else "/api/v1")+path, json=body, headers=csrf)
         assert r.status_code == code, (method, path, r.status_code, r.text[:500])
         return r.json()
     assert client.post(prefix+"/risks", json={"title":"test","statement":"test","likelihood":2,"impact":2}).status_code == 403
 
+    contents = json.dumps([{"code":"CI-CATALOG-01","title":"Synthetic control reference","family":"CI"}])
+    catalog = {"framework":"NIST-CSF","content":contents,"sha256":hashlib.sha256(contents.encode()).hexdigest(),"authorized":True}
+    call("POST", "/controls/import", dict(catalog, authorized=False), code=403)
+    assert call("POST", "/controls/import", catalog)["added"] == 1
+    assert call("POST", "/controls/import", catalog)["preserved"] == 1
+    changed = contents.replace("Synthetic control", "Conflicting control")
+    call("POST", "/controls/import", dict(catalog, content=changed, sha256=hashlib.sha256(changed.encode()).hexdigest()), code=409)
+    for framework, release in (("NIST-800-171","3"), ("ISO-27001","2022"), ("PCI-DSS","4.0.1")):
+        content = json.dumps([{"code":framework+"-CI","title":"Synthetic reference only","family":"CI"}])
+        body = {"framework":framework,"content":content,"sha256":hashlib.sha256(content.encode()).hexdigest(),"authorized":True}
+        assert call("POST", "/controls/import", body)["version"] == release
+        assert call("POST", "/controls/import", body)["preserved"] == 1
+    vendor = call("POST", "/vendors", {"name":"CI disposable vendor","service":"Test service","description":"Synthetic only"})
+    call("POST", "/vendors", {"name":"CI disposable vendor","service":"Test service","description":"Synthetic only"}, code=409)
+    assessment = {"outcome":"approved","severity":"high","notes":"CI finding","finding":"Synthetic review finding"}
+    call("POST", f"/vendors/{vendor['id']}/assessments", assessment, code=409)
+    call("POST", f"/vendors/{vendor['id']}/assessments", dict(assessment,outcome="conditional"))
+    assert call("GET", f"/vendors/{vendor['id']}")["assessments"][0]["outcome"] == "conditional"
+    assert any(r["id"] == vendor["id"] for r in call("GET", "/vendors")["items"])
+    sigma = json.dumps({"format":"sigma-review-v1","rules_sha256":"1"*64,"events_sha256":"2"*64,
+                        "engine_version":"1.5.1","event_count":2,"rules":[{"id":"00000000-0000-4000-8000-000000000001","matches":1}]})
+    sigma_body = {"sha256":hashlib.sha256(sigma.encode()).hexdigest(),"content":sigma,"authorized":True}
+    call("POST","/sigma/reviews",dict(sigma_body,sha256="0"*64),code=422)
+    assert call("POST","/sigma/reviews",sigma_body)["added"] == 1
+    assert call("POST","/sigma/reviews",sigma_body)["added"] == 0
+    assert len(call("GET","/sigma/reviews")["items"]) == 1
+    print("PASS digest-bound framework, vendor review and Sigma report workflows")
     risks, controls, evidence = [], [], []
     for i in range(20):
         rid = call("POST", "/risks", {"title": f"CI synthetic risk {i}", "statement": "Disposable lab scenario", "likelihood": 2, "impact": 3})["id"]
@@ -88,6 +150,25 @@ with TestClient(app, base_url="http://127.0.0.1:8788") as client:
     with TestClient(app, base_url="http://127.0.0.1:8788") as viewer:
         vheaders = login(viewer,"reader@smoke.example",password)
         call("POST", "/risks", {"title":"Denied","statement":"Denied","likelihood":1,"impact":1}, code=403, who=viewer, csrf=vheaders)
+        call("POST", "/vendors", {"name":"Denied","service":"Denied","description":"Denied"}, code=403, who=viewer, csrf=vheaders)
+        call("POST", "/controls/import", catalog, code=403, who=viewer, csrf=vheaders)
+        call("POST", "/sigma/reviews", sigma_body, code=403, who=viewer, csrf=vheaders)
+        # Real object IDs, not only nonexistent path probes. Read-only users
+        # can inspect allowed references but cannot alter linked objects.
+        before = call("GET", f"/vendors/{vendor['id']}")
+        assert call("GET", f"/vendors/{vendor['id']}", who=viewer, csrf=vheaders) == before
+        for method, path, payload, local in (
+            ("POST", f"/vendors/{vendor['id']}/assessments", dict(assessment,outcome="conditional"), True),
+            ("PUT", f"/controls/{controls[0]}/target", {"status":"implemented","rationale":"Denied"}, True),
+            ("POST", f"/risks/{risks[0]}/controls/{controls[1]}", None, False),
+            ("PATCH", f"/incidents/{iid}", {"status":"open"}, False),
+            ("POST", f"/incidents/{iid}/notes", {"note":"Denied"}, True),
+            ("DELETE", f"/evidence/{evidence[0]}/object", None, False),
+        ):
+            call(method, path, payload, code=403, local=local, who=viewer, csrf=vheaders)
+        assert call("GET", f"/vendors/{vendor['id']}") == before
+        assert call("GET", f"/incidents/{iid}", local=False)["status"] == "closed"
+        print("PASS six object-level mutation denials against existing records")
         req = call("POST", "/access/requests", {"role_name":"SOC Analyst","rationale":"CI request"}, who=viewer, csrf=vheaders)
         call("POST", "/access/requests", {"role_name":"SOC Analyst","rationale":"Duplicate"}, code=409, who=viewer, csrf=vheaders)
         own = call("POST", "/access/requests", {"role_name":"SOC Analyst","rationale":"Self review denied"})
@@ -95,6 +176,14 @@ with TestClient(app, base_url="http://127.0.0.1:8788") as client:
         call("POST", f"/access/requests/{req['id']}/decision", {"decision":"approve","note":"Separate grant required"})
         assert call("GET", "/access/requests", who=viewer, csrf=vheaders)[0]["status"] == "approved_pending_grant"
         call("POST", "/risks", {"title":"Denied","statement":"Denied","likelihood":1,"impact":1}, code=403, who=viewer, csrf=vheaders)
+        call("POST", f"/access/requests/{own['id']}/grant", {"note":"Self grant denied"}, code=403)
+        call("POST", f"/access/requests/{req['id']}/grant", {"note":"Grant approved local role"}, code=403, who=viewer, csrf=vheaders)
+        grant = call("POST", f"/access/requests/{req['id']}/grant", {"note":"Grant approved local role"})
+        assert grant["status"] == "granted"
+        assert viewer.get("/api/v1/auth/me").status_code == 401
+        call("POST", f"/access/requests/{req['id']}/grant", {"note":"Replay denied"}, code=409)
+        vheaders = login(viewer,"reader@smoke.example",password)
+        assert set(viewer.get("/api/v1/auth/me").json()["roles"]) == {"Read Only", "SOC Analyst"}
         review = call("POST", "/access/reviews", {"name":"CI access review"})
         call("POST", f"/access/reviews/{review['id']}/{admin_id}", {"decision":"retain","note":"Self review denied"}, code=403)
         call("POST", f"/access/reviews/{review['id']}/{reader_id}", {"decision":"retain","note":"Least privilege reviewed"})
@@ -126,3 +215,4 @@ with TestClient(app, base_url="http://127.0.0.1:8788") as client:
     results = first["result"]["experiments"]
     assert len(results)==2 and results[0]["metrics"]["accuracy"]==0.5 and results[1]["metrics"]["accuracy"]==1
     print("PASS two reproducible bounded offline experiments, digest checks and replay")
+

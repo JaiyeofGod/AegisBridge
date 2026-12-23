@@ -1,0 +1,15 @@
+MarkupSafe==3.0.4
+certifi==2026.11.20
+charset_normalizer==3.5.3
+diskcache-community==5.8.5
+google-re2==1.1.20261208
+idna==3.22
+jinja2==3.1.6
+jq==1.13.0
+packaging==26.4
+pyparsing==3.3.4
+pysigma==2.5.0
+pyyaml==6.0.5
+requests==2.34.2
+types-pyyaml==6.0.12.20261220
+urllib3==2.8.1

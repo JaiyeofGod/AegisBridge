@@ -1,6 +1,8 @@
 """Routes mounted only by the private local Live deployment."""
 
 import csv
+import hashlib
+import json
 import os
 from datetime import UTC, date, datetime, timedelta
 from decimal import InvalidOperation
@@ -183,7 +185,7 @@ def audit_local(session, user, action, kind, object_id, detail):
 
 
 class NetworkImport(BaseModel):
-    source: Literal["neighbors", "suricata"]
+    source: Literal["neighbors", "suricata", "dhcp"]
     sensor: str = Field(min_length=1, max_length=64)
     interface: str = Field(min_length=1, max_length=64)
     subnet: str = Field(min_length=1, max_length=43)
@@ -355,3 +357,70 @@ def osv_references(session: DbSession, principal: CurrentPrincipal):
             "items": [{"advisory_id": row.advisory_id, "cve_id": row.cve_id,
                        "modified_at": row.modified_at, "withdrawn_at": row.withdrawn_at,
                        "snapshot_sha256": row.snapshot_sha256} for row in rows]}
+
+
+@router.get("/network/summary", dependencies=[Depends(require_permissions("asset.read"))])
+def network_summary(session: DbSession, principal: CurrentPrincipal):
+    user = operator(session, principal)
+    cutoff = datetime.now(UTC) - timedelta(hours=24)
+    query = select(LocalNetworkEvent.source, LocalNetworkEvent.kind, LocalNetworkEvent.rule_id, func.count()).where(
+        LocalNetworkEvent.organization_id == user.organization_id,
+        LocalNetworkEvent.observed_at >= cutoff,
+    ).group_by(LocalNetworkEvent.source, LocalNetworkEvent.kind, LocalNetworkEvent.rule_id)
+    rows = session.execute(query).all()
+    count = session.scalar(select(func.count(func.distinct(LocalNetworkEvent.local_address))).where(
+        LocalNetworkEvent.organization_id == user.organization_id, LocalNetworkEvent.observed_at >= cutoff))
+    return {"window_hours": 24, "observed_addresses": count,
+            "observations": [{"source": source, "kind": kind, "rule_or_dns_code": code, "count": total}
+                             for source, kind, code, total in rows],
+            "limitations": "Observed metadata only; not a complete network inventory or evidence of compromise."}
+
+
+class SigmaEventExport(BaseModel):
+    source: Literal["wazuh", "suricata"]
+    authorized: StrictBool
+
+
+@router.post("/detections/events/export", dependencies=[Depends(require_permissions("alert.read", "asset.read", "detection.read"))])
+def export_detection_events(body: SigmaEventExport, session: DbSession, principal: RequireCsrf):
+    """Export recent selected metadata in the offline matcher input format."""
+    user = operator(session, principal)
+    if not body.authorized:
+        raise ApiError(403, "forbidden", "Explicit local export authorization required.")
+    now = datetime.now(UTC)
+    start = now - timedelta(hours=24)
+    if body.source == "wazuh":
+        rows = session.scalars(select(AlertReference).where(
+            AlertReference.organization_id == user.organization_id,
+            AlertReference.data_origin == "wazuh",
+            AlertReference.observed_at >= start, AlertReference.observed_at <= now,
+        ).order_by(AlertReference.observed_at.desc(), AlertReference.id.desc()).limit(1001)).all()
+        def data(row):
+            return {"rule_id": row.source_rule_id, "rule_level": row.source_rule_level,
+                    "attack_technique": row.attack_technique_ids or []}
+    else:
+        rows = session.scalars(select(LocalNetworkEvent).where(
+            LocalNetworkEvent.organization_id == user.organization_id,
+            LocalNetworkEvent.source == "suricata",
+            LocalNetworkEvent.observed_at >= start, LocalNetworkEvent.observed_at <= now,
+        ).order_by(LocalNetworkEvent.observed_at.desc(), LocalNetworkEvent.id.desc()).limit(1001)).all()
+        def data(row):
+            return {"kind": row.kind, "protocol": row.protocol, "rule_id": row.rule_id,
+                    "rule_level": row.rule_level, "packet_count": row.packet_count, "byte_count": row.byte_count}
+    if not rows:
+        raise ApiError(409, "conflict", "No recent selected metadata; no evaluation sample produced.")
+    # Omit absent fields, accounts, IPs, descriptions, sensor names and raw events.
+    records = [{"timestamp": row.observed_at.astimezone(UTC).isoformat(),
+                "logsource": {"product": body.source},
+                "data": {key: value for key, value in data(row).items() if value is not None}}
+               for row in reversed(rows[:1000])]
+    content = json.dumps(records, sort_keys=True, separators=(",", ":"))
+    if len(content.encode()) > 2_000_000:
+        raise ApiError(409, "conflict", "Selected metadata exceeds export limit.")
+    digest = hashlib.sha256(content.encode()).hexdigest()
+    audit_local(session, user, "LOCAL_SIGMA_EVENT_EXPORT", "detection", body.source,
+                f"Latest {len(records)} selected references; truncated={len(rows)>1000}; digest {digest}.")
+    session.commit()
+    return {"format": "sigma-events-v1", "source": body.source, "sha256": digest,
+            "event_count": len(records), "window_hours": 24, "truncated": len(rows) > 1000,
+            "content": content}

@@ -175,6 +175,8 @@ def update_access_review(
         raise ApiError(422, "validation_error", "At least one access-review field is required.")
 
     review = _load_access_review(session, review_id, for_update=True)
+    if get_settings().is_local_live() and review.organization_id != session.get(User, principal.user_id).organization_id:
+        raise ApiError(404, "not_found", "Local access review not found.")
     if get_settings().is_local_live() and review.human_id.startswith("ARL-"):
         raise ApiError(409, "conflict", "Use the local review finding workflow.")
     if expected is not None:
@@ -280,6 +282,7 @@ def replace_user_roles(
     principal: AuthenticatedPrincipal,
     user_id: str,
     patch: UserRolesUpdate,
+    *, commit: bool = True,
 ) -> UserAdminDetail:
     payload = patch.model_dump(exclude_unset=True)
     expected = payload.pop("expected_updated_at", None)
@@ -341,7 +344,11 @@ def replace_user_roles(
             f"Administrator={'yes' if becoming_admin else 'no'}."
         ),
     )
-    session.commit()
+    if commit:
+        session.commit()
+    else:
+        session.flush()
+        session.expire(user, ["role_links"])
     return get_user_admin(session, user_id)
 
 

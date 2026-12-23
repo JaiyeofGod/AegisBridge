@@ -93,3 +93,51 @@ jobs:
         run: |
           uv run --no-sync ruff check --select F821,F823 app
           uv run --no-sync pytest -q tests/test_rbac.py tests/test_database_isolation.py tests/test_production_readiness.py tests/test_auth.py tests/test_evidence_objects.py
+  sigma-engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Build and verify target-specific offline Sigma wheels
+        run: |
+          mkdir "$RUNNER_TEMP/sigma-wheels"
+          python -m pip download --only-binary=:all: --no-deps -r deploy/local/sigma-wheels.txt -d "$RUNNER_TEMP/sigma-wheels"
+          digest=$(python -m deploy.local.wheelhouse lock "$RUNNER_TEMP/sigma-wheels")
+          python -m deploy.local.wheelhouse verify "$RUNNER_TEMP/sigma-wheels" --sha256 "$digest"
+          python -m venv "$RUNNER_TEMP/sigma-venv"
+          "$RUNNER_TEMP/sigma-venv/bin/python" -m pip --isolated --disable-pip-version-check install --no-index --no-deps --require-hashes --find-links "$RUNNER_TEMP/sigma-wheels" -r "$RUNNER_TEMP/sigma-wheels/requirements.lock"
+          "$RUNNER_TEMP/sigma-venv/bin/python" -m pip check
+          PYTHONPATH=. "$RUNNER_TEMP/sigma-venv/bin/python" tests/sigma_engine_smoke.py
+          printf '%s\n' "$digest" > "$RUNNER_TEMP/sigma-wheel-digest.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sigma-linux-python312-wheels-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/sigma-wheels/
+            ${{ runner.temp }}/sigma-wheel-digest.txt
+          if-no-files-found: error
+          retention-days: 3
+  image-assurance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Scan built web and API images with real Trivy and verify image SBOM
+        run: PYTHONPATH=. python tests/trivy_engine_smoke.py
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: image-assurance-${{ github.sha }}
+          path: ${{ runner.temp }}/image-assurance/
+          if-no-files-found: error
+          retention-days: 3
