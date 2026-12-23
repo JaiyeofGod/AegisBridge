@@ -70,6 +70,11 @@ with TestClient(app, base_url="http://127.0.0.1:8788") as client:
     assert call("POST", "/controls/import", catalog)["preserved"] == 1
     changed = contents.replace("Synthetic control", "Conflicting control")
     call("POST", "/controls/import", dict(catalog, content=changed, sha256=hashlib.sha256(changed.encode()).hexdigest()), code=409)
+    for framework, release in (("NIST-800-171","3"), ("ISO-27001","2022"), ("PCI-DSS","4.0.1")):
+        content = json.dumps([{"code":framework+"-CI","title":"Synthetic reference only","family":"CI"}])
+        body = {"framework":framework,"content":content,"sha256":hashlib.sha256(content.encode()).hexdigest(),"authorized":True}
+        assert call("POST", "/controls/import", body)["version"] == release
+        assert call("POST", "/controls/import", body)["preserved"] == 1
     vendor = call("POST", "/vendors", {"name":"CI disposable vendor","service":"Test service","description":"Synthetic only"})
     call("POST", "/vendors", {"name":"CI disposable vendor","service":"Test service","description":"Synthetic only"}, code=409)
     assessment = {"outcome":"approved","severity":"high","notes":"CI finding","finding":"Synthetic review finding"}
@@ -148,6 +153,22 @@ with TestClient(app, base_url="http://127.0.0.1:8788") as client:
         call("POST", "/vendors", {"name":"Denied","service":"Denied","description":"Denied"}, code=403, who=viewer, csrf=vheaders)
         call("POST", "/controls/import", catalog, code=403, who=viewer, csrf=vheaders)
         call("POST", "/sigma/reviews", sigma_body, code=403, who=viewer, csrf=vheaders)
+        # Real object IDs, not only nonexistent path probes. Read-only users
+        # can inspect allowed references but cannot alter linked objects.
+        before = call("GET", f"/vendors/{vendor['id']}")
+        assert call("GET", f"/vendors/{vendor['id']}", who=viewer, csrf=vheaders) == before
+        for method, path, payload, local in (
+            ("POST", f"/vendors/{vendor['id']}/assessments", dict(assessment,outcome="conditional"), True),
+            ("PUT", f"/controls/{controls[0]}/target", {"status":"implemented","rationale":"Denied"}, True),
+            ("POST", f"/risks/{risks[0]}/controls/{controls[1]}", None, False),
+            ("PATCH", f"/incidents/{iid}", {"status":"open"}, False),
+            ("POST", f"/incidents/{iid}/notes", {"note":"Denied"}, True),
+            ("DELETE", f"/evidence/{evidence[0]}/object", None, False),
+        ):
+            call(method, path, payload, code=403, local=local, who=viewer, csrf=vheaders)
+        assert call("GET", f"/vendors/{vendor['id']}") == before
+        assert call("GET", f"/incidents/{iid}", local=False)["status"] == "closed"
+        print("PASS six object-level mutation denials against existing records")
         req = call("POST", "/access/requests", {"role_name":"SOC Analyst","rationale":"CI request"}, who=viewer, csrf=vheaders)
         call("POST", "/access/requests", {"role_name":"SOC Analyst","rationale":"Duplicate"}, code=409, who=viewer, csrf=vheaders)
         own = call("POST", "/access/requests", {"role_name":"SOC Analyst","rationale":"Self review denied"})

@@ -121,8 +121,9 @@ class LocalSession:
             headers["X-CSRF-Token"] = self.csrf
         request = urllib.request.Request(self.base + path, json.dumps(body).encode(), headers, method="POST")
         with self.opener.open(request, timeout=30) as response:
-            raw = response.read(100_001)
-        if len(raw) > 100_000:
+            limit = 4_200_000 if path == "/local/detections/events/export" else 100_000
+            raw = response.read(limit + 1)
+        if len(raw) > limit:
             raise ValueError("Unexpected local response.")
         return json.loads(raw)
 

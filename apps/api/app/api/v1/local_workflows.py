@@ -36,7 +36,9 @@ PLAYBOOKS = {
     "endpoint": ("Review endpoint evidence", "Document owner-approved containment plan", "Verify remediation and recovery"),
     "network": ("Review authorized sensor context", "Document network containment decision", "Verify restored authorized connectivity"),
 }
-FRAMEWORKS = {"NIST-CSF": ("NIST CSF", "2.0"), "CIS": ("CIS Controls", "8.1"), "NIST-800-53": ("NIST SP 800-53", "5")}
+FRAMEWORKS = {"NIST-CSF": ("NIST CSF", "2.0"), "CIS": ("CIS Controls", "8.1"), "NIST-800-53": ("NIST SP 800-53", "5"),
+              "NIST-800-171": ("NIST SP 800-171", "3"), "ISO-27001": ("ISO/IEC 27001", "2022"),
+              "PCI-DSS": ("PCI DSS", "4.0.1")}
 MAX_EVIDENCE = 32 * 1024 * 1024
 
 
@@ -219,7 +221,7 @@ def create_risk(body: RiskCreate, session: DbSession, principal: RequireCsrf):
 
 
 class ControlCreate(Input):
-    framework: Literal["NIST-CSF", "CIS", "NIST-800-53"]
+    framework: Literal["NIST-CSF", "CIS", "NIST-800-53", "NIST-800-171", "ISO-27001", "PCI-DSS"]
     code: str = Field(pattern=r"^[A-Za-z0-9()._-]{1,32}$")
     title: str = Field(min_length=1, max_length=200)
 
@@ -559,7 +561,7 @@ def control_profile(session: DbSession, principal: CurrentPrincipal):
 
 
 class FrameworkImport(Input):
-    framework: Literal["NIST-CSF", "CIS", "NIST-800-53"]
+    framework: Literal["NIST-CSF", "CIS", "NIST-800-53", "NIST-800-171", "ISO-27001", "PCI-DSS"]
     sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     authorized: StrictBool
     content: str = Field(min_length=1, max_length=500_000)
