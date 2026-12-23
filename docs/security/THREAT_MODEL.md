@@ -8,7 +8,7 @@
 
 ---
 
-> **Current product policy (2026-12-17):** [ADR-022](docs/decisions/ADR-022-local-only-distribution.md) and [ROADMAP.md](ROADMAP.md) supersede any earlier cloud hosting, external runtime feed, public demo or outbound lab-bridge plan. Those paths are historical/legacy, not supported release instructions. Offline-native distribution is a target, not yet shipped.
+> **Current product policy (2026-12-17):** [ADR-022](../decisions/ADR-022-local-only-distribution.md) and [ROADMAP.md](../project/ROADMAP.md) supersede any earlier cloud hosting, external runtime feed, public demo or outbound lab-bridge plan. Those paths are historical/legacy, not supported release instructions. Offline-native distribution is a target, not yet shipped.
 
 Additional threat cases: poisoned offline package/import, unauthorized LAN enrollment or collection, secret-bearing backups, hidden egress from dependencies, updater rollback, malicious local peer, excessive packet capture. Test tamper rejection, scope, revocation and WAN denial before release.
 

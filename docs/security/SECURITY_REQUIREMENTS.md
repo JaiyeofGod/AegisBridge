@@ -8,7 +8,7 @@
 
 ---
 
-> **Current product policy (2026-12-17):** [ADR-022](docs/decisions/ADR-022-local-only-distribution.md) and [ROADMAP.md](ROADMAP.md) supersede any earlier cloud hosting, external runtime feed, public demo or outbound lab-bridge plan. Those paths are historical/legacy, not supported release instructions. Offline-native distribution is a target, not yet shipped.
+> **Current product policy (2026-12-17):** [ADR-022](../decisions/ADR-022-local-only-distribution.md) and [ROADMAP.md](../project/ROADMAP.md) supersede any earlier cloud hosting, external runtime feed, public demo or outbound lab-bridge plan. Those paths are historical/legacy, not supported release instructions. Offline-native distribution is a target, not yet shipped.
 
 Release acceptance requires default-deny WAN egress, local-only secrets/storage, verified offline bundles/imports, local consent and least privilege for LAN devices, revocation, and WAN-denied smoke tests.
 

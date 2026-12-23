@@ -1,7 +1,7 @@
 # AegisBridge Project Status
 
 **Updated:** December 18, 2026. **Active work:** Phase 1 and Phase 2 integration. Main development preview includes merged PR #2 and PR #3.  
-**Current planning authority:** [ROADMAP.md](ROADMAP.md) and [ADR-022](docs/decisions/ADR-022-local-only-distribution.md).
+**Current planning authority:** [ROADMAP.md](ROADMAP.md) and [ADR-022](../decisions/ADR-022-local-only-distribution.md).
 
 ## Verified baseline
 

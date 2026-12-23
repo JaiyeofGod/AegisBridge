@@ -14,7 +14,7 @@
 > **Purpose of this document:** This is the authoritative engineering and security plan for AegisBridge. Cursor should treat it as the design baseline and should not make major architectural changes without recording an Architecture Decision Record (ADR).
 
 
-> **Current product policy (2026-12-17):** [ADR-022](docs/decisions/ADR-022-local-only-distribution.md) and [ROADMAP.md](ROADMAP.md) supersede any earlier cloud hosting, external runtime feed, public demo or outbound lab-bridge plan. Those paths are historical/legacy, not supported release instructions. Offline-native distribution is a target, not yet shipped.
+> **Current product policy (2026-12-17):** [ADR-022](../decisions/ADR-022-local-only-distribution.md) and [ROADMAP.md](ROADMAP.md) supersede any earlier cloud hosting, external runtime feed, public demo or outbound lab-bridge plan. Those paths are historical/legacy, not supported release instructions. Offline-native distribution is a target, not yet shipped.
 
 No runtime cloud dependency or WAN data transfer is permitted. Prior design records remain in git history; the original domain requirements and quantitative acceptance targets remain applicable. The current 12-phase sequence is normative in ROADMAP.md.
 

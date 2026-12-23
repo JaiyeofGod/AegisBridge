@@ -6,7 +6,7 @@
 **Authority:** `MASTER_REQUIREMENTS.md` (product/security); this document summarizes architecture for implementation.
 
 
-> **Current product policy (2026-12-17):** [ADR-022](docs/decisions/ADR-022-local-only-distribution.md) and [ROADMAP.md](ROADMAP.md) supersede any earlier cloud hosting, external runtime feed, public demo or outbound lab-bridge plan. Those paths are historical/legacy, not supported release instructions. Offline-native distribution is a target, not yet shipped.
+> **Current product policy (2026-12-17):** [ADR-022](../decisions/ADR-022-local-only-distribution.md) and [ROADMAP.md](../project/ROADMAP.md) supersede any earlier cloud hosting, external runtime feed, public demo or outbound lab-bridge plan. Those paths are historical/legacy, not supported release instructions. Offline-native distribution is a target, not yet shipped.
 
 The installed runtime must operate with WAN denied; new app installer/wizard, offline artifact store and native packaging are planned. See HOSTING_AND_DEPLOYMENT.md.
 
