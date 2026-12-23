@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import socket
 import sys
 import tempfile
 import unittest
@@ -137,6 +138,25 @@ class LinuxNativeTests(unittest.TestCase):
             (other / "old-data").touch()
             with self.assertRaises(ValueError):
                 workspace(other)
+
+    def test_port_probe_refuses_active_listener_and_allows_reuse(self):
+        from deploy.native import demo
+        with socket.socket() as server:
+            server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            server.bind(("127.0.0.1", 0))
+            port = server.getsockname()[1]
+            server.listen()
+            with patch.object(demo, "PORTS", (port,)):
+                with self.assertRaises(ValueError):
+                    demo.available_ports()
+                with socket.create_connection(("127.0.0.1", port)) as client:
+                    conn, _ = server.accept()
+                    # Server initiates a normal close, leaving a TCP TIME_WAIT.
+                    conn.shutdown(socket.SHUT_WR)
+                    client.recv(1)
+                    conn.close()
+        with patch.object(demo, "PORTS", (port,)):
+            demo.available_ports()
 
     def test_nginx_uses_loopback_and_preserves_security_headers(self):
         from deploy.native.demo import nginx_config

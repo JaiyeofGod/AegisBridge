@@ -51,10 +51,13 @@ run_once() {
   if ss -H -lnt | awk '{print $4}' | grep -Eq '^([*]|0\.0\.0\.0|\[::\]):'; then
     echo "Unexpected wildcard listener" >&2; return 1
   fi
+  echo "PASS loopback listener check; stopping native services"
   kill -TERM "$runner"
   wait "$runner"
+  echo "PASS native services stopped"
   trap - EXIT
 }
 run_once
 # A second launch exercises restart using the same persistent Demo database.
+echo "Restarting the existing native Demo workspace"
 run_once

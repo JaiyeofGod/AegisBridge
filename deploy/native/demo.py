@@ -38,7 +38,11 @@ def available_ports():
         for port in PORTS:
             s = socket.socket()
             sockets.append(s)
+            # A completed TCP connection may remain in TIME_WAIT after a clean stop.
+            # An actual listener still conflicts with bind/listen.
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             s.bind(("127.0.0.1", port))
+            s.listen(1)
     except OSError as exc:
         raise ValueError("A native Demo port is already occupied; stop other deployments") from exc
     finally:
@@ -164,6 +168,7 @@ def run(args):
     with os.fdopen(lock, "w") as locked:
         fcntl.flock(locked, fcntl.LOCK_EX | fcntl.LOCK_NB)
         available_ports()
+        print("Native Demo port preflight passed.", flush=True)
         for folder in ("logs", "objects", "broker"):
             private_directory(state / folder)
         base, app = environment(state, values)
@@ -245,8 +250,14 @@ def main():
     args = parser.parse_args()
     try:
         run(args)
-    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError, ServiceFailure):
-        parser.exit(1, "Native Demo failed; inspect private logs and state. No data removed.\n")
+    except ServiceFailure as error:
+        parser.exit(1, f"Native Demo service failure: {error}. No data removed.\n")
+    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as error:
+        # Never echo subprocess commands or environment variables that may contain secrets.
+        reason = f" ({type(error).__name__})"
+        if isinstance(error, OSError) and error.errno is not None:
+            reason += f" errno={error.errno}"
+        parser.exit(1, "Native Demo failed" + reason + "; inspect private logs and state. No data removed.\n")
 
 
 if __name__ == "__main__":
