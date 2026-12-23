@@ -227,3 +227,5 @@ Still verify at Phase 1 start:
 
 - Main `455f1ab` hosted native preview, security, and post-deployment smoke workflows completed successfully. The native Demo restart gate is now verified in hosted CI.
 - Second increment adds a loopback-only native Live preview, separate private state/account setup and scheduler, pinned Wazuh HTTPS reader integration, synthetic alert ingestion smoke, and Windows amd64 WSL import media preparation. 19 local native contract tests passed. Exact-head push/PR workflows and all real-device gates remain pending; no actual native Wazuh server, host installer or production signing is claimed.
+
+- Follow-up adds the native recovery console and integration checks for single-use recovery keys, password rotation and session revocation. Full local deployment regression snapshot: 175 tests run (174 pass, 1 skip); original artwork bytes restored to the test snapshot and verified against pinned SHA-256. Native smoke at the first preview commit passed on the PR. The recovery revision requires new exact-head CI evidence.

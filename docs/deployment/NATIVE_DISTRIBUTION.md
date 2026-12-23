@@ -92,7 +92,13 @@ with email, name, organization and password strings. Credentials are sent to the
 existing local console through stdin. The account file is not removed; secure it
 after use. A fresh recovery candidate is written privately and durably before
 account creation; treat it as active only after the success message. Omit the
-account file for subsequent launches. This is not an account recovery UI.
+account file for subsequent launches. For recovery while the isolated Live database is running, use
+`python3 -m deploy.native.recovery --state /home/aegis-native/live-state --python
+/opt/aegisbridge/apps/api/.venv/bin/python --credential-file /path/to/private.json`
+with an owner-only JSON file containing email, password (new), and key (old).
+The existing account console revokes sessions and consumes the old recovery key.
+Candidate recovery files from failed attempts are not active; keep only the
+confirmed active key in secure offline storage. This is not a recovery UI.
 
 Optional `--wazuh-reader` accepts a separate owner-only JSON file containing
 username, password and ca_sha256 strings. Provision a dedicated read-only

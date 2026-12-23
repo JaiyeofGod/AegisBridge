@@ -114,11 +114,13 @@ live_once() {
     ' >/dev/null 2>&1; then break; fi
     sleep 2
   done
+  smoke_args=()
+  if [ "$#" = 0 ]; then smoke_args=(--recover); fi
   chroot --userspec=10001:10001 "$root" /bin/sh -c '
     cd /opt/aegisbridge
     /usr/local/bin/python3.14 -c "from deploy.local.verify import verify; verify(\"live\")" &&
-    /usr/local/bin/python3.14 -m deploy.native.live_smoke
-  '
+    /usr/local/bin/python3.14 -m deploy.native.live_smoke "$@"
+  ' sh "${smoke_args[@]}"
   if ss -H -lnt | awk '{print $4}' | grep -Eq '^([*]|0\.0\.0\.0|\[::\]):'; then
     echo "Unexpected wildcard listener" >&2; return 1
   fi

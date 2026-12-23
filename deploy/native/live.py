@@ -54,6 +54,13 @@ def initialize_account(python, app, root, state, account_file):
     if status != "empty" or account_file is None:
         raise ValueError("First Live launch requires an owner-only account file")
     data = private_json(account_file, ("email", "name", "organization", "password"))
+    path = account_change(python, app, root, state, "setup", data)
+    print("Administrator initialized. Secure the recovery file: " + path.name, flush=True)
+
+
+def account_change(python, app, root, state, action, data):
+    if action not in {"setup", "reset"}:
+        raise ValueError("Unsupported account action")
     key = secrets.token_hex(32)
     path = state / ("recovery-" + secrets.token_hex(8) + ".txt")
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
@@ -68,14 +75,18 @@ def initialize_account(python, app, root, state, account_file):
         os.close(directory)
     # Leave the candidate file intact even if account creation fails.
     # The operator must verify success before treating it as active.
-    account_command(python, app, root, "setup", dict(data, new_key=key))
-    print("Administrator initialized. Secure the recovery file: " + path.name, flush=True)
+    account_command(python, app, root, action, dict(data, new_key=key))
+    return path
 
 
 def wazuh_environment(path):
     data = private_json(path, ("username", "password", "ca_sha256"))
     if data["username"].casefold() in {"admin", "kibanaserver", "wazuh", "wazuh-wui"}:
         raise ValueError("Use a dedicated read-only indexer identity")
+    for parent in (CA.parent, CA.parent.parent):
+        info = parent.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            raise ValueError("Wazuh trust directory must be root-owned")
     info = CA.lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
         raise ValueError("Wazuh CA must be installed by the guest administrator")
