@@ -32,14 +32,16 @@ with TestClient(app, base_url="http://127.0.0.1:8788") as client:
     protected = [(method.upper(), re.sub(r"\{[^}]+\}", "NOT-FOUND", path))
                  for path, methods in paths.items() if path.startswith("/api/v1/") and path not in public
                  for method in methods if method in {"get","post","put","patch","delete"}]
+    # No body: relationship-link endpoints explicitly reject request bodies
+    # before CSRF evaluation, so exercise the correct request shape.
     for method, path in protected:
-        response = client.request(method, path, json={} if method != "GET" else None)
+        response = client.request(method, path)
         assert response.status_code == 401, (method, path, response.status_code)
 
     headers = login(client, SMOKE_EMAIL, SMOKE_PASSWORD)
     for method, path in protected:
         if method != "GET":
-            response = client.request(method, path, json={})
+            response = client.request(method, path)
             assert response.status_code == 403, (method, path, response.status_code)
     with SessionLocal.begin() as db:
         foreign = Organization(name="Mixed restore fixture", slug="ci-mixed-restore", environment_label="CI", data_origin="simulated")
