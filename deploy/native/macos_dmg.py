@@ -37,7 +37,7 @@ def payload(source, runtime, pin, target, revision, destination):
         shutil.copyfile(runtime / name, parts / name)
     with tempfile.TemporaryDirectory(prefix="aegis-dmg-verify-") as temp:
         media.stage(parts, pin, target, Path(temp) / "verified")
-    (destination / "native-digest.txt").write_text(pin + "\n", encoding="ascii")
+    (destination / "native-digest.txt").write_bytes((pin + "\n").encode("ascii"))
     (destination / "NOTICE.txt").write_bytes(NOTICE)
 
 
