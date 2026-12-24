@@ -2,7 +2,8 @@
 
 Move one DOWN, unconfigured dedicated adapter into a temporary network
 namespace. The manager/indexer/application keep their original loopback-only
-namespace. No enrollment, indexer, dashboard, API, route, NAT or WAN exposure.
+namespace. No enrollment, dashboard, API, route, NAT or WAN exposure. Indexer TLS is
+closed by default; an explicit single-client exception is available.
 Only pre-enrolled agents using their own Wazuh authentication keys are accepted.
 Run from the local console of a dedicated Linux VM, never an SSH session.
 """
@@ -40,8 +41,16 @@ def config(interface, cidr, address):
     return str(network), str(ip), network.prefixlen
 
 
-def rules(interface, network, address):
+def rules(interface, network, address, reader_client=None):
     cidr, ip, _ = config(interface, network, address)
+    reader_in = reader_out = ""
+    if reader_client is not None:
+        client = ipaddress.IPv4Address(reader_client)
+        subnet = ipaddress.IPv4Network(cidr)
+        if client not in subnet or client in (subnet.network_address, subnet.broadcast_address, ipaddress.IPv4Address(ip)):
+            raise ValueError("Reader client must be a distinct approved LAN IPv4 address")
+        reader_in = f'iifname "{interface}" ip saddr {client} ip daddr {ip} tcp dport 9200 ct state new,established accept'
+        reader_out = f'oifname "{interface}" ip saddr {ip} ip daddr {client} tcp sport 9200 ct state established accept'
     # The separate namespace has no default route. nftables additionally
     # rejects every unsolicited input, every new outbound flow and forwarding.
     return f"""table inet aegis_agent {{
@@ -50,11 +59,13 @@ def rules(interface, network, address):
   iifname "lo" accept
   ct state invalid drop
   iifname "{interface}" ip saddr {cidr} ip daddr {ip} tcp dport 1514 ct state new,established accept
+  {reader_in}
  }}
  chain outgoing {{
   type filter hook output priority 0; policy drop;
   oifname "lo" accept
   oifname "{interface}" ip saddr {ip} ip daddr {cidr} tcp sport 1514 ct state established accept
+  {reader_out}
  }}
  chain transit {{
   type filter hook forward priority 0; policy drop;
@@ -90,12 +101,16 @@ def require_dedicated_vm():
     command("/usr/bin/systemctl", "is-active", "--quiet", "wazuh-manager")
 
 
-def run_lane(interface, network, address):
+def run_lane(interface, network, address, reader_client=None):
     cidr, ip, prefix = config(interface, network, address)
     preflight(interface)
+    policy = rules(interface, cidr, ip, reader_client)
+    if reader_client is not None:
+        with socket.create_connection(("127.0.0.1", 9200), timeout=5):
+            pass
     namespace = "aegis-agent-" + secrets.token_hex(6)
     directory = Path(tempfile.mkdtemp(prefix="aegis-agent-", dir="/run"))
-    outer = inner = None
+    outer = inner = reader_outer = reader_inner = None
     created = moved = False
     def launch(*args):
         return subprocess.Popen(args, cwd=ROOT, stdin=subprocess.DEVNULL,
@@ -109,7 +124,7 @@ def run_lane(interface, network, address):
             raise ValueError("Manager namespace lost its isolation boundary")
         # Apply filter BEFORE enabling the interface. nft validates atomically,
         # and no host firewall rule or existing system configuration is changed.
-        command(IP, "netns", "exec", namespace, NFT, "-f", "-", data=rules(interface, cidr, ip))
+        command(IP, "netns", "exec", namespace, NFT, "-f", "-", data=policy)
         command(IP, "-n", namespace, "addr", "add", f"{ip}/{prefix}", "dev", interface)
         command(IP, "-n", namespace, "link", "set", "lo", "up")
         outer = launch(sys.executable, "-m", "deploy.native.namespace_bridge", "agent-outside", str(directory))
@@ -130,8 +145,25 @@ def run_lane(interface, network, address):
         time.sleep(0.3)
         if inner.poll() is not None:
             raise ValueError("LAN relay failed to bind")
+        if reader_client is not None:
+            reader_outer = launch(sys.executable, "-m", "deploy.native.namespace_bridge", "indexer-outside",
+                                  str(directory), "--address", "127.0.0.1")
+            for _ in range(50):
+                if (directory / "indexer.sock").exists():
+                    break
+                if reader_outer.poll() is not None:
+                    raise ValueError("Indexer relay failed")
+                time.sleep(0.1)
+            else:
+                raise ValueError("Indexer relay did not become ready")
+            reader_inner = launch(IP, "netns", "exec", namespace, sys.executable, "-m",
+                                  "deploy.native.namespace_bridge", "indexer-lan", str(directory), "--address", ip)
+            time.sleep(0.3)
+            if reader_inner.poll() is not None:
+                raise ValueError("Indexer LAN relay failed")
+            print("Explicit single-client TLS indexer lane enabled; Wazuh authentication still required.", flush=True)
         print(f"Authorized agent transport ready: {ip}:1514 ({cidr}). No enrollment service exposed.", flush=True)
-        while outer.poll() is None and inner.poll() is None:
+        while all(p is None or p.poll() is None for p in (outer, inner, reader_outer, reader_inner)):
             time.sleep(0.5)
         raise ValueError("A relay unexpectedly stopped")
     finally:
@@ -140,7 +172,7 @@ def run_lane(interface, network, address):
         # an enabled or configured adapter to the original namespace.
         if moved:
             command(IP, "-n", namespace, "link", "set", "dev", interface, "down", check=False)
-        for process in (inner, outer):
+        for process in (reader_inner, reader_outer, inner, outer):
             if process is not None and process.poll() is None:
                 process.terminate()
                 try:
@@ -160,6 +192,7 @@ def run_lane(interface, network, address):
         elif created:
             print("Adapter remains in its isolated namespace; use the local console to inspect it.", file=sys.stderr)
         (directory / "agent.sock").unlink(missing_ok=True)
+        (directory / "indexer.sock").unlink(missing_ok=True)
         directory.rmdir()
 
 
@@ -168,6 +201,7 @@ def main():
     parser.add_argument("--interface", required=True)
     parser.add_argument("--network", required=True)
     parser.add_argument("--address", required=True)
+    parser.add_argument("--reader-client", help="Explicitly approve exactly one source IPv4 for indexer TLS 9200; default is disabled")
     parser.add_argument("--approved-dedicated-vm", action="store_true", required=True)
     args = parser.parse_args()
     def stop(*_):
@@ -175,7 +209,7 @@ def main():
     signal.signal(signal.SIGTERM, stop)
     try:
         require_dedicated_vm()
-        run_lane(args.interface, args.network, args.address)
+        run_lane(args.interface, args.network, args.address, args.reader_client)
     except KeyboardInterrupt:
         print("Agent transport stopped.")
     except (OSError, ValueError, KeyError, subprocess.SubprocessError):

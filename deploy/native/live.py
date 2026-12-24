@@ -126,6 +126,9 @@ def wazuh_environment(path):
     with socket.create_connection((host, 9200), timeout=10) as connection:
         with context.wrap_socket(connection, server_hostname=host):
             pass
+    if data["username"].startswith("aegis_native_"):
+        from deploy.native.wazuh_reader import verify_reader
+        verify_reader(context, data, host)
     return dict(WAZUH_ENABLED="true", WAZUH_VERIFY_TLS="true",
         WAZUH_INDEXER_URL=f"https://{host}:9200", WAZUH_USERNAME=data["username"],
         WAZUH_PASSWORD=data["password"], LOCAL_MONITORING="true", LOCAL_FINDINGS="true")

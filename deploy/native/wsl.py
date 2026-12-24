@@ -74,18 +74,25 @@ def launch_demo(wsl: Path):
                    check=True)
 
 
-def live_command(wsl: Path, initial=False):
+def live_command(wsl: Path, initial=False, reader_address=None):
     if not wsl.is_absolute():
         raise ValueError("Absolute WSL executable required")
-    return [str(wsl), "--distribution", NAME, "--user", "root", "--exec",
-            "/bin/bash", "/opt/aegisbridge/deploy/native/wsl_live.sh",
-            "initial-account" if initial else "restart"]
+    base = [str(wsl), "--distribution", NAME, "--user", "root", "--exec",
+            "/bin/bash", "/opt/aegisbridge/deploy/native/wsl_live.sh"]
+    if reader_address is not None:
+        from deploy.native.reader_media import address
+        if initial:
+            raise ValueError("Initialize the local account before connecting reader media")
+        return base + ["reader", address(reader_address)]
+    return base + ["initial-account" if initial else "restart"]
 
 
-def launch_live(wsl: Path, initial=False):
+def launch_live(wsl: Path, initial=False, reader_address=None, reader_data=None):
     if os.name != "nt" or not wsl.is_file():
         raise ValueError("Windows WSL required")
-    subprocess.run(live_command(wsl, initial), check=True)
+    if (reader_address is None) != (reader_data is None):
+        raise ValueError("Reader address and media required together")
+    subprocess.run(live_command(wsl, initial, reader_address), input=reader_data, check=True)
 
 
 def main():

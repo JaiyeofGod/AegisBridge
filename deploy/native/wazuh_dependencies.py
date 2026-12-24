@@ -112,6 +112,8 @@ def collect(directory, vendor_media=None, vendor_pin=None):
                        check=True, timeout=3600)
         for path in sorted(archives.glob("*.deb")):
             regular(path)
+            if local and package_info(path)["Package"] in local:
+                continue
             with path.open("rb") as incoming, (directory / path.name).open("xb") as outgoing:
                 shutil.copyfileobj(incoming, outgoing)
     return prepare(directory)
@@ -140,7 +142,7 @@ def prepare(directory):
     return hashlib.sha512(raw).hexdigest()
 
 
-def verify(directory, pin):
+def verify(directory, pin, identity=None):
     root_directory(directory)
     catalog = directory / CATALOG
     regular(catalog)
@@ -149,7 +151,7 @@ def verify(directory, pin):
     if len(raw) > 2 * 1024 * 1024 or not DIGEST.fullmatch(pin) or hashlib.sha512(raw).hexdigest() != pin:
         raise ValueError("Dependency catalog mismatch")
     data = json.loads(raw, object_pairs_hook=unique_pairs)
-    if set(data) != {"schema", "platform", "files"} or data["schema"] != 1 or data["platform"] != platform_id():
+    if set(data) != {"schema", "platform", "files"} or data["schema"] != 1 or data["platform"] != (identity if identity is not None else platform_id()):
         raise ValueError("Dependency platform mismatch")
     files = data["files"]
     if not isinstance(files, dict) or not files or set(p.name for p in directory.iterdir()) != set(files) | {CATALOG}:

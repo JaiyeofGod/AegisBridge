@@ -6,9 +6,10 @@ export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 cd /opt/aegisbridge
 test "$(id -u)" = 0
 cmp /etc/wsl.conf deploy/native/wsl.conf
-test "$#" -le 1
-case "${1:-restart}" in
-  restart|initial-account) ;;
+mode="${1:-restart}"
+case "$mode" in
+  restart|initial-account) test "$#" -le 1 ;;
+  reader) test "$#" = 2 ;;
   *) exit 2 ;;
 esac
 if ! grep -qxF '127.0.0.1 postgres valkey seaweedfs wazuh.indexer' /etc/hosts; then
@@ -20,6 +21,7 @@ chmod 0711 "$directory"
 install -d -m 0700 -o 10001 -g 10001 "$directory/ui"
 outside=
 inside=
+indexer=
 cleanup() {
   if [ -n "$inside" ]; then
     # Ask the inner PID-namespace init to stop children cleanly before
@@ -32,20 +34,33 @@ cleanup() {
     kill -TERM "$inside" 2>/dev/null || true
     wait "$inside" || true
   fi
+  if [ -n "$indexer" ]; then kill -TERM "$indexer" 2>/dev/null || true; wait "$indexer" || true; fi
   if [ -n "$outside" ]; then kill -TERM "$outside" 2>/dev/null || true; wait "$outside" || true; fi
   # Remove only generated socket, never guest data. No recursive cleanup.
-  rm -f -- "$directory/ui/socket"
+  rm -f -- "$directory/ui/socket" "$directory/indexer.sock" "$directory/reader/reader.json" "$directory/reader/wazuh.pem"
+  if [ -d "$directory/reader" ]; then rmdir "$directory/reader"; fi
   rmdir "$directory/ui" "$directory" 2>/dev/null || true
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+if [ "$mode" = reader ]; then
+  /usr/local/bin/python3.14 -m deploy.native.reader_media stdin "$directory/reader"
+  /usr/local/bin/python3.14 -m deploy.native.namespace_bridge indexer-outside "$directory" --address "$2" &
+  indexer=$!
+  for _ in $(seq 1 50); do
+    test -S "$directory/indexer.sock" && break
+    kill -0 "$indexer"
+    sleep 0.1
+  done
+  test -S "$directory/indexer.sock"
+fi
 /usr/local/bin/python3.14 -m deploy.native.namespace_bridge ui-outside "$directory" &
 outside=$!
 # Preserve the terminal for interactive account setup even though the
 # namespace supervisor is started asynchronously.
 exec 9<&0
 unshare --mount --net --pid --ipc --uts --fork --kill-child=TERM --mount-proc \
-    /bin/bash /opt/aegisbridge/deploy/native/wsl_live_inner.sh "$directory" "${1:-restart}" <&9 &
+    /bin/bash /opt/aegisbridge/deploy/native/wsl_live_inner.sh "$directory" "$mode" <&9 &
 inside=$!
-wait -n "$inside" "$outside"
+if [ -n "$indexer" ]; then wait -n "$inside" "$outside" "$indexer"; else wait -n "$inside" "$outside"; fi

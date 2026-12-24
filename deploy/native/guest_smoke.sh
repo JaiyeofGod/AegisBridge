@@ -168,3 +168,35 @@ kill -TERM "$runner"
 wait "$runner" || test "$?" = 143
 trap - EXIT
 echo "PASS nested Live UI bridge and isolation"
+
+echo "Verify private reader media and WSL-style TLS telemetry relay"
+chroot "$root" /bin/sh -c 'cd /opt/aegisbridge && exec /usr/local/bin/python3.14 -m deploy.native.indexer_fixture /run/aegis-ca/wazuh.pem /run/aegis-ca/ci-key.pem relay' &
+fixture=$!
+trap 'kill -TERM "$fixture" 2>/dev/null || true; wait "$fixture" || true' EXIT
+sleep 1
+chroot "$root" /usr/local/bin/python3.14 - > "$root/run/ci-reader-media" <<'PYMEDIA'
+import sys, hashlib
+from pathlib import Path
+sys.path.insert(0, "/opt/aegisbridge")
+from deploy.native.reader_media import encode
+ca=Path("/run/aegis-ca/wazuh.pem").read_bytes()
+sys.stdout.buffer.write(encode(dict(username="aegis_native_"+"a"*24,password="disposable-reader-only",ca_sha256=hashlib.sha256(ca).hexdigest(),indexer_host="wazuh.indexer"),ca))
+PYMEDIA
+chmod 0600 "$root/run/ci-reader-media"
+chroot "$root" /bin/bash /opt/aegisbridge/deploy/native/wsl_live.sh reader 127.0.0.1 < "$root/run/ci-reader-media" &
+runner=$!
+trap 'kill -TERM "$runner" "$fixture" 2>/dev/null || true; wait "$runner" || true; wait "$fixture" || true' EXIT
+for i in $(seq 1 180); do
+    if ! kill -0 "$runner" 2>/dev/null; then wait "$runner"; exit 1; fi
+    if chroot "$root" /bin/sh -c 'cd /opt/aegisbridge && /usr/local/bin/python3.14 -c "from deploy.local.verify import verify; verify(\"live\")"' >/dev/null 2>&1; then
+        break
+    fi
+    sleep 2
+done
+chroot "$root" /bin/sh -c 'cd /opt/aegisbridge && /usr/local/bin/python3.14 -c "from deploy.local.verify import verify; verify(\"live\")"'
+kill -TERM "$runner"
+wait "$runner" || test "$?" = 143
+kill -TERM "$fixture"
+wait "$fixture" || true
+trap - EXIT
+echo "PASS isolated TLS reader relay with restricted reader validation"

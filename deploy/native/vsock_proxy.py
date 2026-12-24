@@ -57,8 +57,16 @@ def serve(port=PORT):
             threading.Thread(target=handle, args=(client,), daemon=True).start()
 
 
+def indexer():
+    """Guest loopback 9200 to fixed host virtio port 9200, TLS stays end-to-end."""
+    from deploy.native.namespace_bridge import serve as bridge
+    bridge((socket.AF_INET, ("127.0.0.1", 9200)),
+           (socket.AF_VSOCK, (socket.VMADDR_CID_HOST, 9200)))
+
+
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("demo", "live"), default="demo", nargs="?")
-    serve(8788 if parser.parse_args().mode == "live" else PORT)
+    parser.add_argument("mode", choices=("demo", "live", "indexer"), default="demo", nargs="?")
+    mode = parser.parse_args().mode
+    indexer() if mode == "indexer" else serve(8788 if mode == "live" else PORT)

@@ -267,3 +267,38 @@ The draft workflow collects these host executables with the verified media.
   main checks, an independently signed release catalog and signed acceptance,
   trusted Windows/macOS publisher signatures and an unchanged draft asset set.
   No signing identity, publisher credential or production approval is fabricated.
+
+### Private desktop Wazuh reader and production candidate
+
+- Explicit opt-in only: provision the restricted native reader on the approved
+  Wazuh Linux system, then export its credential and trusted CA with
+  `python3 -m deploy.native.reader_media pack /private/reader.bin --reader /private/reader.json --ca /private/wazuh.pem`.
+  Keep the envelope private; never add it to Git, CI, a release, or shared media.
+- For a dedicated isolated Wazuh LAN, `wazuh_lan --reader-client` accepts
+  exactly one approved source IP for TLS port 9200; the default remains closed.
+  Establish the actual Windows/macOS source address before granting access.
+  After local account setup, use the native launcher's `launch --mode live
+  --reader-media /private/reader.bin --reader-address PRIVATE_IPV4` with the
+  installed location. WSL uses a fixed private Unix relay; macOS uses a
+  read-only credential disk and fixed virtio socket. Neither guest gains
+  a general network adapter or relay. TLS verification and the limited reader
+  role/denied security administration are mandatory.
+- `deploy.native.wazuh_vendor_build` runs only on an approved disposable
+  connected Ubuntu builder, requiring independently trusted assistant and
+  archive-member SHA512 pins. It emits exact vendor and OS dependency catalogs.
+  Build separately on amd64 and arm64. No actual vendor media is bundled in Git.
+- `deploy.native.wazuh_acceptance` checks actual installed version, restricted
+  reader queries and a disposable alert marker before backup, after restore
+  and after a forward patch upgrade on a disconnected cloned systemd VM.
+  It does not accept synthetic fixtures as evidence of real vendor acceptance.
+- `deploy.native.sign_host` signs Windows/macOS host binaries on the approved
+  signing workstation. macOS submits to Apple notarization and checks
+  Gatekeeper; bare executables do not have stapled tickets. Offline Gatekeeper
+  acceptance remains a physical gate. `deploy.native.production_assemble`
+  verifies an independently pinned inventory for all six platform payloads,
+  both vendor closures and a trusted catalog signature before generating
+  production assets. The existing publication gate remains fail-closed.
+- CI exercises synthetic reader handoff, not real endpoint acceptance.
+  Actual vendor package bytes, disconnected real-package upgrade/restore,
+  Windows/macOS end-to-end telemetry, publisher credentials, offline physical
+  installation and release approval are not established by synthetic CI.

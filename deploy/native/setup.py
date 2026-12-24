@@ -53,15 +53,26 @@ def install(source, pin, destination, approved):
     return vm_stage.unpack(archive, location)
 
 
-def launch(location, approved, helper, mode="demo", account=False, reader=False):
+def launch(location, approved, helper, mode="demo", account=False, reader=False, reader_media=None, reader_address=None):
     selected = target(platform.system(), platform.machine())
     if mode not in {"demo", "live"} or (mode == "demo" and (account or reader)):
         raise ValueError("Unsupported native launch mode")
     if reader and not selected.startswith("linux/"):
-        raise ValueError("Managed Wazuh reader requires the dedicated Linux VM")
+        raise ValueError("Use private reader media for Windows/macOS")
+    if (reader_media is None) != (reader_address is None):
+        raise ValueError("Private reader media and approved address required together")
+    if reader_media is not None:
+        if mode != "live" or account or reader or selected.startswith("linux/"):
+            raise ValueError("Initialize the native Live account before connecting reader media")
+        from deploy.native.reader_media import address, open_media
+        reader_address = address(reader_address)
+        reader_media = reader_media.absolute()
+        reader_data = open_media(reader_media)
+    else:
+        reader_data = None
     if selected.startswith("windows/"):
         executable = Path(os.environ["SystemRoot"]) / "System32/wsl.exe"
-        return wsl.launch_live(executable, account) if mode == "live" else wsl.launch_demo(executable)
+        return wsl.launch_live(executable, account, reader_address, reader_data) if mode == "live" else wsl.launch_demo(executable)
     if location is None or location.resolve() != location or not location.is_dir():
         raise ValueError("Canonical installed guest location required")
     if selected.startswith("linux/"):
@@ -101,7 +112,23 @@ def launch(location, approved, helper, mode="demo", account=False, reader=False)
         arguments = [str(helper), *map(str, files), mode]
         if account:
             arguments.append("initial-account")
-        subprocess.run(arguments, check=True)
+        if reader_media is not None:
+            arguments += ["reader", str(reader_media), reader_address]
+        if account:
+            # The host terminal does not inherit guest serial echo settings.
+            import termios
+            if not sys.stdin.isatty():
+                raise ValueError("Interactive Mac setup requires a local terminal")
+            original = termios.tcgetattr(sys.stdin.fileno())
+            private = termios.tcgetattr(sys.stdin.fileno())
+            private[3] &= ~termios.ECHO
+            termios.tcsetattr(sys.stdin.fileno(), termios.TCSAFLUSH, private)
+            try:
+                subprocess.run(arguments, check=True)
+            finally:
+                termios.tcsetattr(sys.stdin.fileno(), termios.TCSAFLUSH, original)
+        else:
+            subprocess.run(arguments, check=True)
     finally:
         os.close(fd)
 
@@ -126,6 +153,8 @@ def main():
     start.add_argument("--mode", choices=("demo", "live"), default="demo")
     start.add_argument("--initial-account", action="store_true")
     start.add_argument("--wazuh-reader", action="store_true")
+    start.add_argument("--reader-media", type=Path, help="Private, locally provisioned reader envelope; Windows/macOS only")
+    start.add_argument("--reader-address", help="Approved private IPv4 indexer address, fixed port 9200")
     args = parser.parse_args()
     try:
         if args.action == "platform":
@@ -146,7 +175,7 @@ def main():
         else:
             directory = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).parent
             launch(args.location, args.approved_dedicated_vm, directory / "native-macos-vm",
-                   args.mode, args.initial_account, args.wazuh_reader)
+                   args.mode, args.initial_account, args.wazuh_reader, args.reader_media, args.reader_address)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         parser.exit(1, "Native preview setup failed; existing state was not removed.\n")
 

@@ -39,9 +39,23 @@ def request(context, identity, method, path, body=None, host=HOST):
         raw = response.read(1024 * 1024 + 1)
         if len(raw) > 1024 * 1024:
             raise ValueError("Unexpected indexer response size")
-        return response.status, json.loads(raw) if raw else {}
+        return response.status, json.loads(raw) if raw and response.status in {200, 201} else {}
     finally:
         connection.close()
+
+
+def verify_reader(tls, reader, host=HOST):
+    name = reader["username"]
+    status, auth = request(tls, reader, "GET", "/_plugins/_security/authinfo", host=host)
+    if status != 200 or auth.get("user_name") != name or set(auth.get("roles", [])) != {name}:
+        raise ValueError("Indexer returned unexpected reader permissions")
+    status, _ = request(tls, reader, "GET", PREFIX + "internalusers", host=host)
+    if status != 403:
+        raise ValueError("Reader can access administrator API")
+    for index in INDEXES:
+        status, _ = request(tls, reader, "POST", "/" + index + "/_search", {"size": 0}, host=host)
+        if status != 200:
+            raise ValueError("Telemetry index is not readable; establish manager telemetry first")
 
 
 def provision(admin_file, ca, output, host=HOST):
@@ -74,18 +88,7 @@ def provision(admin_file, ca, output, host=HOST):
         status, _ = request(tls, admin, "PUT", path, body, host=host)
         if status not in {200, 201}:
             raise ValueError("Could not create the restricted indexer identity")
-    status, auth = request(tls, reader, "GET", "/_plugins/_security/authinfo", host=host)
-    if status != 200 or auth.get("user_name") != name or set(auth.get("roles", [])) != {name}:
-        raise ValueError("Indexer returned unexpected reader permissions")
-    # Do not issue a destructive write to verify denial. A security API read
-    # must be denied, and each existing telemetry index must support search.
-    status, _ = request(tls, reader, "GET", PREFIX + "internalusers", host=host)
-    if status != 403:
-        raise ValueError("Reader can access administrator API")
-    for index in INDEXES:
-        status, _ = request(tls, reader, "POST", "/" + index + "/_search", {"size": 0}, host=host)
-        if status != 200:
-            raise ValueError("Telemetry index is not readable; establish manager telemetry first")
+    verify_reader(tls, reader, host)
     fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "w") as stream:
         json.dump(reader, stream)

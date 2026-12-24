@@ -35,6 +35,17 @@ def endpoints(mode, directory, address=None):
         if not any(ip in ipaddress.IPv4Network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
             raise ValueError("Only RFC1918 agent endpoints are allowed")
         return (socket.AF_INET, (str(ip), AGENT_PORT)), (socket.AF_UNIX, str(directory / "agent.sock"))
+    if mode == "indexer-outside" and address:
+        from deploy.native.reader_media import address as approved
+        return (socket.AF_UNIX, str(directory / "indexer.sock")), (socket.AF_INET, (approved(address), 9200))
+    if mode == "indexer-inside" and address is None:
+        return (socket.AF_INET, ("127.0.0.1", 9200)), (socket.AF_UNIX, str(directory / "indexer.sock"))
+    if mode == "indexer-lan" and address:
+        from deploy.native.reader_media import address as approved
+        bind = approved(address)
+        if bind == "127.0.0.1":
+            raise ValueError("LAN listener must be on the dedicated adapter")
+        return (socket.AF_INET, (bind, 9200)), (socket.AF_UNIX, str(directory / "indexer.sock"))
     raise ValueError("Unsupported bridge mode")
 
 
@@ -47,6 +58,8 @@ def serve(listener, upstream):
         server.bind(listener[1])
         if listener[0] == socket.AF_UNIX:
             os.chmod(listener[1], 0o600)
+            if Path(listener[1]).name == "indexer.sock":
+                os.chown(listener[1], 10001, 10001)
         server.listen(MAX_CONNECTIONS)
         while True:
             client, _ = server.accept()
@@ -70,7 +83,7 @@ def serve(listener, upstream):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("ui-outside", "ui-inside", "agent-outside", "agent-inside"))
+    parser.add_argument("mode", choices=("ui-outside", "ui-inside", "agent-outside", "agent-inside", "indexer-outside", "indexer-inside", "indexer-lan"))
     parser.add_argument("directory", type=Path)
     parser.add_argument("--address")
     args = parser.parse_args()

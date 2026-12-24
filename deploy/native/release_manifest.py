@@ -19,17 +19,20 @@ TARGETS = ("linux-amd64", "linux-arm64", "windows-amd64", "windows-arm64",
 HOSTS = ("ubuntu-latest", "ubuntu-24.04-arm", "windows-latest", "windows-11-arm", "macos-latest", "macos-15-intel")
 ZIPS = {x + ".zip" for x in TARGETS} | {"setup-" + x + ".zip" for x in HOSTS}
 ASSETS = ZIPS | {x + ".sha512" for x in ZIPS}
+VENDOR_ZIPS = {"wazuh-linux-amd64.zip", "wazuh-linux-arm64.zip"}
+PRODUCTION_ASSETS = ASSETS | VENDOR_ZIPS | {x + ".sha512" for x in VENDOR_ZIPS}
 CATALOG = "native-release.json"
 SIGNATURE = "native-release.sig"
 
 
-def inventory(directory):
+def inventory(directory, kind="development-preview"):
     files = {}
-    for name in sorted(ASSETS):
+    assets = PRODUCTION_ASSETS if kind == "production" else ASSETS
+    for name in sorted(assets):
         path = directory / name
         regular(path)
         files[name] = {"size": path.stat().st_size, "sha512": digest(path)}
-    for name in ZIPS:
+    for name in (ZIPS | VENDOR_ZIPS if kind == "production" else ZIPS):
         if (directory / (name + ".sha512")).read_text(encoding="ascii").strip() != files[name]["sha512"]:
             raise ValueError("Asset checksum mismatch")
         if not 0 < files[name]["size"] < 2 * 1024 ** 3:
@@ -40,9 +43,9 @@ def inventory(directory):
 def catalog(directory, revision, kind="development-preview"):
     if kind not in {"development-preview", "production"}:
         raise ValueError("Unsupported release kind")
-    if not re.fullmatch(r"[0-9a-f]{40}", revision) or {p.name for p in directory.iterdir()} != ASSETS:
+    if not re.fullmatch(r"[0-9a-f]{40}", revision) or {p.name for p in directory.iterdir()} != (PRODUCTION_ASSETS if kind == "production" else ASSETS):
         raise ValueError("Invalid release revision or asset set")
-    data = {"schema": 1, "kind": kind, "revision": revision, "files": inventory(directory)}
+    data = {"schema": 1, "kind": kind, "revision": revision, "files": inventory(directory, kind)}
     raw = (json.dumps(data, sort_keys=True, separators=(",", ":")) + "\n").encode()
     with (directory / CATALOG).open("xb") as handle:
         handle.write(raw)
@@ -52,7 +55,7 @@ def catalog(directory, revision, kind="development-preview"):
 def verify(directory, revision, key=None, fingerprint=None, kind="development-preview"):
     if kind not in {"development-preview", "production"} or (kind == "production" and key is None):
         raise ValueError("Production requires independently trusted owner signature")
-    expected = ASSETS | {CATALOG}
+    expected = (PRODUCTION_ASSETS if kind == "production" else ASSETS) | {CATALOG}
     if key is not None:
         expected.add(SIGNATURE)
     if {p.name for p in directory.iterdir()} != expected:
@@ -65,7 +68,7 @@ def verify(directory, revision, key=None, fingerprint=None, kind="development-pr
         raise ValueError("Oversized release catalog")
     data = json.loads(raw, object_pairs_hook=unique_pairs)
     if (not re.fullmatch(r"[0-9a-f]{40}", revision) or data !=
-            {"schema": 1, "kind": kind, "revision": revision, "files": inventory(directory)}):
+            {"schema": 1, "kind": kind, "revision": revision, "files": inventory(directory, kind)}):
         raise ValueError("Release catalog verification failed")
     if key is not None:
         if key.resolve().is_relative_to(directory.resolve()):

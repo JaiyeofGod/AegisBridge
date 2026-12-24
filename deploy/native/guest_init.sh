@@ -11,15 +11,17 @@ ip link set lo up
 test "$(ls /sys/class/net)" = lo
 mode=demo
 account=()
+reader=()
 for option in $(cat /proc/cmdline); do
     case "$option" in
         aegis.mode=demo) mode=demo ;;
         aegis.mode=live) mode=live ;;
         aegis.account=interactive) account=(--interactive-account) ;;
-        aegis.mode=*|aegis.account=*) exit 2 ;;
+        aegis.reader=media) reader=(--wazuh-reader /run/aegis-ca/reader.json) ;;
+        aegis.mode=*|aegis.account=*|aegis.reader=*) exit 2 ;;
     esac
 done
-if [ "$mode" = demo ] && [ "${#account[@]}" -ne 0 ]; then exit 2; fi
+if [ "$mode" = demo ] && { [ "${#account[@]}" -ne 0 ] || [ "${#reader[@]}" -ne 0 ]; }; then exit 2; fi
 # The Docker export omits Docker's generated hosts file.
 if ! grep -qxF '127.0.0.1 postgres valkey seaweedfs wazuh.indexer' /etc/hosts; then
     printf '\n127.0.0.1 postgres valkey seaweedfs wazuh.indexer\n' >> /etc/hosts
@@ -30,4 +32,15 @@ modprobe vmw_vsock_virtio_transport 2>/dev/null || true
 if [ -e /dev/vsock ]; then
     /usr/sbin/runuser -u aegis-native -- /usr/local/bin/python3.14 -m deploy.native.vsock_proxy "$mode" &
 fi
-exec /usr/sbin/runuser -u aegis-native -- /bin/bash deploy/native/guest_launch.sh "$mode" "${account[@]}"
+if [ "${#reader[@]}" -ne 0 ]; then
+    test -e /dev/vsock
+    /usr/local/bin/python3.14 -m deploy.native.reader_media disk /run/aegis-ca
+    /usr/sbin/runuser -u aegis-native -- /usr/local/bin/python3.14 -m deploy.native.vsock_proxy indexer &
+    bridge=$!
+    for _ in $(seq 1 50); do
+        ss -H -lnt | grep -q '127.0.0.1:9200' && break
+        kill -0 "$bridge"
+        sleep 0.2
+    done
+fi
+exec /usr/sbin/runuser -u aegis-native -- /bin/bash deploy/native/guest_launch.sh "$mode" "${account[@]}" "${reader[@]}"
