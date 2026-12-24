@@ -177,8 +177,10 @@ def install(directory, pin, staging):
     names = verify(staging, pin)
     if {name for _, name in socket.if_nameindex()} != {"lo"}:
         raise ValueError("Offline network boundary changed")
-    base = ["/usr/bin/apt-get", "--no-download", "--no-install-recommends",
-            "--no-remove", "-o", "Acquire::Retries=0"]
+    base = ["/usr/bin/apt-get", "--no-install-recommends",
+            "--no-remove", "-o", "Acquire::Retries=0",
+            "-o", "Dir::Etc::sourcelist=/dev/null", "-o", "Dir::Etc::sourceparts=-",
+            "-o", "Dir::State::lists=/nonexistent"]
     packages = [str((staging / name).resolve()) for name in names]
     # Required baseline packages must already exist or be satisfiable by the
     # staged files. A missing package cannot be acquired from the WAN.

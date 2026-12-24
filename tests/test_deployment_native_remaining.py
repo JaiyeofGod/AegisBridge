@@ -32,6 +32,10 @@ class NativeRemainingTests(unittest.TestCase):
     def test_bridge_never_accepts_arbitrary_target(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve()
+            if not hasattr(socket, "AF_UNIX"):
+                with self.assertRaises(ValueError):
+                    namespace_bridge.endpoints("ui-outside", root)
+                return
             outer, inner = namespace_bridge.endpoints("ui-outside", root)
             self.assertEqual(outer, (socket.AF_INET, ("127.0.0.1", 8788)))
             self.assertEqual(inner[1], str(root / "ui/socket"))

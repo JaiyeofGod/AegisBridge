@@ -19,6 +19,8 @@ AGENT_PORT = 1514
 
 
 def endpoints(mode, directory, address=None):
+    if not hasattr(socket, "AF_UNIX"):
+        raise ValueError("Namespace bridge requires Unix sockets in the Linux guest")
     directory = Path(directory)
     if not directory.is_absolute() or directory.resolve() != directory:
         raise ValueError("Canonical bridge directory required")

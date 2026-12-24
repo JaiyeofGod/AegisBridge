@@ -55,8 +55,10 @@ def candidate_upgrade(vendor, vendor_pin, dependencies, dependency_pin, work, ap
     after = {name: package_info(path)["Version"] for name, path in packages.items()}
     ordered = plan(before, after)
     deps = [str((dep_dir / name).resolve()) for name in names]
-    base = ["/usr/bin/apt-get", "--no-download", "--no-remove", "--no-install-recommends",
-            "-o", "Acquire::Retries=0"]
+    base = ["/usr/bin/apt-get", "--no-remove", "--no-install-recommends",
+            "-o", "Acquire::Retries=0",
+            "-o", "Dir::Etc::sourcelist=/dev/null", "-o", "Dir::Etc::sourceparts=-",
+            "-o", "Dir::State::lists=/nonexistent"]
     subprocess.run([*base, "-s", "install", *deps, *map(str, packages.values())],
                    check=True, timeout=180)
     journal = work / "plan.json"

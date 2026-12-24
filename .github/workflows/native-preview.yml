@@ -230,7 +230,9 @@ jobs:
       - name: Verify dependency installation into fresh WAN-disconnected Ubuntu baseline
         run: |
           docker run --rm --network none -v "$RUNNER_TEMP/native-os:/out:ro" ubuntu:24.04 bash -ec '
-            apt-get -y --no-download --no-remove --no-install-recommends install /out/dependencies/*.deb
+            apt-get -y --no-remove --no-install-recommends -o Acquire::Retries=0 \
+              -o Dir::Etc::sourcelist=/dev/null -o Dir::Etc::sourceparts=- \
+              -o Dir::State::lists=/nonexistent install /out/dependencies/*.deb
             test -x /usr/sbin/nft
             python3 --version
             echo "PASS offline baseline dependency closure"
