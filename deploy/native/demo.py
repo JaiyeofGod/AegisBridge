@@ -143,7 +143,7 @@ def executable(path: Path) -> str:
 
 def check_http(url: str) -> bool:
     try:
-        with build_opener(ProxyHandler({}), NoRedirect()).open(url, timeout=2) as r:
+        with build_opener(ProxyHandler({}), NoRedirect()).open(url, timeout=10) as r:
             return r.status == 200
     except OSError:
         return False
@@ -235,7 +235,7 @@ def run(args):
                 supervisor.start("seaweedfs", [weed, "mini", "-ip=127.0.0.1",
                     "-ip.bind=127.0.0.1", "-dir=" + str(state / "objects"), "-s3.port=8333"],
                     storage_env, state)
-                supervisor.wait_ready(lambda: check_http("http://127.0.0.1:9333/cluster/status"))
+                supervisor.wait_ready(lambda: check_http("http://127.0.0.1:9333/cluster/status"), label="storage")
                 command([python, "-m", "alembic", "upgrade", "head"], app, ROOT)
                 if mode == "demo":
                     command([python, "-m", "app.db.seed"], dict(app, AEGIS_DEV_ADMIN_PASSWORD=values["admin"]), ROOT)
@@ -243,7 +243,7 @@ def run(args):
                     initialize_account(python, app, ROOT, state, args.account_file, getattr(args, "interactive_account", False))
                 supervisor.start("api", [python, "-m", "uvicorn", "app.main:app", "--host",
                      "127.0.0.1", "--port", "18000"], app, ROOT)
-                supervisor.wait_ready(lambda: check_http("http://127.0.0.1:18000/api/v1/health/ready"))
+                supervisor.wait_ready(lambda: check_http("http://127.0.0.1:18000/api/v1/health/ready"), timeout=240, label="API")
                 supervisor.start("worker", [python, "-m", "celery", "-A",
                     "app.workers.celery_app:celery_app", "worker", "--pool=solo", "-Q",
                     "intelligence,integrations"], app, ROOT)
@@ -254,7 +254,7 @@ def run(args):
                 supervisor.start("web", [nginx, "-p", str(state), "-c", str(proxy_conf),
                                           "-g", "daemon off;"], base, state)
                 port = 8788 if mode == "live" else 8787
-                supervisor.wait_ready(lambda: check_http(f"http://127.0.0.1:{port}/api/v1/health/live"))
+                supervisor.wait_ready(lambda: check_http(f"http://127.0.0.1:{port}/api/v1/health/live"), label="web")
                 verify(mode)
                 print(f"Native {mode} preview ready: http://127.0.0.1:{port}", flush=True)
                 if mode == "demo":

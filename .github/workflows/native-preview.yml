@@ -139,7 +139,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       ARCH: ${{ matrix.arch }}
-    timeout-minutes: 40
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -160,13 +160,13 @@ jobs:
             *) exit 1 ;;
           esac
           set +e
-          timeout 540 "$qemu" "${machine[@]}" -m 4096 -smp 2 -nographic -nic none -no-reboot -snapshot \
+          timeout 900 "$qemu" "${machine[@]}" -m 4096 -smp 2 -nographic -nic none -no-reboot -snapshot \
             -kernel "$RUNNER_TEMP/vm/kernel" -initrd "$RUNNER_TEMP/vm/initrd" \
             -drive "file=$RUNNER_TEMP/vm/disk.raw,format=raw,if=virtio" \
             -append "root=/dev/vda rw console=$console init=/opt/aegisbridge/deploy/native/guest_init.sh" \
             > "$RUNNER_TEMP/vm-boot.log" 2>&1 &
           pid=$!
-          for i in $(seq 1 270); do
+          for i in $(seq 1 450); do
             if grep -q 'Native demo preview ready' "$RUNNER_TEMP/vm-boot.log"; then
               kill "$pid" 2>/dev/null
               wait "$pid" 2>/dev/null

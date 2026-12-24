@@ -41,7 +41,7 @@ class Supervisor:
             if process.poll() is not None:
                 raise ServiceFailure(f"{name} exited; inspect its private log")
 
-    def wait_ready(self, probe: Callable[[], bool], timeout: float = 90):
+    def wait_ready(self, probe: Callable[[], bool], timeout: float = 90, label: str = "service"):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             self.check()
@@ -51,7 +51,7 @@ class Supervisor:
                 self.check()
                 return
             time.sleep(0.2)
-        raise ServiceFailure("Native service readiness timed out")
+        raise ServiceFailure(f"Native {label} readiness timed out; inspect its private log")
 
     def monitor(self):
         while not self.stopping:

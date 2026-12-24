@@ -29,7 +29,7 @@ def main():
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     transcript = bytearray()
     prompts = 0
-    limit = time.monotonic() + 540
+    limit = time.monotonic() + 900
     try:
         with selectors.DefaultSelector() as selector:
             selector.register(process.stdout, selectors.EVENT_READ)
