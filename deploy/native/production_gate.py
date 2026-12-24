@@ -108,9 +108,26 @@ def extract_platform(directory, target, output, key, fingerprint, revision):
             (output / name).chmod(0o700)
 
 
+def verify_macos_image(directory, target, key, fingerprint, revision, team):
+    from deploy.native.macos_dmg import verify as verify_image
+    if target not in {"macos-amd64", "macos-arm64"} or not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValueError("Invalid macOS target or revision")
+    path = directory / manifest.CATALOG
+    manifest.verify_signature(path, directory / manifest.SIGNATURE, key, fingerprint)
+    data = bounded_json(path)
+    if data.get("kind") != "production" or data.get("revision") != revision:
+        raise ValueError("Not a signed production catalog")
+    for suffix in (".zip", ".dmg"):
+        asset = directory / (target + suffix)
+        regular(asset)
+        if data["files"][asset.name] != {"sha512": digest(asset), "size": asset.stat().st_size}:
+            raise ValueError("Signed platform asset changed")
+    verify_image(directory / (target + ".dmg"), directory / (target + ".zip"), team)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("verify", "extract-platform"))
+    parser.add_argument("action", choices=("verify", "extract-platform", "verify-macos-image"))
     parser.add_argument("directory", type=Path)
     parser.add_argument("--revision", required=True)
     parser.add_argument("--public-key", type=Path, required=True)
@@ -119,6 +136,7 @@ def main():
     parser.add_argument("--signature", type=Path)
     parser.add_argument("--target")
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--team")
     args = parser.parse_args()
     try:
         if args.action == "verify" and args.acceptance and args.signature:
@@ -127,6 +145,8 @@ def main():
         elif args.action == "extract-platform" and args.target and args.output:
             extract_platform(args.directory, args.target, args.output, args.public_key,
                              args.fingerprint, args.revision)
+        elif args.action == "verify-macos-image" and args.target and args.team:
+            verify_macos_image(args.directory, args.target, args.public_key, args.fingerprint, args.revision, args.team)
         else:
             raise ValueError("Missing gate inputs")
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, zipfile.BadZipFile):

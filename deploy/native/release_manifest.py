@@ -20,7 +20,9 @@ HOSTS = ("ubuntu-latest", "ubuntu-24.04-arm", "windows-latest", "windows-11-arm"
 ZIPS = {x + ".zip" for x in TARGETS} | {"setup-" + x + ".zip" for x in HOSTS}
 ASSETS = ZIPS | {x + ".sha512" for x in ZIPS}
 VENDOR_ZIPS = {"wazuh-linux-amd64.zip", "wazuh-linux-arm64.zip"}
-PRODUCTION_ASSETS = ASSETS | VENDOR_ZIPS | {x + ".sha512" for x in VENDOR_ZIPS}
+MACOS_IMAGES = {"macos-amd64.dmg", "macos-arm64.dmg"}
+PRODUCTION_EXTRA = VENDOR_ZIPS | MACOS_IMAGES
+PRODUCTION_ASSETS = ASSETS | PRODUCTION_EXTRA | {x + ".sha512" for x in PRODUCTION_EXTRA}
 CATALOG = "native-release.json"
 SIGNATURE = "native-release.sig"
 
@@ -32,7 +34,7 @@ def inventory(directory, kind="development-preview"):
         path = directory / name
         regular(path)
         files[name] = {"size": path.stat().st_size, "sha512": digest(path)}
-    for name in (ZIPS | VENDOR_ZIPS if kind == "production" else ZIPS):
+    for name in (ZIPS | PRODUCTION_EXTRA if kind == "production" else ZIPS):
         if (directory / (name + ".sha512")).read_text(encoding="ascii").strip() != files[name]["sha512"]:
             raise ValueError("Asset checksum mismatch")
         if not 0 < files[name]["size"] < 2 * 1024 ** 3:

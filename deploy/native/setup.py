@@ -155,6 +155,11 @@ def main():
     start.add_argument("--wazuh-reader", action="store_true")
     start.add_argument("--reader-media", type=Path, help="Private, locally provisioned reader envelope; Windows/macOS only")
     start.add_argument("--reader-address", help="Approved private IPv4 indexer address, fixed port 9200")
+    acceptance = sub.add_parser("verify-live", help="Read-only fresh native Live telemetry acceptance")
+    acceptance.add_argument("--alert-id", required=True)
+    acceptance.add_argument("--agent", required=True)
+    acceptance.add_argument("--since", required=True, help="ISO8601 timezone-aware test start")
+    acceptance.add_argument("--timeout", type=int, default=900)
     args = parser.parse_args()
     try:
         if args.action == "platform":
@@ -172,6 +177,9 @@ def main():
             else:
                 wsl_prerequisites.verify(args.msi, args.sha512)
                 print("Verified Microsoft-signed WSL MSI")
+        elif args.action == "verify-live":
+            from deploy.native.desktop_acceptance import interactive
+            interactive(args.alert_id, args.agent, args.since, args.timeout)
         else:
             directory = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).parent
             launch(args.location, args.approved_dedicated_vm, directory / "native-macos-vm",

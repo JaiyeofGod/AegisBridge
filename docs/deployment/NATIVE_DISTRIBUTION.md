@@ -302,3 +302,46 @@ The draft workflow collects these host executables with the verified media.
   Actual vendor package bytes, disconnected real-package upgrade/restore,
   Windows/macOS end-to-end telemetry, publisher credentials, offline physical
   installation and release approval are not established by synthetic CI.
+
+### Production disk image and host acceptance
+
+- On the matching macOS signing workstation, run
+  `python3 -m deploy.native.macos_dmg build SIGNED_HOST RUNTIME_MEDIA installer.dmg
+  --sha512 RUNTIME_CATALOG_PIN --target macos/arm64 --revision EXACT_SHA
+  --identity DEVELOPER_ID_CERT_SHA1 --team TEAM_ID --notary-profile LOCAL_PROFILE
+  --approved-signing-workstation` (use `macos/amd64` for Intel).
+  The developer-signed disk image contains both host binaries, the exact split
+  runtime media and digest. The build submits the image to Apple, requires an
+  Accepted response, staples and validates the ticket, and compares the mounted
+  read-only image with the integrated production ZIP. The physical user must
+  still test Gatekeeper with the network disconnected. No identity is generated
+  or imported by this command.
+- The production assembly input for each macOS target now includes a `dmg`
+  SHA512 field and an `installer.dmg` file beside its `host/` and `media/`
+  directories. Both architecture DMGs and their digests are required by the
+  signed production catalog. Publication independently checks Developer ID,
+  the stapled ticket, Gatekeeper and equality of every runtime/host byte with
+  the signed ZIP. Do not distribute an unsigned preview as a production image.
+  The disk image and ZIP must each fit GitHub's asset limit.
+- On the approved desktop, launch Live with the private reader envelope. Use
+  `aegisbridge-native-setup verify-live --alert-id SOURCE_ID --agent EXACT_NAME
+  --since ISO8601_START` (Windows: use the .exe). This is a local read-only
+  check: enter the local operator credentials at the prompt. Supply a benign
+  alert's Wazuh source `id` generated after the indicated start time, not the
+  OpenSearch document `_id`. The check requires the alert linked to the exact
+  active endpoint plus successful, fresh polls of alerts, agents and findings.
+  It does not claim that an individual CVE finding was imported or that the
+  running host is physically offline. Actual installation and UI acceptance
+  remain separate physical gates.
+- The manually dispatchable `native-vendor-media.yml` runs on main in the
+  protected `native-vendor-build` environment. Supply the reviewed Wazuh
+  assistant SHA512, exact public member-manifest JSON and its independent
+  SHA512. Run once per architecture. The connected build container receives
+  no runtime keys or telemetry; it uploads only the verified public media
+  and dependency closure. No acquisition is run without trusted pins.
+- The real-package cloned-VM acceptance runner treats the existing OpenSearch
+  document `_id` as its marker, checks the restricted reader role, and requires
+  exact target central package versions after a forward upgrade. Neither the
+  workflow nor the desktop verifier substitutes synthetic data for physical
+  acceptance. Signing keys, vendor trust inputs and local acceptance records
+  stay with their owner.

@@ -50,6 +50,7 @@ jobs:
           "$exe" --help
           "$exe" install --help
           "$exe" launch --help
+          "$exe" verify-live --help
           if [ "$RUNNER_OS" = "macOS" ]; then cp "$RUNNER_TEMP/native-macos-vm" dist/; fi
       - name: Upload development host installer
         if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'

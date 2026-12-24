@@ -1,6 +1,7 @@
 """Local cloned-VM real-package acceptance with no telemetry or secret export."""
 import argparse
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -10,7 +11,8 @@ import time
 
 from deploy.native.live import private_json
 from deploy.native.wazuh_reader import verify_reader, request
-from deploy.native.wazuh_install import require_vm
+from deploy.native.wazuh_install import require_vm, VERSION
+from deploy.native.reader_media import NAME
 from deploy.native.wazuh_recovery import backup, restore, versions
 from deploy.native.wazuh_upgrade import candidate_upgrade
 
@@ -19,6 +21,8 @@ def check(reader, ca, marker):
     data = private_json(reader, ("username", "password", "ca_sha256", "indexer_host"))
     if hashlib.sha256(ca.read_bytes()).hexdigest() != data["ca_sha256"]:
         raise ValueError("CA pin mismatch")
+    if not NAME.fullmatch(data["username"]):
+        raise ValueError("Provisioned restricted reader required")
     host = data["indexer_host"]
     if host not in {"wazuh.indexer", "127.0.0.1"}:
         raise ValueError("Expected loopback indexer")
@@ -34,7 +38,7 @@ def check(reader, ca, marker):
                 total = total.get("value", 0)
             if status == 200 and total == 1:
                 return
-        except (OSError, ValueError):
+        except (OSError, ValueError, http.client.HTTPException):
             pass
         time.sleep(5)
     raise ValueError("Restricted telemetry or existing acceptance alert unavailable")
@@ -57,8 +61,8 @@ def execute(work, reader, ca, marker, vendor, vendor_pin, dependencies, dependen
     candidate_upgrade(vendor, vendor_pin, dependencies, dependency_pin, work / "upgrade", True)
     check(reader, ca, marker)
     after = versions()
-    if before == after:
-        raise ValueError("Cross-version upgrade did not occur")
+    if before == after or any(after.get(name) != VERSION + "-1" for name in ("wazuh-indexer", "wazuh-manager", "wazuh-dashboard")):
+        raise ValueError("Exact cross-version upgrade did not occur")
     record = {"schema": 1, "before": before, "after": after, "same_version_restore": True,
               "candidate_upgrade": True, "restricted_telemetry_preserved": True}
     fd = os.open(work / "acceptance.json", os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)

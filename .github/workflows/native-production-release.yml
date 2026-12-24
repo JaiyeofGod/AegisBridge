@@ -99,6 +99,7 @@ jobs:
           if [ "$RUNNER_OS" = macOS ]; then export PATH="$(brew --prefix openssl@3)/bin:$PATH"; fi
           mkdir "$RUNNER_TEMP/native-release"
           gh release download "$TAG" --pattern "$TARGET.zip" --pattern native-release.json --pattern native-release.sig --dir "$RUNNER_TEMP/native-release"
+          if [ "$RUNNER_OS" = macOS ]; then gh release download "$TAG" --pattern "$TARGET.dmg" --dir "$RUNNER_TEMP/native-release"; fi
           printf '%s\n' "$OWNER_KEY" > "$RUNNER_TEMP/owner.pem"
           python -m deploy.native.production_gate extract-platform "$RUNNER_TEMP/native-release" --revision "$REVISION" \
             --public-key "$RUNNER_TEMP/owner.pem" --fingerprint "$FINGERPRINT" --target "$TARGET" --output "$RUNNER_TEMP/executable"
@@ -117,8 +118,12 @@ jobs:
         shell: bash
         env:
           TEAM: ${{ vars.AEGIS_MACOS_TEAM_ID }}
+          FINGERPRINT: ${{ vars.AEGIS_NATIVE_RELEASE_FINGERPRINT }}
         run: |
           [[ "$TEAM" =~ ^[A-Z0-9]{10}$ ]]
+          export PATH="$(brew --prefix openssl@3)/bin:$PATH"
+          python -m deploy.native.production_gate verify-macos-image "$RUNNER_TEMP/native-release" --revision "$REVISION" \
+            --public-key "$RUNNER_TEMP/owner.pem" --fingerprint "$FINGERPRINT" --target "$TARGET" --team "$TEAM"
           for exe in aegisbridge-native-setup native-macos-vm; do
             path="$RUNNER_TEMP/executable/$exe"
             codesign --verify --strict --verbose=2 "$path"

@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import shutil
 import subprocess
 import tempfile
 import zipfile
@@ -72,7 +73,8 @@ def assemble(source, output, revision, inputs, input_pin, private_key, public_ke
         media = source / target / "media"
         entry = data[target]
         names = release.host_files(host, target_slash)
-        if set(entry) != {"runtime_catalog", "host"} or entry["host"] != {n: digest(host / n) for n in names}:
+        required = {"runtime_catalog", "host"} | ({"dmg"} if target.startswith("macos-") else set())
+        if set(entry) != required or entry["host"] != {n: digest(host / n) for n in names}:
             raise ValueError("Signed host payload differs from trusted input inventory")
         setup = output / ("setup-" + HOST_BY_TARGET[target] + ".zip")
         with zipfile.ZipFile(setup, "x", compression=zipfile.ZIP_DEFLATED) as bundle:
@@ -85,6 +87,18 @@ def assemble(source, output, revision, inputs, input_pin, private_key, public_ke
                                   output / (target + ".zip"), Path(temp) / "verified", host, True)
         with (output / (target + ".zip.sha512")).open("x") as handle:
             handle.write(pin + "\n")
+        if target.startswith("macos-"):
+            image = source / target / "installer.dmg"
+            regular(image)
+            if not DIGEST.fullmatch(entry["dmg"]) or digest(image) != entry["dmg"]:
+                raise ValueError("Disk image differs from independently verified input inventory")
+            destination = output / (target + ".dmg")
+            with image.open("rb") as incoming, destination.open("xb") as outgoing:
+                shutil.copyfileobj(incoming, outgoing)
+            if digest(destination) != entry["dmg"]:
+                raise ValueError("Disk image changed during assembly")
+            with (output / (destination.name + ".sha512")).open("x") as handle:
+                handle.write(entry["dmg"] + "\n")
     for arch in ("amd64", "arm64"):
         name = "wazuh-linux-" + arch
         destination = output / (name + ".zip")

@@ -242,3 +242,9 @@ Still verify at Phase 1 start:
 ### Phase 13 native integration candidate (2026-12-24)
 
 Implemented dedicated Linux agent-only LAN relay, isolated Windows/macOS Live launch paths, offline signed-index dependency collection, guarded forward Wazuh patch-upgrade, integrated per-platform media and owner-signed production publication gate. Local deployment regression: 194 tests, 193 passed, one skipped. Hosted exact-head checks and real-device acceptance remain required. Native Windows/macOS Wazuh telemetry handoff, actual vendor media closure/migration and publisher signing are not yet certified. Existing Docker runtime and Spline assets unchanged.
+
+
+### Phase 13 publication and acceptance follow-up
+
+- Exact head `16b0513`: all 44 push/PR jobs passed; local regression 200 run, 199 passed, one skipped. Added isolated native desktop Wazuh reader, independent vendor acquisition/dependency tooling, cloned-VM real-package acceptance and signed production assembly. Synthetic fixtures are not real endpoint acceptance.
+- New increment adds integrated signed/stapled macOS DMG assembly and independent publication verification, guarded architecture-specific public vendor acquisition workflow, and read-only desktop acceptance of fresh linked Wazuh alerts, active agent and successful alert/agent/findings polls. Real-package acceptance now demands exact target central package versions. Local deployment regression: 205 tests run, 203 passed, two platform/environment skips. Exact new-head hosted verification pending at authoring. No production artifacts have been signed or published; no real vendor pins, media, physical telemetry, or cross-version vendor migration supplied or accepted. Existing Docker runtime and Spline unchanged.
