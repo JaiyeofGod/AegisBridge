@@ -28,7 +28,7 @@ USER root
 RUN apt-get update && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends nginx libssl3t64 libffi8 \
        libsqlite3-0 libbz2-1.0 liblzma5 libreadline8t64 libncursesw6 zlib1g \
-       libstdc++6 libsystemd0 libgomp1 ca-certificates \
+       libstdc++6 libsystemd0 libgomp1 ca-certificates iproute2 util-linux \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=api /usr/local/ /usr/local/
 COPY --from=api /opt/aegisbridge /opt/aegisbridge
@@ -37,6 +37,7 @@ COPY --from=seaweed /usr/bin/weed /usr/local/bin/weed
 COPY --from=web /build/demo-dist /opt/aegisbridge-web
 COPY --from=web /build/apps/web/dist /opt/aegisbridge-web-live
 COPY deploy/native /opt/aegisbridge/deploy/native
+COPY deploy/native/wsl.conf /etc/wsl.conf
 COPY deploy/local/default.conf deploy/local/verify.py /opt/aegisbridge/deploy/local/
 WORKDIR /opt/aegisbridge
 RUN ldconfig && useradd --uid 10001 --create-home --shell /bin/bash aegis-native \

@@ -1,4 +1,4 @@
-"""Fixed-port host-to-guest Demo UI bridge. No NIC, proxy targets or WAN."""
+"""Fixed-port host-to-guest Demo/Live UI bridge. No NIC, proxy targets or WAN."""
 import socket
 import threading
 from selectors import DefaultSelector, EVENT_READ
@@ -33,10 +33,12 @@ def relay(left, right):
                     return
 
 
-def serve():
+def serve(port=PORT):
+    if port not in (8787, 8788):
+        raise ValueError("Unsupported UI port")
     limit = threading.BoundedSemaphore(MAX_CONNECTIONS)
     with socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM) as server:
-        server.bind((socket.VMADDR_CID_ANY, PORT))
+        server.bind((socket.VMADDR_CID_ANY, port))
         server.listen(MAX_CONNECTIONS)
         while True:
             client, peer = server.accept()
@@ -46,7 +48,7 @@ def serve():
             def handle(conn):
                 try:
                     with conn:
-                        with socket.create_connection(("127.0.0.1", PORT), timeout=5) as upstream:
+                        with socket.create_connection(("127.0.0.1", port), timeout=5) as upstream:
                             relay(conn, upstream)
                 except OSError:
                     pass
@@ -56,4 +58,7 @@ def serve():
 
 
 if __name__ == "__main__":
-    serve()
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=("demo", "live"), default="demo", nargs="?")
+    serve(8788 if parser.parse_args().mode == "live" else PORT)

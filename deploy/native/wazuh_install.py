@@ -79,7 +79,7 @@ def require_vm():
         raise ValueError("Refusing an unverified dedicated systemd VM")
 
 
-def install(source, pin, work):
+def install(source, pin, work, dependencies=None, dependency_pin=None):
     require_vm()
     for path in ("/var/ossec", "/etc/wazuh-indexer", "/etc/wazuh-dashboard", "/etc/filebeat",
                  "/var/lib/wazuh-indexer"):
@@ -95,6 +95,11 @@ def install(source, pin, work):
         with dest.open("rb") as stream:
             if hashlib.file_digest(stream, "sha512").hexdigest() != hashes[name]:
                 raise ValueError("Staged file digest mismatch")
+    if bool(dependencies) != bool(dependency_pin):
+        raise ValueError("Both offline dependency media and its independent digest required")
+    if dependencies is not None:
+        from deploy.native.wazuh_dependencies import install as install_dependencies
+        install_dependencies(dependencies, dependency_pin, work / "os-dependencies")
     # Vendor output can contain administrator passwords. Never print or upload it.
     env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "HOME": str(work), "LANG": "C.UTF-8"}
     fd = os.open(work / "install.private.log", os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
@@ -115,6 +120,8 @@ def main():
     parser.add_argument("--prepare-archive-sha512")
     parser.add_argument("--install-directory", type=Path)
     parser.add_argument("--approved-dedicated-vm", action="store_true")
+    parser.add_argument("--dependencies", type=Path)
+    parser.add_argument("--dependency-sha512")
     args = parser.parse_args()
     try:
         if args.prepare_script_sha512 or args.prepare_archive_sha512:
@@ -127,7 +134,7 @@ def main():
         if args.install_directory:
             if not args.approved_dedicated_vm:
                 raise ValueError("Explicit approval required")
-            install(args.media, args.sha512, args.install_directory)
+            install(args.media, args.sha512, args.install_directory, args.dependencies, args.dependency_sha512)
         else:
             read_media(args.media, args.sha512, host_target())
             print("Verified Wazuh vendor media; installation not attempted.")

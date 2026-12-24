@@ -74,6 +74,20 @@ def launch_demo(wsl: Path):
                    check=True)
 
 
+def live_command(wsl: Path, initial=False):
+    if not wsl.is_absolute():
+        raise ValueError("Absolute WSL executable required")
+    return [str(wsl), "--distribution", NAME, "--user", "root", "--exec",
+            "/bin/bash", "/opt/aegisbridge/deploy/native/wsl_live.sh",
+            "initial-account" if initial else "restart"]
+
+
+def launch_live(wsl: Path, initial=False):
+    if os.name != "nt" or not wsl.is_file():
+        raise ValueError("Windows WSL required")
+    subprocess.run(live_command(wsl, initial), check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--media", type=Path, required=True)

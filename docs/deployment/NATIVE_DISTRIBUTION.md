@@ -241,3 +241,29 @@ The draft workflow collects these host executables with the verified media.
   key and signature using `deploy.native.release_manifest verify`. This
   is preview byte integrity, not publisher signing/notarization or permission
   to publish. Draft publication remains disabled automatically.
+
+### Native Live integration and release candidate
+
+- Linux Live can use a dedicated, initially disconnected NIC in an explicitly
+  approved isolated Wazuh VM. The namespace exposes only TCP 1514 from the
+  configured private subnet; the manager, enrollment, indexer and UI remain
+  loopback-bound. Stop the relay before repurposing the adapter. The disposable
+  namespace test uses synthetic manager bytes, not actual enrolled endpoints.
+- Windows WSL and macOS Virtualization.framework now have isolated Live launch
+  paths with interactive account creation. The desktop application remains
+  disconnected from the LAN; the native Wazuh manager is a separate Linux
+  system. Actual Windows/macOS Wazuh telemetry handoff and physical host
+  forwarding still require validation and integration.
+- The dependency collector resolves signed Ubuntu package indexes on a connected
+  build machine and accepts independently pinned vendor media. It does not
+  substitute mock media for actual Wazuh packages. Archive the resulting closure
+  and its independent digest for offline installation.
+- The guarded Wazuh patch-upgrade command supports only forward 4.14.x to
+  4.14.9 candidates in an approved cloned VM, retains a cold backup, rejects
+  configuration conflicts and does not pretend a downgrade is safe. Real
+  package migration and restore need a disposable vendor-equipped VM.
+- Integrated per-platform archives include the setup executable and native
+  runtime media. The manual production release gate requires exact successful
+  main checks, an independently signed release catalog and signed acceptance,
+  trusted Windows/macOS publisher signatures and an unchanged draft asset set.
+  No signing identity, publisher credential or production approval is fabricated.

@@ -240,7 +240,7 @@ def run(args):
                 if mode == "demo":
                     command([python, "-m", "app.db.seed"], dict(app, AEGIS_DEV_ADMIN_PASSWORD=values["admin"]), ROOT)
                 else:
-                    initialize_account(python, app, ROOT, state, args.account_file)
+                    initialize_account(python, app, ROOT, state, args.account_file, getattr(args, "interactive_account", False))
                 supervisor.start("api", [python, "-m", "uvicorn", "app.main:app", "--host",
                      "127.0.0.1", "--port", "18000"], app, ROOT)
                 supervisor.wait_ready(lambda: check_http("http://127.0.0.1:18000/api/v1/health/ready"))
@@ -272,10 +272,12 @@ def main():
     parser.add_argument("--isolated-test-guest", action="store_true",
                         help="Confirm operator-prepared, WAN-disconnected disposable Linux guest")
     parser.add_argument("--mode", choices=("demo", "live"), default="demo")
-    parser.add_argument("--account-file", type=Path)
+    account = parser.add_mutually_exclusive_group()
+    account.add_argument("--account-file", type=Path)
+    account.add_argument("--interactive-account", action="store_true")
     parser.add_argument("--wazuh-reader", type=Path)
     args = parser.parse_args()
-    if args.mode == "demo" and (args.account_file or args.wazuh_reader):
+    if args.mode == "demo" and (args.account_file or args.interactive_account or args.wazuh_reader):
         parser.error("Account and Wazuh options are Live-only")
     try:
         run(args)

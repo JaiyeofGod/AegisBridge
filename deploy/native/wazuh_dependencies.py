@@ -13,16 +13,19 @@ from pathlib import Path
 import re
 import socket
 import subprocess
+import shutil
+import tarfile
+import tempfile
 
 from deploy.native.media import DIGEST, digest, regular, root_directory, unique_pairs
-from deploy.native.wazuh_install import host_target, require_vm
+from deploy.native.wazuh_install import host_target, require_vm, read_media, VERSION
 
 CATALOG = "os-dependencies.json"
-PACKAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+_~-]{0,240}\.deb")
+PACKAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+_%~-]{0,240}\.deb")
 REQUIRED = ("adduser", "ca-certificates", "curl", "gnupg", "openssl", "tar",
             "gawk", "grep", "sed", "systemd", "procps", "libcap2-bin",
             "hostname", "iproute2", "debconf", "util-linux", "diffutils",
-            "findutils", "coreutils", "passwd", "apt-transport-https")
+            "findutils", "coreutils", "passwd", "apt-transport-https", "nftables", "python3")
 
 
 def platform_id():
@@ -39,6 +42,79 @@ def package_info(path):
     if set(fields) != {"Package", "Version", "Architecture"}:
         raise ValueError("Invalid Debian package metadata")
     return fields
+
+
+def extract_vendor_packages(media, pin, destination):
+    """Extract only exact architecture-matching central .debs from pinned media."""
+    checksums = read_media(media, pin, host_target())
+    staged = destination / "vendor-archive.tar.gz"
+    with (media / "wazuh-offline.tar.gz").open("rb") as incoming, staged.open("xb") as outgoing:
+        shutil.copyfileobj(incoming, outgoing, 1024 * 1024)
+    if digest(staged) != checksums["wazuh-offline.tar.gz"]:
+        raise ValueError("Vendor archive changed during staging")
+    target = host_target().split("/")[1]
+    required = {"wazuh-manager", "wazuh-indexer", "wazuh-dashboard", "filebeat"}
+    packages = {}
+    with tarfile.open(staged, "r:gz") as archive:
+        for member in archive:
+            name = Path(member.name).name
+            if (not member.isfile() or not PACKAGE.fullmatch(name)
+                    or not any(name.startswith(x + "_") or name.startswith(x + "-") for x in required)
+                    or not name.endswith(("_" + target + ".deb", "-" + target + ".deb", "_all.deb"))):
+                continue
+            if not 0 < member.size < 2 * 1024 ** 3:
+                raise ValueError("Unexpected vendor package size")
+            path = destination / name
+            with archive.extractfile(member) as incoming, path.open("xb") as outgoing:
+                shutil.copyfileobj(incoming, outgoing, 1024 * 1024)
+            info = package_info(path)
+            package = info["Package"]
+            if (package not in required or package in packages
+                    or info["Architecture"] not in {target, "all"}
+                    or (package != "filebeat" and info["Version"] != VERSION + "-1")):
+                raise ValueError("Unexpected vendor package identity")
+            packages[package] = path
+    if set(packages) != required:
+        raise ValueError("Vendor archive does not contain the exact central package set")
+    return packages
+
+
+def collect(directory, vendor_media=None, vendor_pin=None):
+    """Resolve dependencies with signed apt indexes on a connected build VM.
+
+    An empty dpkg status makes installed builder packages unavailable to the
+    solver, so the download is not silently limited to its current baseline.
+    No package installation or apt-source modification is performed.
+    """
+    if os.geteuid() != 0 or not directory.is_absolute() or directory.parent.resolve() != directory.parent:
+        raise ValueError("Use a dedicated connected build VM administrator")
+    if bool(vendor_media) != bool(vendor_pin):
+        raise ValueError("Both verified vendor media and catalog digest required")
+    directory.mkdir(mode=0o700, exist_ok=False)
+    with tempfile.TemporaryDirectory(prefix="aegis-dependency-") as temp:
+        workspace = Path(temp)
+        status = workspace / "status"
+        status.touch(mode=0o600)
+        archives = workspace / "archives"
+        archives.mkdir()
+        (archives / "partial").mkdir()
+        vendor = workspace / "vendor"
+        vendor.mkdir()
+        local = extract_vendor_packages(vendor_media, vendor_pin, vendor) if vendor_media else {}
+        # apt's normal signature verification remains enabled; use an empty
+        # package status file and private archive cache, never host packages.
+        subprocess.run(["/usr/bin/apt-get", "--download-only", "--yes", "--no-remove",
+                        "--no-install-recommends", "-o", "Dir::State::status=" + str(status),
+                        "-o", "Dir::Cache::archives=" + str(archives),
+                        "-o", "Acquire::AllowInsecureRepositories=false",
+                        "-o", "APT::Get::AllowUnauthenticated=false", "install",
+                        *REQUIRED, *map(str, local.values())],
+                       check=True, timeout=3600)
+        for path in sorted(archives.glob("*.deb")):
+            regular(path)
+            with path.open("rb") as incoming, (directory / path.name).open("xb") as outgoing:
+                shutil.copyfileobj(incoming, outgoing)
+    return prepare(directory)
 
 
 def prepare(directory):
@@ -112,14 +188,21 @@ def install(directory, pin, staging):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("prepare", "verify", "install"))
+    parser.add_argument("action", choices=("collect", "prepare", "verify", "install"))
     parser.add_argument("directory", type=Path)
     parser.add_argument("--sha512")
     parser.add_argument("--staging", type=Path)
     parser.add_argument("--approved-dedicated-vm", action="store_true")
+    parser.add_argument("--approved-connected-builder", action="store_true")
+    parser.add_argument("--vendor-media", type=Path)
+    parser.add_argument("--vendor-sha512")
     args = parser.parse_args()
     try:
-        if args.action == "prepare":
+        if args.action == "collect":
+            if not args.approved_connected_builder:
+                raise ValueError("Explicit connected builder approval required")
+            print(collect(args.directory, args.vendor_media, args.vendor_sha512))
+        elif args.action == "prepare":
             print(prepare(args.directory))
         elif args.sha512 and args.action == "verify":
             verify(args.directory, args.sha512)
@@ -128,7 +211,7 @@ def main():
             install(args.directory, args.sha512, args.staging)
         else:
             raise ValueError("Independent digest and explicit install approval required")
-    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
+    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError, tarfile.TarError):
         parser.exit(1, "Offline dependency operation failed; no online fallback.\n")
 
 

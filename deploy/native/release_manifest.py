@@ -16,7 +16,7 @@ from deploy.native.media import digest, regular, unique_pairs
 
 TARGETS = ("linux-amd64", "linux-arm64", "windows-amd64", "windows-arm64",
            "macos-amd64", "macos-arm64")
-HOSTS = ("ubuntu-latest", "ubuntu-24.04-arm", "windows-latest", "macos-latest", "macos-15-intel")
+HOSTS = ("ubuntu-latest", "ubuntu-24.04-arm", "windows-latest", "windows-11-arm", "macos-latest", "macos-15-intel")
 ZIPS = {x + ".zip" for x in TARGETS} | {"setup-" + x + ".zip" for x in HOSTS}
 ASSETS = ZIPS | {x + ".sha512" for x in ZIPS}
 CATALOG = "native-release.json"
@@ -37,17 +37,21 @@ def inventory(directory):
     return files
 
 
-def catalog(directory, revision):
+def catalog(directory, revision, kind="development-preview"):
+    if kind not in {"development-preview", "production"}:
+        raise ValueError("Unsupported release kind")
     if not re.fullmatch(r"[0-9a-f]{40}", revision) or {p.name for p in directory.iterdir()} != ASSETS:
         raise ValueError("Invalid release revision or asset set")
-    data = {"schema": 1, "kind": "development-preview", "revision": revision, "files": inventory(directory)}
+    data = {"schema": 1, "kind": kind, "revision": revision, "files": inventory(directory)}
     raw = (json.dumps(data, sort_keys=True, separators=(",", ":")) + "\n").encode()
     with (directory / CATALOG).open("xb") as handle:
         handle.write(raw)
     return hashlib.sha512(raw).hexdigest()
 
 
-def verify(directory, revision, key=None, fingerprint=None):
+def verify(directory, revision, key=None, fingerprint=None, kind="development-preview"):
+    if kind not in {"development-preview", "production"} or (kind == "production" and key is None):
+        raise ValueError("Production requires independently trusted owner signature")
     expected = ASSETS | {CATALOG}
     if key is not None:
         expected.add(SIGNATURE)
@@ -61,25 +65,28 @@ def verify(directory, revision, key=None, fingerprint=None):
         raise ValueError("Oversized release catalog")
     data = json.loads(raw, object_pairs_hook=unique_pairs)
     if (not re.fullmatch(r"[0-9a-f]{40}", revision) or data !=
-            {"schema": 1, "kind": "development-preview", "revision": revision, "files": inventory(directory)}):
+            {"schema": 1, "kind": kind, "revision": revision, "files": inventory(directory)}):
         raise ValueError("Release catalog verification failed")
     if key is not None:
         if key.resolve().is_relative_to(directory.resolve()):
             raise ValueError("Use an independently trusted release public key")
-        der = subprocess.check_output(["openssl", "pkey", "-pubin", "-in", str(key), "-outform", "DER"], timeout=30)
-        # Ed25519 SPKI, matching the existing offline release signing format.
-        if (len(der) != 44 or not der.startswith(bytes.fromhex("302a300506032b6570032100"))
-                or hashlib.sha256(der).hexdigest() != fingerprint):
-            raise ValueError("Untrusted release public key")
-        signature = directory / SIGNATURE
-        regular(signature)
-        if signature.stat().st_size != 64:
-            raise ValueError("Invalid release signature length")
-        subprocess.run(["openssl", "pkeyutl", "-verify", "-rawin", "-pubin", "-inkey",
-                        str(key), "-in", str(path), "-sigfile", str(signature)],
-                       check=True, timeout=30, stdout=subprocess.DEVNULL)
+        verify_signature(path, directory / SIGNATURE, key, fingerprint)
     return hashlib.sha512(raw).hexdigest()
 
+
+
+def verify_signature(path, signature, key, fingerprint):
+    der = subprocess.check_output(["openssl", "pkey", "-pubin", "-in", str(key), "-outform", "DER"], timeout=30)
+    # Ed25519 SPKI, matching the existing offline release signing format.
+    if (len(der) != 44 or not der.startswith(bytes.fromhex("302a300506032b6570032100"))
+            or hashlib.sha256(der).hexdigest() != fingerprint):
+        raise ValueError("Untrusted release public key")
+    regular(signature)
+    if signature.stat().st_size != 64:
+        raise ValueError("Invalid release signature length")
+    subprocess.run(["openssl", "pkeyutl", "-verify", "-rawin", "-pubin", "-inkey",
+                    str(key), "-in", str(path), "-sigfile", str(signature)],
+                   check=True, timeout=30, stdout=subprocess.DEVNULL)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -88,14 +95,15 @@ def main():
     parser.add_argument("--revision", required=True)
     parser.add_argument("--public-key", type=Path)
     parser.add_argument("--fingerprint")
+    parser.add_argument("--kind", choices=("development-preview", "production"), default="development-preview")
     args = parser.parse_args()
     try:
         if args.action == "catalog":
-            print(catalog(args.directory, args.revision))
+            print(catalog(args.directory, args.revision, args.kind))
         else:
             if bool(args.public_key) != bool(args.fingerprint):
                 raise ValueError("Independent key and fingerprint required together")
-            print(verify(args.directory, args.revision, args.public_key, args.fingerprint))
+            print(verify(args.directory, args.revision, args.public_key, args.fingerprint, args.kind))
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         parser.exit(1, "Native release verification failed.\n")
 

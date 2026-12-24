@@ -143,3 +143,25 @@ live_once
 kill -TERM "$fixture"
 wait "$fixture" || true
 trap - EXIT
+
+echo "Verify WSL-style fixed UI bridge in a nested disconnected namespace"
+chroot "$root" /bin/bash /opt/aegisbridge/deploy/native/wsl_live.sh restart &
+runner=$!
+trap 'kill -TERM "$runner" 2>/dev/null || true; wait "$runner" || true' EXIT
+for i in $(seq 1 180); do
+    if ! kill -0 "$runner" 2>/dev/null; then wait "$runner"; exit 1; fi
+    if chroot "$root" /bin/sh -c 'cd /opt/aegisbridge && /usr/local/bin/python3.14 -c "from deploy.local.verify import verify; verify(\"live\")"' >/dev/null 2>&1; then
+        break
+    fi
+    sleep 2
+done
+chroot "$root" /bin/sh -c 'cd /opt/aegisbridge && /usr/local/bin/python3.14 -c "from deploy.local.verify import verify; verify(\"live\")"'
+# The UI is forwarded, but the app's DB, storage and broker remain in the
+# inner loopback namespace and must not listen in the outer namespace.
+if ss -H -lnt | awk '{print $4}' | grep -Eq ':(15432|16379|8333|18000)$'; then
+    echo "Unexpected private service outside app namespace" >&2; exit 1
+fi
+kill -TERM "$runner"
+wait "$runner" || test "$?" = 143
+trap - EXIT
+echo "PASS nested Live UI bridge and isolation"

@@ -24,7 +24,7 @@ def require_isolation(wazuh=False):
             raise ValueError("Unexpected private service resolution")
 
 
-def private_json(path, fields):
+def private_json(path, fields, optional=()):
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as handle:
         info = os.fstat(handle.fileno())
@@ -32,7 +32,7 @@ def private_json(path, fields):
                 or info.st_mode & 0o077 or info.st_nlink != 1 or info.st_size > 16384):
             raise ValueError("Use an owner-only regular credential file")
         obj = json.loads(handle.read(16385))
-    if not isinstance(obj, dict) or set(obj) != set(fields) or any(
+    if not isinstance(obj, dict) or not set(fields) <= set(obj) <= (set(fields) | set(optional)) or any(
             not isinstance(value, str) or not value.strip() for value in obj.values()):
         raise ValueError("Unexpected credential file format")
     return obj
@@ -45,15 +45,41 @@ def account_command(python, app, root, action, data=None):
     return process.stdout.strip()
 
 
-def initialize_account(python, app, root, state, account_file):
+def prompt_account():
+    # Guest local serial/terminal only. Refuse redirected input and any
+    # terminal where echo cannot be disabled; no credential temp file needed.
+    import sys
+    import termios
+    if not sys.stdin.isatty():
+        raise ValueError("Interactive administrator setup requires a local terminal")
+    fd = sys.stdin.fileno()
+    original = termios.tcgetattr(fd)
+    data = {key: input(label + ": ").strip() for key, label in (
+        ("email", "Email"), ("name", "Name"), ("organization", "Workspace"))}
+    try:
+        hidden = termios.tcgetattr(fd)
+        hidden[3] &= ~termios.ECHO
+        termios.tcsetattr(fd, termios.TCSAFLUSH, hidden)
+        password = input("Administrator password: ")
+        print()
+        confirmation = input("Confirm password: ")
+        print()
+    finally:
+        termios.tcsetattr(fd, termios.TCSAFLUSH, original)
+    if not all(data.values()) or password != confirmation or not 12 <= len(password) <= 1024:
+        raise ValueError("Invalid account values or password confirmation")
+    return dict(data, password=password)
+
+
+def initialize_account(python, app, root, state, account_file, interactive=False):
     status = account_command(python, app, root, "status")
     if status == "ready":
-        if account_file is not None:
+        if account_file is not None or interactive:
             raise ValueError("An administrator already exists; omit account file on restart")
         return
-    if status != "empty" or account_file is None:
+    if status != "empty" or (account_file is None and not interactive) or (account_file is not None and interactive):
         raise ValueError("First Live launch requires an owner-only account file")
-    data = private_json(account_file, ("email", "name", "organization", "password"))
+    data = prompt_account() if interactive else private_json(account_file, ("email", "name", "organization", "password"))
     path = account_change(python, app, root, state, "setup", data)
     print("Administrator initialized. Secure the recovery file: " + path.name, flush=True)
 
@@ -80,7 +106,10 @@ def account_change(python, app, root, state, action, data):
 
 
 def wazuh_environment(path):
-    data = private_json(path, ("username", "password", "ca_sha256"))
+    data = private_json(path, ("username", "password", "ca_sha256"), ("indexer_host",))
+    host = data.get("indexer_host", "wazuh.indexer")
+    if host not in {"wazuh.indexer", "127.0.0.1"}:
+        raise ValueError("Unexpected native indexer address")
     if data["username"].casefold() in {"admin", "kibanaserver", "wazuh", "wazuh-wui"}:
         raise ValueError("Use a dedicated read-only indexer identity")
     for parent in (CA.parent, CA.parent.parent):
@@ -94,9 +123,9 @@ def wazuh_environment(path):
         raise ValueError("Wazuh CA pin mismatch")
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.load_verify_locations(str(CA))
-    with socket.create_connection(("wazuh.indexer", 9200), timeout=10) as connection:
-        with context.wrap_socket(connection, server_hostname="wazuh.indexer"):
+    with socket.create_connection((host, 9200), timeout=10) as connection:
+        with context.wrap_socket(connection, server_hostname=host):
             pass
     return dict(WAZUH_ENABLED="true", WAZUH_VERIFY_TLS="true",
-        WAZUH_INDEXER_URL="https://wazuh.indexer:9200", WAZUH_USERNAME=data["username"],
+        WAZUH_INDEXER_URL=f"https://{host}:9200", WAZUH_USERNAME=data["username"],
         WAZUH_PASSWORD=data["password"], LOCAL_MONITORING="true", LOCAL_FINDINGS="true")

@@ -237,3 +237,8 @@ Still verify at Phase 1 start:
 - Added fixed localhost-only Virtio socket browser bridge for the macOS VM. Guest proxy forwards only Demo HTTP port, rejects non-host CID and limits concurrent connections; host bridge uses a fixed loopback listener and no virtual NIC. Bidirectional relay test passes locally. Hosted compilation and appliance regression pending, and the physical Mac browser transport must still be tested.
 
 - `3a52c8d` completed 32/32 push and PR checks. Next increment adds ARM64 runtime/VM build and boot matrix, six-target draft catalog, offline Debian dependency validation/install, guarded Microsoft WSL prerequisites, Linux isolated Live setup entrypoint, least-privilege indexer reader provisioning and same-version Wazuh cold backup/restoration with retained originals. Local deployment regression snapshot: 186 passed, one skipped. Exact-head hosted verification pending. Real vendor dependency closure, live endpoint LAN path, Windows/macOS Live launch, real-package restore, integrated production installers and signing/publication remain open; no physical acceptance inferred.
+
+
+### Phase 13 native integration candidate (2026-12-24)
+
+Implemented dedicated Linux agent-only LAN relay, isolated Windows/macOS Live launch paths, offline signed-index dependency collection, guarded forward Wazuh patch-upgrade, integrated per-platform media and owner-signed production publication gate. Local deployment regression: 194 tests, 193 passed, one skipped. Hosted exact-head checks and real-device acceptance remain required. Native Windows/macOS Wazuh telemetry handoff, actual vendor media closure/migration and publisher signing are not yet certified. Existing Docker runtime and Spline assets unchanged.

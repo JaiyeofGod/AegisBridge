@@ -57,10 +57,11 @@ def launch(location, approved, helper, mode="demo", account=False, reader=False)
     selected = target(platform.system(), platform.machine())
     if mode not in {"demo", "live"} or (mode == "demo" and (account or reader)):
         raise ValueError("Unsupported native launch mode")
-    if mode == "live" and not selected.startswith("linux/"):
-        raise ValueError("Native Live launch currently requires a dedicated Linux VM")
+    if reader and not selected.startswith("linux/"):
+        raise ValueError("Managed Wazuh reader requires the dedicated Linux VM")
     if selected.startswith("windows/"):
-        return wsl.launch_demo(Path(os.environ["SystemRoot"]) / "System32/wsl.exe")
+        executable = Path(os.environ["SystemRoot"]) / "System32/wsl.exe"
+        return wsl.launch_live(executable, account) if mode == "live" else wsl.launch_demo(executable)
     if location is None or location.resolve() != location or not location.is_dir():
         raise ValueError("Canonical installed guest location required")
     if selected.startswith("linux/"):
@@ -97,7 +98,10 @@ def launch(location, approved, helper, mode="demo", account=False, reader=False)
             info = path.lstat()
             if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_nlink != 1:
                 raise ValueError("Invalid installed VM media")
-        subprocess.run([str(helper), *map(str, files)], check=True)
+        arguments = [str(helper), *map(str, files), mode]
+        if account:
+            arguments.append("initial-account")
+        subprocess.run(arguments, check=True)
     finally:
         os.close(fd)
 
@@ -107,7 +111,7 @@ def main():
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("platform")
     setup = sub.add_parser("install")
-    setup.add_argument("--media", type=Path, required=True)
+    setup.add_argument("--media", type=Path, help="Default: media directory next to the packaged executable")
     setup.add_argument("--sha512", required=True)
     setup.add_argument("--location", type=Path, required=True)
     setup.add_argument("--approved-dedicated-vm", action="store_true")
@@ -127,7 +131,12 @@ def main():
         if args.action == "platform":
             print(target(platform.system(), platform.machine()))
         elif args.action == "install":
-            print(install(args.media, args.sha512, args.location, args.approved_dedicated_vm))
+            source = args.media
+            if source is None:
+                if not getattr(sys, "frozen", False):
+                    raise ValueError("Explicit media path required outside the packaged installer")
+                source = Path(sys.executable).parent / "media"
+            print(install(source, args.sha512, args.location, args.approved_dedicated_vm))
         elif args.action == "windows-prerequisites":
             if args.approved_install:
                 wsl_prerequisites.install(args.msi, args.sha512, args.source)

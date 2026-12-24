@@ -13,20 +13,22 @@ final class VMDelegate: NSObject, VZVirtualMachineDelegate {
 }
 
 // The host listener never binds to LAN interfaces; the only destination is
-// the guest's fixed Demo UI port. No data is inspected or written to disk.
+// the guest's fixed mode UI port. No data is inspected or written to disk.
 final class LoopbackBridge {
     private let listener: Int32
     private let slots = DispatchSemaphore(value: 24)
     private let device: VZVirtioSocketDevice
+    private let port: UInt16
 
-    init(device: VZVirtioSocketDevice) throws {
+    init(device: VZVirtioSocketDevice, port: UInt16) throws {
+        self.port = port
         self.device = device
         listener = Darwin.socket(AF_INET, SOCK_STREAM, 0)
         guard listener >= 0 else { throw POSIXError(.EIO) }
         var addr = sockaddr_in()
         addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_port = in_port_t(8787).bigEndian
+        addr.sin_port = in_port_t(port).bigEndian
         addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
         let status = withUnsafePointer(to: &addr) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
@@ -49,7 +51,7 @@ final class LoopbackBridge {
                     continue
                 }
                 DispatchQueue.main.async {
-                    self.device.connect(toPort: 8787) { result in
+                    self.device.connect(toPort: UInt32(self.port)) { result in
                         switch result {
                         case .success(let guest):
                             DispatchQueue.global(qos: .utility).async {
@@ -107,10 +109,18 @@ final class LoopbackBridge {
     }
 }
 
-guard CommandLine.arguments.count == 4 else {
-    print("Usage: native-vm KERNEL INITRD DISK")
+guard (4...6).contains(CommandLine.arguments.count) else {
+    print("Usage: native-vm KERNEL INITRD DISK [demo|live] [initial-account]")
     exit(2)
 }
+let mode = CommandLine.arguments.count >= 5 ? CommandLine.arguments[4] : "demo"
+let initial = CommandLine.arguments.count == 6
+guard ["demo", "live"].contains(mode),
+      !initial || (mode == "live" && CommandLine.arguments[5] == "initial-account") else {
+    print("Unsupported native boot mode.")
+    exit(2)
+}
+let port: UInt16 = mode == "live" ? 8788 : 8787
 guard VZVirtualMachine.isSupported else {
     print("Virtualization unavailable on this host.")
     exit(1)
@@ -121,7 +131,7 @@ configuration.memorySize = 4 * 1024 * 1024 * 1024
 configuration.platform = VZGenericPlatformConfiguration()
 let loader = VZLinuxBootLoader(kernelURL: URL(fileURLWithPath: CommandLine.arguments[1]))
 loader.initialRamdiskURL = URL(fileURLWithPath: CommandLine.arguments[2])
-loader.commandLine = "root=/dev/vda rw console=hvc0 init=/opt/aegisbridge/deploy/native/guest_init.sh"
+loader.commandLine = "root=/dev/vda rw console=hvc0 init=/opt/aegisbridge/deploy/native/guest_init.sh aegis.mode=" + mode + (initial ? " aegis.account=interactive" : "")
 configuration.bootLoader = loader
 let attachment = try VZDiskImageStorageDeviceAttachment(
     url: URL(fileURLWithPath: CommandLine.arguments[3]), readOnly: false)
@@ -140,13 +150,13 @@ guard let socketDevice = vm.socketDevices.first as? VZVirtioSocketDevice else {
     print("Virtual socket unavailable.")
     exit(1)
 }
-let bridge = try LoopbackBridge(device: socketDevice)
+let bridge = try LoopbackBridge(device: socketDevice, port: port)
 vm.start { result in
     if case .failure = result {
         FileHandle.standardError.write(Data("VM start failed.\n".utf8))
         exit(1)
     }
     bridge.start()
-    print("Demo UI will be available at http://127.0.0.1:8787 when guest startup finishes.")
+    print("Native \(mode) UI will be available at http://127.0.0.1:\(port) when guest startup finishes.")
 }
 RunLoop.main.run()
