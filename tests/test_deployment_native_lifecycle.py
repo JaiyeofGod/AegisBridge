@@ -113,3 +113,21 @@ class VMStageTests(unittest.TestCase):
             self.assertEqual(len(checksum), 128)
             with zipfile.ZipFile(root / "release.zip") as archive:
                 self.assertEqual(archive.read("native-digest.txt").decode().strip(), pin)
+
+class SetupTests(unittest.TestCase):
+    def test_target_and_dispatch(self):
+        from unittest.mock import patch
+        from deploy.native import setup
+        self.assertEqual(setup.target("Darwin", "arm64"), "macos/arm64")
+        self.assertEqual(setup.target("Windows", "AMD64"), "windows/amd64")
+        with self.assertRaises(ValueError):
+            setup.target("Other", "x86_64")
+        with tempfile.TemporaryDirectory() as temp:
+            location = Path(temp) / "install"
+            with patch("platform.system", return_value="Linux"), patch("platform.machine", return_value="x86_64"):
+                with self.assertRaises(ValueError):
+                    setup.install(Path(temp), "a" * 128, location, False)
+            with patch("platform.system", return_value="Windows"), patch("platform.machine", return_value="AMD64"), patch.object(setup.wsl, "import_preview") as callback:
+                setup.install(Path(temp), "a" * 128, location, False)
+                callback.assert_called_once_with(Path(temp), "a" * 128,
+                                                  location.with_name("install.verified-media"), location)

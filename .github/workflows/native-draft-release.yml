@@ -49,6 +49,13 @@ jobs:
             python -m deploy.native.release "$RUNNER_TEMP/$target/$dir" "$RUNNER_TEMP/release/$target.zip" "$RUNNER_TEMP/$target-verified" \
               --target "${target/-/\/}" --revision "$REVISION" --sha512 "$(cat "$RUNNER_TEMP/$target/$digest")" > "$RUNNER_TEMP/release/$target.zip.sha512"
           done
+      - name: Collect verified host installer executables
+        run: |
+          for host in ubuntu-latest windows-latest macos-latest macos-15-intel; do
+            gh run download "$RUN_ID" --name "native-host-setup-$host-$REVISION" --dir "$RUNNER_TEMP/setup-$host"
+            (cd "$RUNNER_TEMP/setup-$host" && zip -r "$RUNNER_TEMP/release/setup-$host.zip" .)
+            sha512sum "$RUNNER_TEMP/release/setup-$host.zip" | cut -d ' ' -f1 > "$RUNNER_TEMP/release/setup-$host.zip.sha512"
+          done
       - name: Create draft prerelease (never publish automatically)
         run: |
           tag="native-preview-${REVISION:0:12}"

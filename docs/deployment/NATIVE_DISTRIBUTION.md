@@ -167,3 +167,19 @@ product.
   digest and revision. It never publishes automatically. Release signing,
   dependency license/SBOM review, native platform installers and physical
   acceptance are required before production distribution.
+
+### Standalone host installer entrypoint
+
+The CI host matrix builds a one-file `aegisbridge-native-setup` executable
+(`.exe` on Windows) without requiring Python on the installation target.
+It has `platform`, `install --media DIR --sha512 DIGEST --location PATH`,
+and `launch --location PATH` commands. Linux import/launch additionally needs
+administrator privileges and `--approved-dedicated-vm`; Windows uses the fixed
+WSL distribution and unprivileged guest account; macOS uses the adjacent
+Virtualization helper with an owner-only disk lock. The host installer and media
+are separate release assets, and no existing installation is replaced. Only
+amd64 runtime and VM media are boot-tested by this revision; compiling the
+Apple Silicon host executable does not establish matching ARM64 guest media.
+The Linux/Windows demo endpoint remains loopback-only. The macOS helper has
+serial output only; a host browser transport is still required for product use.
+The draft workflow collects these host executables with the verified media.

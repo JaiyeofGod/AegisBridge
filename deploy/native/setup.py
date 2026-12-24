@@ -1,0 +1,119 @@
+"""AegisBridge offline native preview installer and launcher.
+
+Install and launch are explicit, separate operations; no host feature enablement,
+network downloads, Docker runtime, automatic upgrades or uninstallation.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+from pathlib import Path
+import platform
+import socket
+import stat
+import subprocess
+import sys
+
+from deploy.native import linux_install, media, vm_stage, wsl
+
+LINUX_RUN = r"""
+set -eu
+root=$1
+mount --make-rprivate /
+mount -t proc proc "$root/proc"
+mount --rbind /dev "$root/dev"
+mount --make-rslave "$root/dev"
+mount -t tmpfs -o mode=1777 tmpfs "$root/dev/shm"
+exec chroot --userspec=10001:10001 "$root" /bin/bash /opt/aegisbridge/deploy/native/guest_launch.sh demo
+"""
+
+
+def target(system, machine):
+    arch = {"amd64": "amd64", "x86_64": "amd64", "arm64": "arm64", "aarch64": "arm64"}.get(machine.lower())
+    os_name = {"Windows": "windows", "Linux": "linux", "Darwin": "macos"}.get(system)
+    if not arch or not os_name:
+        raise ValueError("Unsupported platform")
+    return os_name + "/" + arch
+
+
+def install(source, pin, destination, approved):
+    selected = target(platform.system(), platform.machine())
+    location = destination.absolute()
+    staging = location.with_name(location.name + ".verified-media")
+    if location.exists() or location.is_symlink() or staging.exists():
+        raise ValueError("Choose a new installation location")
+    if selected.startswith("windows/"):
+        return wsl.import_preview(source, pin, staging, location)
+    if selected.startswith("linux/"):
+        if not approved:
+            raise ValueError("Linux import requires explicit dedicated VM approval")
+        return linux_install.install(source, pin, staging, location)
+    archive = media.stage(source, pin, selected, staging)
+    return vm_stage.unpack(archive, location)
+
+
+def launch(location, approved, helper):
+    selected = target(platform.system(), platform.machine())
+    if selected.startswith("windows/"):
+        return wsl.launch_demo(Path(os.environ["SystemRoot"]) / "System32/wsl.exe")
+    if location is None or location.resolve() != location or not location.is_dir():
+        raise ValueError("Canonical installed guest location required")
+    if selected.startswith("linux/"):
+        if (not approved or os.geteuid() != 0
+                or {name for _, name in socket.if_nameindex()} != {"lo"}
+                or subprocess.run(["/usr/bin/systemd-detect-virt", "--vm", "--quiet"]).returncode):
+            raise ValueError("Launch only in explicitly approved isolated Linux VM")
+        subprocess.run(["/usr/bin/unshare", "--mount", "--pid", "--ipc", "--uts", "--fork",
+                        "/bin/bash", "-c", LINUX_RUN, "native-launch", str(location)],
+                       check=True)
+        return
+    # The signed/ad-hoc signed helper is distributed next to the host executable.
+    if not helper.is_file() or helper.is_symlink():
+        raise ValueError("Packaged macOS VM helper missing")
+    info = location.lstat()
+    if info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise ValueError("Private macOS installation directory required")
+    import fcntl
+    fd = os.open(location / ".vm.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        lock = os.fstat(fd)
+        if not stat.S_ISREG(lock.st_mode) or lock.st_uid != os.getuid() or lock.st_nlink != 1:
+            raise ValueError("Invalid VM lock")
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        files = [location / name for name in ("kernel", "initrd", "disk.raw")]
+        for path in files:
+            info = path.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_nlink != 1:
+                raise ValueError("Invalid installed VM media")
+        subprocess.run([str(helper), *map(str, files)], check=True)
+    finally:
+        os.close(fd)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="action", required=True)
+    sub.add_parser("platform")
+    setup = sub.add_parser("install")
+    setup.add_argument("--media", type=Path, required=True)
+    setup.add_argument("--sha512", required=True)
+    setup.add_argument("--location", type=Path, required=True)
+    setup.add_argument("--approved-dedicated-vm", action="store_true")
+    start = sub.add_parser("launch")
+    start.add_argument("--location", type=Path)
+    start.add_argument("--approved-dedicated-vm", action="store_true")
+    args = parser.parse_args()
+    try:
+        if args.action == "platform":
+            print(target(platform.system(), platform.machine()))
+        elif args.action == "install":
+            print(install(args.media, args.sha512, args.location, args.approved_dedicated_vm))
+        else:
+            directory = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).parent
+            launch(args.location, args.approved_dedicated_vm, directory / "native-macos-vm")
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        parser.exit(1, "Native preview setup failed; existing state was not removed.\n")
+
+
+if __name__ == "__main__":
+    main()
