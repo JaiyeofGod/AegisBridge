@@ -1,4 +1,4 @@
-# Local, explicitly authorized enrollment of a pinned Wazuh 4.14.9 Windows agent.
+# Local, explicitly authorized enrollment of a pinned Wazuh 4.14.12 Windows agent.
 # Run from an elevated PowerShell on the endpoint. No remote execution or automatic elevation.
 [CmdletBinding()]
 param(
@@ -11,7 +11,7 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$script:AgentVersion = '4.14.9'
+$script:AgentVersion = '4.14.12'
 
 function Get-PrivateIPv4([string]$Value) {
     if ($Value -notmatch '^(0|[1-9][0-9]{0,2})(\.(0|[1-9][0-9]{0,2})){3}$') { throw 'Use a private RFC1918 IPv4 address.' }

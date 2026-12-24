@@ -1,4 +1,4 @@
-"""Install independently verified Wazuh 4.14.9 media in a dedicated offline VM.
+"""Install independently verified Wazuh 4.14.12 media in a dedicated offline VM.
 
 No download, automatic LAN binding, credential export, or host installation.
 The vendor assistant is privileged: review its exact digest before authorization.
@@ -18,7 +18,7 @@ import subprocess
 
 from deploy.native.media import DIGEST, unique_pairs
 
-VERSION = "4.14.9"
+VERSION = "4.14.12"
 FILES = {"wazuh-install.sh", "wazuh-offline.tar.gz"}
 SERVICES = ("wazuh-indexer", "wazuh-manager", "filebeat", "wazuh-dashboard")
 
@@ -107,6 +107,22 @@ def install(source, pin, work, dependencies=None, dependency_pin=None):
         subprocess.run(["/bin/bash", "wazuh-install.sh", "--offline-installation", "-a"],
                        cwd=work, env=env, stdin=subprocess.DEVNULL, stdout=output,
                        stderr=subprocess.STDOUT, check=True, timeout=3600, umask=0o077)
+    from deploy.native.wazuh_recovery import versions, stop, start
+    from deploy.local.wazuh import hardened_enrollment_ciphers
+    try:
+        installed = versions()
+        if any(installed[name] != VERSION + "-1" for name in SERVICES if name != "filebeat"):
+            raise ValueError("Installed Wazuh package version does not match the approved release")
+        config = Path("/var/ossec/etc/ossec.conf")
+        original = config.read_text()
+        hardened = hardened_enrollment_ciphers(original)
+        if hardened != original:
+            stop()
+            config.write_text(hardened)
+            start()
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        stop()
+        raise
     for service in SERVICES:
         subprocess.run(["/usr/bin/systemctl", "is-active", "--quiet", service], check=True)
     print("Vendor services active. Review private install output, TLS and read-only identity before connecting AegisBridge.")

@@ -152,7 +152,7 @@ product.
   transport testing, Apple Silicon boot evidence, integrated DMG and production
   signing remain required. Do not run with a disk already open by a VM.
 - Native managed Wazuh: the guarded `deploy.native.wazuh_install` utility
-  checks an independently trusted SHA-512 catalog for the exact 4.14.9
+  checks an independently trusted SHA-512 catalog for the exact 4.14.12
   vendor assistant and offline archive (no target-generated private keys).
   The JSON catalog fields are schema=1, version, target, and files (map of
   the two filenames to SHA-512). The optional privileged installation is only
@@ -160,7 +160,7 @@ product.
   the vendor offline all-in-one assistant, logs its secret output privately,
   and checks the four service states. Verify the vendor media and OS dependencies
   independently, and establish TLS/read-only indexer identity before connection.
-  Actual 4.14.9 package installation and historical agent enrollment, LAN
+  Actual 4.14.12 package installation and historical agent enrollment, LAN
   integration and Wazuh backup are not proven by synthetic tests.
 - Release: `native-draft-release.yml` can create an unsigned draft prerelease
   from a successful exact-main native run. It verifies each split artifact's
@@ -259,7 +259,7 @@ The draft workflow collects these host executables with the verified media.
   substitute mock media for actual Wazuh packages. Archive the resulting closure
   and its independent digest for offline installation.
 - The guarded Wazuh patch-upgrade command supports only forward 4.14.x to
-  4.14.9 candidates in an approved cloned VM, retains a cold backup, rejects
+  4.14.12 candidates in an approved cloned VM, retains a cold backup, rejects
   configuration conflicts and does not pretend a downgrade is safe. Real
   package migration and restore need a disposable vendor-equipped VM.
 - Integrated per-platform archives include the setup executable and native

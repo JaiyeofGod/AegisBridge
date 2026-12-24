@@ -192,7 +192,7 @@ is deliberately not auto-removed.
 ### Offline managed Wazuh preview (Linux host)
 
 On a trusted connected build host, obtain the Wazuh Docker source at pinned
-commit `56ece955b1107b7b62823afae5b7057e1dab9d98`, pull the pinned manager,
+commit `08ed8401c0c2d15af5dbf9d165e0dfa0ff604878`, pull the pinned manager,
 indexer, dashboard and certificate generator images, then:
 
 ```sh
@@ -227,7 +227,7 @@ In Live mode, an administrator can use **Vulnerability management → Import fin
 
 ## Managed Wazuh provisioning (preview)
 
-On a dedicated Linux or macOS Docker host (Windows: WSL2 with Docker integration and a private Linux home), opt in to the version-pinned Wazuh 4.14.9 stack:
+On a dedicated Linux or macOS Docker host (Windows: WSL2 with Docker integration and a private Linux home), opt in to the version-pinned Wazuh 4.14.12 stack:
 
 ```sh
 python3 -m deploy.local.wazuh preflight
@@ -255,7 +255,7 @@ On an authorized endpoint, detect the exact native package for its OS and CPU:
 python3 -m deploy.local.agent plan
 ```
 
-Download the matching 4.14.9 package and its SHA-512 from the official Wazuh distribution. In an administrator terminal, install the verified package using `python3 -m deploy.local.agent install --package PATH --sha512 VENDOR_SHA512 --apply` (Windows: `py -3`). This refuses existing agent installations, verifies the exact staged bytes, and does not pass enrollment credentials or start monitoring automatically. On Windows, use native Python to install the Windows agent, not WSL. On the managed server, run `python3 -m deploy.local.wazuh enroll` in a private terminal to create and extract a manual client key using the vendor tool; run `python3 -m deploy.local.wazuh agents` to check registered agents. Import the key privately via the native agent tool, configure the local manager address and start the agent following the pinned 4.x vendor instructions. No LAN access is configured by this preview, so this only supports same-host telemetry until an explicit network design is approved.
+Download the matching 4.14.12 package and its SHA-512 from the official Wazuh distribution. In an administrator terminal, install the verified package using `python3 -m deploy.local.agent install --package PATH --sha512 VENDOR_SHA512 --apply` (Windows: `py -3`). This refuses existing agent installations, verifies the exact staged bytes, and does not pass enrollment credentials or start monitoring automatically. On Windows, use native Python to install the Windows agent, not WSL. On the managed server, run `python3 -m deploy.local.wazuh enroll` in a private terminal to create and extract a manual client key using the vendor tool; run `python3 -m deploy.local.wazuh agents` to check registered agents. Import the key privately via the native agent tool, configure the local manager address and start the agent following the pinned 4.x vendor instructions. No LAN access is configured by this preview, so this only supports same-host telemetry until an explicit network design is approved.
 
 For a new authorized device, the local manager can generate a key without displaying it:
 
@@ -283,7 +283,7 @@ Monitored endpoints do not need Docker, a source checkout, or an Internet connec
 On the preparer, assemble a new directory containing just the helper, native package and a catalog:
 
 ```bash
-python3 -m deploy.local.endpoint_media assemble endpoint-kit --target linux/amd64 --helper dist/AegisBridgeAgent --helper-sha512 TRUSTED_HELPER_SHA512 --package /trusted/path/wazuh-agent_4.14.9-1_amd64.deb --package-sha512 VENDOR_SHA512
+python3 -m deploy.local.endpoint_media assemble endpoint-kit --target linux/amd64 --helper dist/AegisBridgeAgent --helper-sha512 TRUSTED_HELPER_SHA512 --package /trusted/path/wazuh-agent_4.14.12-1_amd64.deb --package-sha512 VENDOR_SHA512
 python3 -m deploy.local.endpoint_media verify endpoint-kit --target linux/amd64 --sha512 TRUSTED_CATALOG_SHA512
 ```
 
@@ -298,7 +298,7 @@ sudo ./AegisBridgeAgent setup --package ./PINNED_PACKAGE --sha512 VENDOR_SHA512 
 On Windows, use elevated PowerShell from the verified kit directory:
 
 ```powershell
-.\windows-agent.ps1 -Package .\wazuh-agent-4.14.9-1.msi -Sha512 VENDOR_SHA512 -KeyFile (Read-Host "Private key file path") -ManagerIp MANAGER_LAB_IPV4 -Apply
+.\windows-agent.ps1 -Package .\wazuh-agent-4.14.12-1.msi -Sha512 VENDOR_SHA512 -KeyFile (Read-Host "Private key file path") -ManagerIp MANAGER_LAB_IPV4 -Apply
 ```
 
 Use your real isolated manager address and actual verified native package filename. The native helper stages and verifies the package again, refuses existing identities, requires explicit elevation and validates the private key and local route. No download argument is used. On the managed server, confirm the registered name and ID printed during registration:
@@ -342,7 +342,7 @@ On the new endpoint, the setup command downloads the pinned vendor package and p
 .\deploy\local\windows-agent.ps1 -Download -KeyFile (Read-Host "Private key file path") -ManagerIp 192.168.56.10 -Apply
 ```
 
-The official filename is `wazuh-agent-4.14.9-1.msi`. The script verifies a staged copy's SHA-512 and Windows Authenticode publisher, opens the vendor installer for review, imports the private key locally, preserves the configuration backup, and starts the service. On an already installed but stopped, unenrolled pinned agent, omit `-Download` and any manual package arguments. Restrict the transferred key file ACL to your account, SYSTEM and Administrators. The installed empty client.keys file must also have a private ACL. If a safety check fails, inspect the local installation; do not delete keys or change permissions broadly. No execution-policy bypass is required or recommended.
+The official filename is `wazuh-agent-4.14.12-1.msi`. The script verifies a staged copy's SHA-512 and Windows Authenticode publisher, opens the vendor installer for review, imports the private key locally, preserves the configuration backup, and starts the service. On an already installed but stopped, unenrolled pinned agent, omit `-Download` and any manual package arguments. Restrict the transferred key file ACL to your account, SYSTEM and Administrators. The installed empty client.keys file must also have a private ACL. If a safety check fails, inspect the local installation; do not delete keys or change permissions broadly. No execution-policy bypass is required or recommended.
 
 **macOS — Terminal with Python 3.9+** (Intel or Apple Silicon):
 
@@ -485,3 +485,7 @@ ASVS-aligned assessment. See [offline operations](OFFLINE_OPERATIONS.md)
 for independently pinned release signatures, authenticated cold backup
 envelopes and physical offline acceptance. These are development/operator
 previews; CI does not certify a production installer or use customer data.
+
+### Existing 4.14.9 managed installations
+
+The 4.14.12 pin selects fresh managed installations and endpoint kits. Existing 4.14.9 revision markers remain recognized for lifecycle and same-revision backup/restore; they are not silently migrated or considered patched. Do not install 4.14.12 agents against an older manager. Keep the original stack and media, make a cold backup and validate a separate upgrade candidate before switching. Older offline installation media must be regenerated for fresh installs.

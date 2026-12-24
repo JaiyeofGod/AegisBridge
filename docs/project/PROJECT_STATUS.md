@@ -3,6 +3,14 @@
 **Updated:** December 18, 2026. **Active work:** Phase 1 and Phase 2 integration. Main development preview includes merged PR #2 and PR #3.  
 **Current planning authority:** [ROADMAP.md](ROADMAP.md) and [ADR-022](../decisions/ADR-022-local-only-distribution.md).
 
+## Wazuh 4.14.12 patch alignment (2026-12-24)
+
+- Candidate pins: Wazuh 4.14.12 manager, indexer, dashboard and endpoint packages; vendor Docker revision `08ed8401c0c2d15af5dbf9d165e0dfa0ff604878` and certificate generator 0.0.5. Existing 4.14.9 stacks remain identifiable for status/start/stop and same-revision recovery; no automatic upgrade or deletion. Existing old agents are not upgraded in place.
+- Upstream 4.14.10–4.14.12 include authorization/permission, service recovery, vulnerability inventory and agent fixes. The 4.14.12 Docker template still has the old enrollment cipher string; explicitly exclude static RSA on new installations and cloned native upgrades. Custom cipher policies without that exclusion require review. Remote enrollment remains disabled in the managed Docker stack.
+- Local deployment regression: 208 tests run, 206 passed and two platform/tool-dependent cases skipped. Hosted exact-head PR and push smoke are required.
+- Validation boundary: fresh real-package native installation/upgrade, legacy-to-current Docker migration, signed offline vendor media, endpoint telemetry, and physical device acceptance remain unverified. Do not merge or publish production installers on the strength of synthetic tests alone.
+- Vendor references: https://documentation.wazuh.com/current/release-notes/release-4-14-10.html, https://documentation.wazuh.com/current/release-notes/release-4-14-11.html, https://documentation.wazuh.com/current/release-notes/release-4-14-12.html.
+
 ## Verified baseline
 
 - Local Kali VM: live app UI/API/storage/access passed; Wazuh alerts, recent agent snapshots and vulnerability index passed, after TLS/permissions fixes.

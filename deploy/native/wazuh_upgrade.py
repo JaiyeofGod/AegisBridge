@@ -2,7 +2,7 @@
 
 Never upgrade a running production VM in place. The old disk snapshot is the
 rollback boundary, not a package downgrade. Config conflicts fail closed.
-Only locally approved 4.14.9 vendor media and matching OS packages are used.
+Only locally approved 4.14.12 vendor media and matching OS packages are used.
 """
 from __future__ import annotations
 
@@ -104,6 +104,16 @@ def candidate_upgrade(vendor, vendor_pin, dependencies, dependency_pin, work, ap
             if any(root.rglob("*.dpkg-dist")) or any(root.rglob("*.dpkg-new")):
                 record("configuration-review-required")
                 raise ValueError("Vendor configuration changed; candidate remains stopped")
+        from deploy.local.wazuh import hardened_enrollment_ciphers
+        config = Path("/var/ossec/etc/ossec.conf")
+        original = config.read_text()
+        try:
+            hardened = hardened_enrollment_ciphers(original)
+        except ValueError:
+            record("configuration-review-required")
+            raise
+        if hardened != original:
+            config.write_text(hardened)
         record("packages-installed")
     finally:
         policy.unlink()

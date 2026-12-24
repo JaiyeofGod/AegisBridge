@@ -62,13 +62,13 @@ class NativeRemainingTests(unittest.TestCase):
 
     def test_wazuh_upgrade_refuses_downgrade_mixed_series_and_filebeat_change(self):
         from deploy.native.wazuh_upgrade import plan, CENTRAL
-        before = dict.fromkeys(CENTRAL, "4.14.8-1")
+        before = dict.fromkeys(CENTRAL, "4.14.9-1")
         before["filebeat"] = "7.10.2"
-        after = dict.fromkeys(CENTRAL, "4.14.9-1")
+        after = dict.fromkeys(CENTRAL, "4.14.12-1")
         after["filebeat"] = "7.10.2"
         self.assertEqual(plan(before, after), ["wazuh-indexer", "wazuh-manager", "wazuh-dashboard"])
         for bad in ({**after, "wazuh-indexer": "4.13.9-1"}, {**after, "filebeat": "8.0"},
-                    {**after, "wazuh-dashboard": "4.14.8-1"}):
+                    {**after, "wazuh-dashboard": "4.14.9-1"}):
             with self.assertRaises(ValueError):
                 plan(before, bad)
         with self.assertRaises(ValueError):
