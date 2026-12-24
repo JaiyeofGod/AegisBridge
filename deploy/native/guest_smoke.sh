@@ -4,6 +4,9 @@
 set -euo pipefail
 root=$1
 mount --make-rprivate /
+# Give the disposable chroot its own root mount before nested unshare.
+mount --bind "$root" "$root"
+mount --make-private "$root"
 mount -t proc proc "$root/proc"
 mount --rbind /dev "$root/dev"
 mount --make-rslave "$root/dev"
