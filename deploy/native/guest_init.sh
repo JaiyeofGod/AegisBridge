@@ -10,4 +10,9 @@ mountpoint -q /run || mount -t tmpfs tmpfs /run
 ip link set lo up
 test "$(ls /sys/class/net)" = lo
 cd /opt/aegisbridge
+# The Apple Virtio socket transport is optional on Linux QEMU test boots.
+modprobe vmw_vsock_virtio_transport 2>/dev/null || true
+if [ -e /dev/vsock ]; then
+    /usr/sbin/runuser -u aegis-native -- /usr/local/bin/python3.14 -m deploy.native.vsock_proxy &
+fi
 exec /usr/sbin/runuser -u aegis-native -- /bin/bash deploy/native/guest_launch.sh demo

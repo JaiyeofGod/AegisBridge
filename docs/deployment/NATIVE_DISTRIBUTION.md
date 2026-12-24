@@ -148,8 +148,8 @@ product.
   architecture. CI exercises the amd64 appliance with QEMU (no network),
   and compiles/ad-hoc signs the VZ helper on macOS. Use `deploy.native.vm_stage`
   to verify and stage the three files. The helper takes kernel, initrd and disk
-  paths; it boots a no-NIC Demo guest with serial output. An offline host UI
-  transport, Apple Silicon boot evidence, integrated DMG and production
+  paths; it boots a no-NIC Demo guest with serial output. The fixed-port host loopback UI transport is implemented; physical macOS
+  transport testing, Apple Silicon boot evidence, integrated DMG and production
   signing remain required. Do not run with a disk already open by a VM.
 - Native managed Wazuh: the guarded `deploy.native.wazuh_install` utility
   checks an independently trusted SHA-512 catalog for the exact 4.14.9
@@ -180,6 +180,7 @@ Virtualization helper with an owner-only disk lock. The host installer and media
 are separate release assets, and no existing installation is replaced. Only
 amd64 runtime and VM media are boot-tested by this revision; compiling the
 Apple Silicon host executable does not establish matching ARM64 guest media.
-The Linux/Windows demo endpoint remains loopback-only. The macOS helper has
-serial output only; a host browser transport is still required for product use.
+The Linux/Windows demo endpoint remains loopback-only. The macOS helper now includes a fixed-port, loopback-only Virtio socket bridge;
+open http://127.0.0.1:8787 after guest startup. The actual physical Mac
+transport and browser rendering must still be accepted. No virtual NIC is added.
 The draft workflow collects these host executables with the verified media.

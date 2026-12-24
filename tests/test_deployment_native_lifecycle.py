@@ -131,3 +131,26 @@ class SetupTests(unittest.TestCase):
                 setup.install(Path(temp), "a" * 128, location, False)
                 callback.assert_called_once_with(Path(temp), "a" * 128,
                                                   location.with_name("install.verified-media"), location)
+
+class BridgeTests(unittest.TestCase):
+    def test_bidirectional_relay_and_half_close(self):
+        import socket
+        import threading
+        from deploy.native.vsock_proxy import relay
+        left, bridge_left = socket.socketpair()
+        bridge_right, right = socket.socketpair()
+        thread = threading.Thread(target=relay, args=(bridge_left, bridge_right), daemon=True)
+        thread.start()
+        with left, right:
+            left.settimeout(3)
+            right.settimeout(3)
+            left.sendall(b"request")
+            self.assertEqual(right.recv(7), b"request")
+            right.sendall(b"response")
+            self.assertEqual(left.recv(8), b"response")
+            left.shutdown(socket.SHUT_WR)
+            self.assertEqual(right.recv(1), b"")
+            right.shutdown(socket.SHUT_WR)
+            self.assertEqual(left.recv(1), b"")
+        thread.join(timeout=3)
+        self.assertFalse(thread.is_alive())
