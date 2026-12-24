@@ -28,6 +28,13 @@ def install(media, checksum, staging, destination):
     subprocess.run(["/usr/bin/tar", "--extract", "--numeric-owner",
                     "--file", str(rootfs), "--directory", str(destination)],
                    check=True, timeout=900, env={"PATH": "/usr/bin:/bin"})
+    # Docker export excludes its generated hosts file. Install the fixed
+    # aliases into the trusted imported guest, never into the actual host.
+    hosts = destination / "etc/hosts"
+    if hosts.is_symlink():
+        raise ValueError("Unexpected guest hosts link")
+    with hosts.open("a", encoding="utf-8") as stream:
+        stream.write("\n127.0.0.1 postgres valkey seaweedfs wazuh.indexer\n")
     return destination
 
 

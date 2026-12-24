@@ -48,11 +48,28 @@ def read_media(source, pin, target):
     return data["files"]
 
 
+def prepare(source, script_pin, archive_pin):
+    """Catalog exactly two independently verified vendor files."""
+    from deploy.native.media import digest, regular
+    if source.is_symlink() or not source.is_dir() or {p.name for p in source.iterdir()} != FILES:
+        raise ValueError("Unexpected vendor media")
+    files = {"wazuh-install.sh": script_pin, "wazuh-offline.tar.gz": archive_pin}
+    for name, pin in files.items():
+        regular(source / name)
+        if not DIGEST.fullmatch(pin) or digest(source / name) != pin:
+            raise ValueError("Independent vendor digest mismatch")
+    raw = (json.dumps({"schema": 1, "version": VERSION, "target": host_target(),
+                       "files": files}, sort_keys=True, separators=(",", ":")) + "\n").encode()
+    with (source / "wazuh-media.json").open("xb") as handle:
+        handle.write(raw)
+    return hashlib.sha512(raw).hexdigest()
+
+
 def host_target():
     return {"x86_64": "linux/amd64", "aarch64": "linux/arm64"}[platform.machine()]
 
 
-def install(source, pin, work):
+def require_vm():
     if platform.system() != "Linux" or os.geteuid() != 0:
         raise ValueError("Install requires a dedicated Linux VM administrator")
     if {name for _, name in socket.if_nameindex()} != {"lo"}:
@@ -60,6 +77,10 @@ def install(source, pin, work):
     if not Path("/run/systemd/system").is_dir() or subprocess.run(
         ["/usr/bin/systemd-detect-virt", "--vm", "--quiet"], check=False).returncode:
         raise ValueError("Refusing an unverified dedicated systemd VM")
+
+
+def install(source, pin, work):
+    require_vm()
     for path in ("/var/ossec", "/etc/wazuh-indexer", "/etc/wazuh-dashboard", "/etc/filebeat",
                  "/var/lib/wazuh-indexer"):
         if Path(path).exists():
@@ -89,11 +110,20 @@ def install(source, pin, work):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("media", type=Path)
-    parser.add_argument("--sha512", required=True)
+    parser.add_argument("--sha512")
+    parser.add_argument("--prepare-script-sha512")
+    parser.add_argument("--prepare-archive-sha512")
     parser.add_argument("--install-directory", type=Path)
     parser.add_argument("--approved-dedicated-vm", action="store_true")
     args = parser.parse_args()
     try:
+        if args.prepare_script_sha512 or args.prepare_archive_sha512:
+            if not args.prepare_script_sha512 or not args.prepare_archive_sha512 or args.install_directory or args.sha512:
+                raise ValueError("Both vendor digests required for preparation")
+            print(prepare(args.media, args.prepare_script_sha512, args.prepare_archive_sha512))
+            return
+        if not args.sha512:
+            raise ValueError("Catalog digest required")
         if args.install_directory:
             if not args.approved_dedicated_vm:
                 raise ValueError("Explicit approval required")

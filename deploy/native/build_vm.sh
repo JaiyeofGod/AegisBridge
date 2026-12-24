@@ -14,7 +14,11 @@ kernel=$(find "$out/rootfs/boot" -maxdepth 1 -type f -name 'vmlinuz-*' | sort -V
 test -n "$kernel"
 release=${kernel##*/vmlinuz-}
 test -f "$out/rootfs/boot/initrd.img-$release"
-sudo cp "$kernel" "$out/kernel"
+if [ "$(dpkg --print-architecture)" = arm64 ] && sudo gzip -t "$kernel" 2>/dev/null; then
+    sudo gzip -dc "$kernel" > "$out/kernel"
+else
+    sudo cp "$kernel" "$out/kernel"
+fi
 sudo chown "$(id -u):$(id -g)" "$out/kernel"
 sudo cp "$out/rootfs/boot/initrd.img-$release" "$out/initrd"
 sudo chown "$(id -u):$(id -g)" "$out/initrd"

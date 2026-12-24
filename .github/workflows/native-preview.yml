@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest, macos-15-intel]
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -57,14 +57,25 @@ jobs:
           if-no-files-found: error
           retention-days: 3
   native-linux-demo:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            arch: amd64
+          - os: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    env:
+      ARCH: ${{ matrix.arch }}
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
       - name: Assemble native Linux preview rootfs (build-time Docker only)
         run: |
+          test "$(dpkg --print-architecture)" = "$ARCH"
           docker build -f deploy/native/Runtime.Dockerfile -t aegis-native-preview .
           id=$(docker create aegis-native-preview)
           docker export "$id" > "$RUNNER_TEMP/native-preview.tar"
@@ -76,20 +87,20 @@ jobs:
           sudo unshare --mount --net --pid --ipc --uts --fork bash deploy/native/guest_smoke.sh "$RUNNER_TEMP/native-root"
       - name: Prepare split verified preview rootfs after successful native smoke
         run: |
-          python -m deploy.native.media split "$RUNNER_TEMP/native-preview.tar" "$RUNNER_TEMP/native-media" --target linux/amd64 --revision "${{ github.sha }}" > "$RUNNER_TEMP/native-digest.txt"
-          python -m deploy.native.media stage "$RUNNER_TEMP/native-media" "$RUNNER_TEMP/native-verified" --target linux/amd64 --sha512 "$(cat "$RUNNER_TEMP/native-digest.txt")"
+          python -m deploy.native.media split "$RUNNER_TEMP/native-preview.tar" "$RUNNER_TEMP/native-media" --target linux/"$ARCH" --revision "${{ github.sha }}" > "$RUNNER_TEMP/native-digest.txt"
+          python -m deploy.native.media stage "$RUNNER_TEMP/native-media" "$RUNNER_TEMP/native-verified" --target linux/"$ARCH" --sha512 "$(cat "$RUNNER_TEMP/native-digest.txt")"
           cmp "$RUNNER_TEMP/native-preview.tar" "$RUNNER_TEMP/native-verified/native-preview.tar"
-          python -m deploy.native.media split "$RUNNER_TEMP/native-preview.tar" "$RUNNER_TEMP/native-wsl-media" --target windows/amd64 --revision "${{ github.sha }}" > "$RUNNER_TEMP/native-wsl-digest.txt"
-          python -m deploy.native.media stage "$RUNNER_TEMP/native-wsl-media" "$RUNNER_TEMP/native-wsl-verified" --target windows/amd64 --sha512 "$(cat "$RUNNER_TEMP/native-wsl-digest.txt")"
+          python -m deploy.native.media split "$RUNNER_TEMP/native-preview.tar" "$RUNNER_TEMP/native-wsl-media" --target windows/"$ARCH" --revision "${{ github.sha }}" > "$RUNNER_TEMP/native-wsl-digest.txt"
+          python -m deploy.native.media stage "$RUNNER_TEMP/native-wsl-media" "$RUNNER_TEMP/native-wsl-verified" --target windows/"$ARCH" --sha512 "$(cat "$RUNNER_TEMP/native-wsl-digest.txt")"
           cmp "$RUNNER_TEMP/native-preview.tar" "$RUNNER_TEMP/native-wsl-verified/native-preview.tar"
       - name: Assemble verified release ZIP from Linux media
         run: |
-          python -m deploy.native.release "$RUNNER_TEMP/native-media" "$RUNNER_TEMP/native-linux-amd64.zip" "$RUNNER_TEMP/native-release-verify" --target linux/amd64 --revision "${{ github.sha }}" --sha512 "$(cat "$RUNNER_TEMP/native-digest.txt")" > "$RUNNER_TEMP/native-linux-amd64.zip.sha512"
+          python -m deploy.native.release "$RUNNER_TEMP/native-media" "$RUNNER_TEMP/native-linux-$ARCH.zip" "$RUNNER_TEMP/native-release-verify" --target linux/"$ARCH" --revision "${{ github.sha }}" --sha512 "$(cat "$RUNNER_TEMP/native-digest.txt")" > "$RUNNER_TEMP/native-linux-$ARCH.zip.sha512"
       - name: Upload development-only verified runtime media
         if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: native-linux-amd64-preview-${{ github.sha }}
+          name: native-linux-${{ matrix.arch }}-preview-${{ github.sha }}
           path: |
             ${{ runner.temp }}/native-media/
             ${{ runner.temp }}/native-digest.txt
@@ -100,7 +111,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: native-windows-amd64-preview-${{ github.sha }}
+          name: native-windows-${{ matrix.arch }}-preview-${{ github.sha }}
           path: |
             ${{ runner.temp }}/native-wsl-media/
             ${{ runner.temp }}/native-wsl-digest.txt
@@ -109,7 +120,17 @@ jobs:
 
   native-vm-media:
     # The Linux kernel/disk build is independent of a physical Mac.
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            arch: amd64
+          - os: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    env:
+      ARCH: ${{ matrix.arch }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -117,20 +138,27 @@ jobs:
           persist-credentials: false
       - name: Build matching kernel, initramfs and bootable ext4 appliance
         run: |
+          test "$(dpkg --print-architecture)" = "$ARCH"
           bash deploy/native/build_vm.sh "$RUNNER_TEMP/vm"
           sudo e2fsck -fn "$RUNNER_TEMP/vm/disk.raw"
       - name: Boot isolated appliance with its matching kernel and disk
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86
+          case "$ARCH" in
+            amd64) sudo apt-get install -y --no-install-recommends qemu-system-x86
+                   qemu=qemu-system-x86_64; machine=(); console=ttyS0 ;;
+            arm64) sudo apt-get install -y --no-install-recommends qemu-system-arm
+                   qemu=qemu-system-aarch64; machine=(-machine virt -cpu cortex-a72); console=ttyAMA0 ;;
+            *) exit 1 ;;
+          esac
           set +e
-          timeout 300 qemu-system-x86_64 -m 4096 -smp 2 -nographic -nic none -no-reboot -snapshot \
+          timeout 540 "$qemu" "${machine[@]}" -m 4096 -smp 2 -nographic -nic none -no-reboot -snapshot \
             -kernel "$RUNNER_TEMP/vm/kernel" -initrd "$RUNNER_TEMP/vm/initrd" \
             -drive "file=$RUNNER_TEMP/vm/disk.raw,format=raw,if=virtio" \
-            -append "root=/dev/vda rw console=ttyS0 init=/opt/aegisbridge/deploy/native/guest_init.sh" \
+            -append "root=/dev/vda rw console=$console init=/opt/aegisbridge/deploy/native/guest_init.sh" \
             > "$RUNNER_TEMP/vm-boot.log" 2>&1 &
           pid=$!
-          for i in $(seq 1 150); do
+          for i in $(seq 1 270); do
             if grep -q 'Native demo preview ready' "$RUNNER_TEMP/vm-boot.log"; then
               kill "$pid" 2>/dev/null
               wait "$pid" 2>/dev/null
@@ -146,12 +174,16 @@ jobs:
           exit 1
       - name: Split boot-tested disk media
         run: |
-          python -m deploy.native.media split "$RUNNER_TEMP/vm/boot-media.tar" "$RUNNER_TEMP/vm-media" --target macos/amd64 --revision "${{ github.sha }}" > "$RUNNER_TEMP/vm-digest.txt"
+          python -m deploy.native.media split "$RUNNER_TEMP/vm/boot-media.tar" "$RUNNER_TEMP/vm-media" --target macos/"$ARCH" --revision "${{ github.sha }}" > "$RUNNER_TEMP/vm-digest.txt"
+      - name: Reassemble and verify boot-tested split media
+        run: |
+          python -m deploy.native.media stage "$RUNNER_TEMP/vm-media" "$RUNNER_TEMP/vm-verified" --target macos/"$ARCH" --sha512 "$(cat "$RUNNER_TEMP/vm-digest.txt")"
+          cmp "$RUNNER_TEMP/vm/boot-media.tar" "$RUNNER_TEMP/vm-verified/boot-media.tar"
       - name: Upload development VM media
         if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: native-macos-amd64-preview-${{ github.sha }}
+          name: native-macos-${{ matrix.arch }}-preview-${{ github.sha }}
           path: |
             ${{ runner.temp }}/vm-media/
             ${{ runner.temp }}/vm-digest.txt

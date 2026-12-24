@@ -184,3 +184,60 @@ The Linux/Windows demo endpoint remains loopback-only. The macOS helper now incl
 open http://127.0.0.1:8787 after guest startup. The actual physical Mac
 transport and browser rendering must still be accepted. No virtual NIC is added.
 The draft workflow collects these host executables with the verified media.
+
+### Architecture-matched media and offline recovery increment
+
+- ARM64 Ubuntu hosted runners build their own Linux rootfs and ARM64 kernel,
+  initramfs and ext4 guest, run native Demo/Live regression in a disconnected
+  namespace, and attempt QEMU ARM64 boot before media collection. AMD64
+  coverage remains. The draft workflow expects six runtime targets and five
+  host setup packages (Windows host setup is x64; ARM64 WSL guest media is
+  separate). These are development artifacts, not signed OS packages.
+- Native Linux setup supports `launch --mode live --approved-dedicated-vm`
+  in a loopback-only Linux VM. Place owner-only, UID 10001 credential JSON
+  inside the guest at `/home/aegis-native/account.json` or
+  `/home/aegis-native/wazuh-reader.json` and use `--initial-account` or
+  `--wazuh-reader` respectively. Omit the initial input on later launches.
+  The guest administrator must install the trusted Wazuh CA at
+  `/run/aegis-ca/wazuh.pem` and the indexer certificate must validate for
+  `wazuh.indexer`. Linux Live still requires isolation; Windows/macOS Live
+  host launch and real authorized LAN integration are not implemented here.
+- Prepare independently verified vendor assistant/archive media with
+  `python -m deploy.native.wazuh_install DIR --prepare-script-sha512 PIN --prepare-archive-sha512 PIN`.
+  The result is a catalog digest, to transfer separately. For matching Debian/
+  Ubuntu guest OS dependencies, collect signed vendor-distribution .deb files
+  on a clean connected build VM, then use
+  `python -m deploy.native.wazuh_dependencies prepare DIR`.
+  The install command requires the exact OS/architecture catalog digest,
+  fresh staging directory and dedicated-VM approval; apt is run with
+  `--no-download --no-remove` and fails if closure is incomplete. This utility
+  does not itself acquire or certify the complete vendor dependency closure.
+- In the disconnected Wazuh VM, `python -m deploy.native.wazuh_reader`
+  provisions a new unique role limited to the three telemetry index families.
+  TLS is pinned and the new reader must be denied administrator API access.
+  It requires a private administrator identity and actual readable telemetry
+  indexes; the administrator credentials never enter AegisBridge.
+- `python -m deploy.native.wazuh_recovery backup DIR --approved-dedicated-vm`
+  stops the four Wazuh services, captures their data/configuration, validates
+  archive paths, records package versions and returns a SHA-512 catalog pin.
+  The backup can contain secrets; keep it on owner-controlled encrypted media.
+  `restore DIR --sha512 PIN --candidate NEW_DIR --approved-dedicated-vm`
+  verifies matching package versions, stages the archive on the same filesystem,
+  retains original component directories, restarts services, and attempts
+  rollback on a reported failure. A power loss during component swaps is not
+  atomic; retain the restore journal and originals and use a VM snapshot before
+  real recovery. Cross-version Wazuh upgrades, complete secret dependency
+  closure and successful real-package restores remain unverified.
+- Windows standalone setup now exposes `windows-prerequisites --msi PATH
+  --sha512 PIN` for verified Microsoft Authenticode MSI inspection. Explicit
+  `--approved-install` enables the two Windows features with DISM LimitAccess
+  and installs the local MSI without reboot. A matching offline component
+  source can be supplied with `--source`. Windows feature payload availability
+  and MSI architecture/version require real-device acceptance; no MSI is
+  downloaded or distributed by this change.
+- The draft release workflow binds every expected asset and checksum to the
+  exact successful main revision in `native-release.json`. The catalog can
+  additionally be checked against an independently trusted Ed25519 public
+  key and signature using `deploy.native.release_manifest verify`. This
+  is preview byte integrity, not publisher signing/notarization or permission
+  to publish. Draft publication remains disabled automatically.

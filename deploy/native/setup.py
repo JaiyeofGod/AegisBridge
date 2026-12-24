@@ -14,17 +14,18 @@ import stat
 import subprocess
 import sys
 
-from deploy.native import linux_install, media, vm_stage, wsl
+from deploy.native import linux_install, media, vm_stage, wsl, wsl_prerequisites
 
 LINUX_RUN = r"""
 set -eu
 root=$1
+shift
 mount --make-rprivate /
 mount -t proc proc "$root/proc"
 mount --rbind /dev "$root/dev"
 mount --make-rslave "$root/dev"
 mount -t tmpfs -o mode=1777 tmpfs "$root/dev/shm"
-exec chroot --userspec=10001:10001 "$root" /bin/bash /opt/aegisbridge/deploy/native/guest_launch.sh demo
+exec chroot --userspec=10001:10001 "$root" /bin/bash /opt/aegisbridge/deploy/native/guest_launch.sh "$@"
 """
 
 
@@ -52,8 +53,12 @@ def install(source, pin, destination, approved):
     return vm_stage.unpack(archive, location)
 
 
-def launch(location, approved, helper):
+def launch(location, approved, helper, mode="demo", account=False, reader=False):
     selected = target(platform.system(), platform.machine())
+    if mode not in {"demo", "live"} or (mode == "demo" and (account or reader)):
+        raise ValueError("Unsupported native launch mode")
+    if mode == "live" and not selected.startswith("linux/"):
+        raise ValueError("Native Live launch currently requires a dedicated Linux VM")
     if selected.startswith("windows/"):
         return wsl.launch_demo(Path(os.environ["SystemRoot"]) / "System32/wsl.exe")
     if location is None or location.resolve() != location or not location.is_dir():
@@ -63,8 +68,15 @@ def launch(location, approved, helper):
                 or {name for _, name in socket.if_nameindex()} != {"lo"}
                 or subprocess.run(["/usr/bin/systemd-detect-virt", "--vm", "--quiet"]).returncode):
             raise ValueError("Launch only in explicitly approved isolated Linux VM")
+        # These files are created inside the installed guest by its owner;
+        # never pass host credential paths or secret values on the command line.
+        args = [mode]
+        if account:
+            args += ["--account-file", "/home/aegis-native/account.json"]
+        if reader:
+            args += ["--wazuh-reader", "/home/aegis-native/wazuh-reader.json"]
         subprocess.run(["/usr/bin/unshare", "--mount", "--pid", "--ipc", "--uts", "--fork",
-                        "/bin/bash", "-c", LINUX_RUN, "native-launch", str(location)],
+                        "/bin/bash", "-c", LINUX_RUN, "native-launch", str(location), *args],
                        check=True)
         return
     # The signed/ad-hoc signed helper is distributed next to the host executable.
@@ -99,18 +111,33 @@ def main():
     setup.add_argument("--sha512", required=True)
     setup.add_argument("--location", type=Path, required=True)
     setup.add_argument("--approved-dedicated-vm", action="store_true")
+    prerequisites = sub.add_parser("windows-prerequisites")
+    prerequisites.add_argument("--msi", type=Path, required=True)
+    prerequisites.add_argument("--sha512", required=True)
+    prerequisites.add_argument("--source", type=Path)
+    prerequisites.add_argument("--approved-install", action="store_true")
     start = sub.add_parser("launch")
     start.add_argument("--location", type=Path)
     start.add_argument("--approved-dedicated-vm", action="store_true")
+    start.add_argument("--mode", choices=("demo", "live"), default="demo")
+    start.add_argument("--initial-account", action="store_true")
+    start.add_argument("--wazuh-reader", action="store_true")
     args = parser.parse_args()
     try:
         if args.action == "platform":
             print(target(platform.system(), platform.machine()))
         elif args.action == "install":
             print(install(args.media, args.sha512, args.location, args.approved_dedicated_vm))
+        elif args.action == "windows-prerequisites":
+            if args.approved_install:
+                wsl_prerequisites.install(args.msi, args.sha512, args.source)
+            else:
+                wsl_prerequisites.verify(args.msi, args.sha512)
+                print("Verified Microsoft-signed WSL MSI")
         else:
             directory = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).parent
-            launch(args.location, args.approved_dedicated_vm, directory / "native-macos-vm")
+            launch(args.location, args.approved_dedicated_vm, directory / "native-macos-vm",
+                   args.mode, args.initial_account, args.wazuh_reader)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         parser.exit(1, "Native preview setup failed; existing state was not removed.\n")
 
