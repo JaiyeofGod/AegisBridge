@@ -65,6 +65,15 @@ def import_preview(media: Path, catalog_sha512: str, staging: Path, location: Pa
     return NAME
 
 
+def launch_demo(wsl: Path):
+    if os.name != "nt" or not wsl.is_file():
+        raise ValueError("Windows WSL required")
+    # A fixed distribution, account, script and mode. No arbitrary shell or root.
+    subprocess.run([str(wsl), "--distribution", NAME, "--user", "aegis-native",
+                    "--exec", "/bin/bash", "/opt/aegisbridge/deploy/native/guest_launch.sh", "demo"],
+                   check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--media", type=Path, required=True)

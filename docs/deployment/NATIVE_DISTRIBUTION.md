@@ -120,3 +120,50 @@ graphical installers; cross-architecture and full offline OS prerequisites;
 production signing, SBOM and release publication; physical acceptance.
 The existing Docker Demo/Live path stays unchanged. Do not distribute or
 merge this Live preview as a production-ready release.
+
+## Third increment: offline lifecycle and platform media
+
+These are still development-only components. The original installed Docker
+path is unchanged. Do not treat the isolated native guest as an accepted Live
+product.
+
+- Linux cold-state backup: while the native supervisor is stopped, run
+  `python3 -m deploy.native.lifecycle backup /absolute/state /absolute/backup --mode demo`.
+  Record the SHA-512 independently; the backup includes local secrets, so keep it
+  on encrypted owner-controlled media, never GitHub. Restore with the same mode
+  and independent digest into a new directory. `stage-upgrade` additionally
+  checks the PostgreSQL major; it stages a candidate only, not automatic
+  cutover, cross-major migration or a rollback of an already-migrated database.
+  No original workspace is deleted. Generated nginx/Valkey configurations are
+  rebuilt for the candidate. Managed Wazuh data is separate.
+- Linux rootfs import: `deploy.native.linux_install` accepts a verified host
+  target only in a dedicated offline Linux VM, as administrator. It imports
+  into a fresh directory, not the system root. Existing installation state
+  must never be overwritten.
+- Windows: after the existing verified WSL import, `python -m deploy.native.wsl_launch`
+  launches the unprivileged Demo runtime. WSL and the Windows virtualization
+  prerequisites must already be installed; Live LAN forwarding is not enabled.
+- macOS: build an architecture-matched Linux kernel, initramfs and ext4 disk
+  with `deploy/native/build_vm.sh` on a trusted Linux build machine of matching
+  architecture. CI exercises the amd64 appliance with QEMU (no network),
+  and compiles/ad-hoc signs the VZ helper on macOS. Use `deploy.native.vm_stage`
+  to verify and stage the three files. The helper takes kernel, initrd and disk
+  paths; it boots a no-NIC Demo guest with serial output. An offline host UI
+  transport, Apple Silicon boot evidence, integrated DMG and production
+  signing remain required. Do not run with a disk already open by a VM.
+- Native managed Wazuh: the guarded `deploy.native.wazuh_install` utility
+  checks an independently trusted SHA-512 catalog for the exact 4.14.9
+  vendor assistant and offline archive (no target-generated private keys).
+  The JSON catalog fields are schema=1, version, target, and files (map of
+  the two filenames to SHA-512). The optional privileged installation is only
+  permitted in a fresh systemd Linux VM with loopback-only networking. It uses
+  the vendor offline all-in-one assistant, logs its secret output privately,
+  and checks the four service states. Verify the vendor media and OS dependencies
+  independently, and establish TLS/read-only indexer identity before connection.
+  Actual 4.14.9 package installation and historical agent enrollment, LAN
+  integration and Wazuh backup are not proven by synthetic tests.
+- Release: `native-draft-release.yml` can create an unsigned draft prerelease
+  from a successful exact-main native run. It verifies each split artifact's
+  digest and revision. It never publishes automatically. Release signing,
+  dependency license/SBOM review, native platform installers and physical
+  acceptance are required before production distribution.

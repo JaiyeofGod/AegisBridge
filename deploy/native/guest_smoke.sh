@@ -44,8 +44,8 @@ run_once() {
   '
   chroot --userspec=10001:10001 "$root" /bin/sh -c '
       cd /opt/aegisbridge
-      /usr/local/bin/python3.14 -m deploy.native.smoke_login
-  '
+      /usr/local/bin/python3.14 -c "from deploy.native.smoke_login import verify_login; from pathlib import Path; import sys; verify_login(Path(sys.argv[1]))" "$1"
+  ' sh "${args[1]}"
   # Exactly the tested local UI is exposed; no wildcard network listener.
   ss -H -lnt | awk '{print $4}' | grep -Eq '^127\.0\.0\.1:8787$'
   if ss -H -lnt | awk '{print $4}' | grep -Eq '^([*]|0\.0\.0\.0|\[::\]):'; then
@@ -61,6 +61,16 @@ run_once
 # A second launch exercises restart using the same persistent Demo database.
 echo "Restarting the existing native Demo workspace"
 run_once
+
+# Preserve the original, restore into a separate candidate, then boot it.
+chroot --userspec=10001:10001 "$root" /bin/sh -eu -c '
+  cd /opt/aegisbridge
+  digest=$(/usr/local/bin/python3.14 -m deploy.native.lifecycle backup /home/aegis-native/state /home/aegis-native/cold-backup --mode demo)
+  /usr/local/bin/python3.14 -m deploy.native.lifecycle stage-upgrade /home/aegis-native/cold-backup /home/aegis-native/restored-state --mode demo --sha512 "$digest" --postgres-major 18
+'
+args[1]=/home/aegis-native/restored-state
+run_once
+echo "PASS cold native backup, restore and candidate startup"
 
 echo "Preparing isolated Live preview with a synthetic HTTPS indexer"
 printf '\n127.0.0.1 postgres valkey seaweedfs wazuh.indexer\n' >> "$root/etc/hosts"

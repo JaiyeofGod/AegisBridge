@@ -47,3 +47,13 @@ RUN ldconfig && useradd --uid 10001 --create-home --shell /bin/bash aegis-native
     && /usr/sbin/nginx -v
 ENTRYPOINT []
 CMD ["/bin/false"]
+
+# Optional bootable appliance. All kernel and dependency packages are acquired
+# on the trusted build machine; installation targets need no package downloads.
+FROM runtime AS vm
+RUN chmod 0755 /opt/aegisbridge/deploy/native/guest_init.sh /opt/aegisbridge/deploy/native/guest_launch.sh \
+    && apt-get update && apt-get install -y --no-install-recommends \
+    linux-image-$(dpkg --print-architecture) initramfs-tools iproute2 util-linux \
+    && rm -rf /var/lib/apt/lists/*
+
+FROM runtime AS preview

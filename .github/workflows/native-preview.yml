@@ -22,12 +22,15 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.14'
-      - run: python -m unittest discover -s tests -p 'test_deployment_native_phase13.py' -v
+      - run: python -m unittest discover -s tests -p 'test_deployment_native*.py' -v
       - name: Compile and run macOS virtualization capability probe
         if: runner.os == 'macOS'
         run: |
           swiftc deploy/native/macos_probe.swift -o "$RUNNER_TEMP/native-macos-probe"
           "$RUNNER_TEMP/native-macos-probe"
+          swiftc -target "$(uname -m)-apple-macosx13.0" deploy/native/macos_vm.swift -o "$RUNNER_TEMP/native-macos-vm"
+          codesign --force --sign - --entitlements deploy/native/macos_vm.entitlements "$RUNNER_TEMP/native-macos-vm"
+          codesign --verify --strict "$RUNNER_TEMP/native-macos-vm"
   native-linux-demo:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -54,6 +57,9 @@ jobs:
           python -m deploy.native.media split "$RUNNER_TEMP/native-preview.tar" "$RUNNER_TEMP/native-wsl-media" --target windows/amd64 --revision "${{ github.sha }}" > "$RUNNER_TEMP/native-wsl-digest.txt"
           python -m deploy.native.media stage "$RUNNER_TEMP/native-wsl-media" "$RUNNER_TEMP/native-wsl-verified" --target windows/amd64 --sha512 "$(cat "$RUNNER_TEMP/native-wsl-digest.txt")"
           cmp "$RUNNER_TEMP/native-preview.tar" "$RUNNER_TEMP/native-wsl-verified/native-preview.tar"
+      - name: Assemble verified release ZIP from Linux media
+        run: |
+          python -m deploy.native.release "$RUNNER_TEMP/native-media" "$RUNNER_TEMP/native-linux-amd64.zip" "$RUNNER_TEMP/native-release-verify" --target linux/amd64 --revision "${{ github.sha }}" --sha512 "$(cat "$RUNNER_TEMP/native-digest.txt")" > "$RUNNER_TEMP/native-linux-amd64.zip.sha512"
       - name: Upload development-only verified runtime media
         if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -73,5 +79,56 @@ jobs:
           path: |
             ${{ runner.temp }}/native-wsl-media/
             ${{ runner.temp }}/native-wsl-digest.txt
+          if-no-files-found: error
+          retention-days: 3
+
+  native-vm-media:
+    # The Linux kernel/disk build is independent of a physical Mac.
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build matching kernel, initramfs and bootable ext4 appliance
+        run: |
+          bash deploy/native/build_vm.sh "$RUNNER_TEMP/vm"
+          sudo e2fsck -fn "$RUNNER_TEMP/vm/disk.raw"
+      - name: Boot isolated appliance with its matching kernel and disk
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86
+          set +e
+          timeout 300 qemu-system-x86_64 -m 4096 -smp 2 -nographic -nic none -no-reboot -snapshot \
+            -kernel "$RUNNER_TEMP/vm/kernel" -initrd "$RUNNER_TEMP/vm/initrd" \
+            -drive "file=$RUNNER_TEMP/vm/disk.raw,format=raw,if=virtio" \
+            -append "root=/dev/vda rw console=ttyS0 init=/opt/aegisbridge/deploy/native/guest_init.sh" \
+            > "$RUNNER_TEMP/vm-boot.log" 2>&1 &
+          pid=$!
+          for i in $(seq 1 150); do
+            if grep -q 'Native demo preview ready' "$RUNNER_TEMP/vm-boot.log"; then
+              kill "$pid" 2>/dev/null
+              wait "$pid" 2>/dev/null
+              echo "PASS offline VM boot and native Demo readiness"
+              exit 0
+            fi
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 2
+          done
+          tail -120 "$RUNNER_TEMP/vm-boot.log"
+          kill "$pid" 2>/dev/null
+          wait "$pid" 2>/dev/null
+          exit 1
+      - name: Split boot-tested disk media
+        run: |
+          python -m deploy.native.media split "$RUNNER_TEMP/vm/boot-media.tar" "$RUNNER_TEMP/vm-media" --target macos/amd64 --revision "${{ github.sha }}" > "$RUNNER_TEMP/vm-digest.txt"
+      - name: Upload development VM media
+        if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-macos-amd64-preview-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/vm-media/
+            ${{ runner.temp }}/vm-digest.txt
           if-no-files-found: error
           retention-days: 3
