@@ -1,6 +1,6 @@
-"""Experimental Docker-free Linux Demo runner for an operator-prepared test VM.
+"""Experimental Docker-free Linux Demo and isolated Live runner for an operator-prepared test VM.
 
-No installer, download, root execution, Live mode, or Wazuh enrollment. Requires
+No installer, download, root execution, or Wazuh enrollment. Requires
 the pinned native tools and a built Demo frontend supplied by the operator.
 """
 from __future__ import annotations
@@ -32,10 +32,10 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def available_ports():
+def available_ports(mode="demo"):
     sockets = []
     try:
-        for port in PORTS:
+        for port in ((8788,) + PORTS[1:] if mode == "live" else PORTS):
             s = socket.socket()
             sockets.append(s)
             # A completed TCP connection may remain in TIME_WAIT after a clean stop.
@@ -64,13 +64,14 @@ def write_new(path: Path, content: str):
         f.write(content)
 
 
-def workspace(state: Path):
+def workspace(state: Path, mode="demo"):
     private_directory(state)
-    marker = state / "native-demo.json"
+    marker = state / ("native-" + mode + ".json")
+    keys = ("db", "broker", "session", "storage") + (("admin",) if mode == "demo" else ())
     if not marker.exists():
         if any(state.iterdir()):
             raise ValueError("Refusing to reuse a non-native workspace")
-        values = {key: secrets.token_hex(32) for key in ("db", "broker", "session", "storage", "admin")}
+        values = {key: secrets.token_hex(32) for key in keys}
         values["schema"] = 1
         write_new(marker, json.dumps(values) + "\n")
     info = marker.lstat()
@@ -78,15 +79,15 @@ def workspace(state: Path):
             or info.st_mode & 0o077 or info.st_nlink != 1):
         raise ValueError("Invalid native Demo workspace marker")
     values = json.loads(marker.read_text())
-    if (set(values) != {"schema", "db", "broker", "session", "storage", "admin"}
+    if (set(values) != {"schema", *keys}
             or values["schema"] != 1 or any(not isinstance(values[k], str)
             or len(values[k]) != 64 or any(c not in "0123456789abcdef" for c in values[k])
-            for k in ("db", "broker", "session", "storage", "admin"))):
+            for k in keys)):
         raise ValueError("Invalid native Demo credentials")
     return values
 
 
-def environment(state: Path, values: dict):
+def environment(state: Path, values: dict, mode="demo"):
     base = {"PATH": BASE_PATH, "HOME": str(state), "LANG": "C.UTF-8",
             "PYTHONNOUSERSITE": "1", "PYTHONDONTWRITEBYTECODE": "1"}
     app = dict(base, PYTHONPATH=str(ROOT / "apps/api"), APP_ENV="local",
@@ -101,16 +102,24 @@ def environment(state: Path, values: dict):
                AWS_EC2_METADATA_DISABLED="true", THREAT_INTEL_SYNC_ENABLED="false",
                VULNERABILITY_SYNC_ENABLED="false", WAZUH_ENABLED="false",
                LOCAL_MONITORING="false", LOCAL_FINDINGS="false")
+    if mode == "live":
+        app.update(AEGIS_LOCAL_LIVE="1", SESSION_COOKIE_NAME="aegis_live_session",
+                   CORS_ORIGINS="http://127.0.0.1:8788", S3_BUCKET="aegis-native-live",
+                   AWS_ACCESS_KEY_ID="aegisnativelive", OBJECT_STORAGE_PROVIDER="seaweedfs",
+                   S3_ENDPOINT_URL="http://seaweedfs:8333")
+        app["DATABASE_URL"] = app["DATABASE_URL"].replace("@127.0.0.1", "@postgres")
+        for key in ("REDIS_URL", "CELERY_BROKER_URL"):
+            app[key] = app[key].replace("@127.0.0.1", "@valkey")
     return base, app
 
 
-def nginx_config(state: Path, dist: Path, mime: Path) -> str:
+def nginx_config(state: Path, dist: Path, mime: Path, mode="demo") -> str:
     # Reject characters that would change nginx's configuration syntax.
     for path in (state, dist, mime):
         if any(c in str(path) for c in ('"', '\\', '\n', '\r', '$', ';', '{', '}')):
             raise ValueError("Unsupported path in native nginx configuration")
     original = (ROOT / "deploy/local/default.conf").read_text()
-    config = original.replace("listen 80;", "listen 127.0.0.1:8787;").replace(
+    config = original.replace("listen 80;", "listen 127.0.0.1:" + ("8788" if mode == "live" else "8787") + ";").replace(
         "root /usr/share/nginx/html;", f'root "{dist}";').replace(
         "        resolver 127.0.0.11 valid=10s;\n        set $backend api:8000;\n"
         "        proxy_pass http://$backend;", "        proxy_pass http://127.0.0.1:18000;")
@@ -134,7 +143,7 @@ def executable(path: Path) -> str:
 
 def check_http(url: str) -> bool:
     try:
-        with build_opener(ProxyHandler({}), NoRedirect()).open(url, timeout=2) as r:
+        with build_opener(ProxyHandler({}), NoRedirect()).open(url, timeout=10) as r:
             return r.status == 200
     except OSError:
         return False
@@ -148,6 +157,12 @@ def command(argv, env, cwd, timeout=180):
 def run(args):
     if sys.platform != "linux" or os.geteuid() == 0 or not args.isolated_test_guest:
         raise ValueError("Use an unprivileged account in a prepared, WAN-disconnected Linux test guest")
+    mode = getattr(args, "mode", "demo")
+    if mode != "demo" and getattr(args, "show_demo_credentials", False):
+        raise ValueError("Demo credential display is Demo-only")
+    if mode == "live":
+        from deploy.native.live import require_isolation, initialize_account, wazuh_environment
+        require_isolation(bool(args.wazuh_reader))
     # Preview must never read an installed workspace or .env configuration.
     if (ROOT / ".env").exists():
         raise ValueError("Refusing a source checkout with .env")
@@ -163,15 +178,17 @@ def run(args):
     nginx = executable(args.nginx)
     if not args.dist.is_absolute() or not (args.dist / "index.html").is_file() or not args.mime.is_file():
         raise ValueError("Missing prebuilt Demo frontend or nginx MIME configuration")
-    values = workspace(state)
+    values = workspace(state, mode)
     lock = os.open(state / "native.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     with os.fdopen(lock, "w") as locked:
         fcntl.flock(locked, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        available_ports()
+        available_ports(mode)
         print("Native Demo port preflight passed.", flush=True)
         for folder in ("logs", "objects", "broker"):
             private_directory(state / folder)
-        base, app = environment(state, values)
+        base, app = environment(state, values, mode)
+        if mode == "live" and args.wazuh_reader:
+            app.update(wazuh_environment(args.wazuh_reader))
         pg_env = dict(base, PGPASSWORD=values["db"])
         pgdata = state / "postgres"
         if not pgdata.exists():
@@ -190,7 +207,7 @@ def run(args):
         configs = {broker_conf: "bind 127.0.0.1\nport 16379\nprotected-mode yes\n"
                    "requirepass " + values["broker"] + "\n"
                    "dir " + json.dumps(str(state / "broker")) + "\n",
-                   proxy_conf: nginx_config(state, args.dist, args.mime)}
+                   proxy_conf: nginx_config(state, args.dist, args.mime, mode)}
         for path, content in configs.items():
             if path.exists():
                 if path.is_symlink() or path.read_text() != content:
@@ -220,21 +237,37 @@ def run(args):
                 supervisor.start("seaweedfs", [weed, "mini", "-ip=127.0.0.1",
                     "-ip.bind=127.0.0.1", "-dir=" + str(state / "objects"), "-s3.port=8333"],
                     storage_env, state)
-                supervisor.wait_ready(lambda: check_http("http://127.0.0.1:9333/cluster/status"))
+                supervisor.wait_ready(lambda: check_http("http://127.0.0.1:9333/cluster/status"), label="storage")
                 command([python, "-m", "alembic", "upgrade", "head"], app, ROOT)
-                command([python, "-m", "app.db.seed"], dict(app, AEGIS_DEV_ADMIN_PASSWORD=values["admin"]), ROOT)
+                if mode == "demo":
+                    command([python, "-m", "app.db.seed"], dict(app, AEGIS_DEV_ADMIN_PASSWORD=values["admin"]), ROOT)
+                else:
+                    initialize_account(python, app, ROOT, state, args.account_file, getattr(args, "interactive_account", False))
                 supervisor.start("api", [python, "-m", "uvicorn", "app.main:app", "--host",
                      "127.0.0.1", "--port", "18000"], app, ROOT)
-                supervisor.wait_ready(lambda: check_http("http://127.0.0.1:18000/api/v1/health/ready"))
+                supervisor.wait_ready(lambda: check_http("http://127.0.0.1:18000/api/v1/health/ready"), timeout=240, label="API")
                 supervisor.start("worker", [python, "-m", "celery", "-A",
                     "app.workers.celery_app:celery_app", "worker", "--pool=solo", "-Q",
                     "intelligence,integrations"], app, ROOT)
+                if mode == "live":
+                    supervisor.start("scheduler", [python, "-m", "celery", "-A",
+                        "app.workers.celery_app:celery_app", "beat", "--schedule",
+                        str(state / "beat")], app, state)
                 supervisor.start("web", [nginx, "-p", str(state), "-c", str(proxy_conf),
                                           "-g", "daemon off;"], base, state)
-                supervisor.wait_ready(lambda: check_http("http://127.0.0.1:8787/api/v1/health/live"))
-                verify("demo")
-                print("Native Demo preview ready: http://127.0.0.1:8787", flush=True)
-                print("Demo password is stored in the private native-demo.json state file.", flush=True)
+                port = 8788 if mode == "live" else 8787
+                supervisor.wait_ready(lambda: check_http(f"http://127.0.0.1:{port}/api/v1/health/live"), label="web")
+                verify(mode)
+                print(f"Native {mode} preview ready: http://127.0.0.1:{port}", flush=True)
+                if mode == "demo":
+                    print("Demo password is stored in the private native-demo.json state file.", flush=True)
+                    if getattr(args, "show_demo_credentials", False):
+                        from deploy.native.demo_credentials import deliver
+                        try:
+                            deliver(values["admin"])
+                            print("Demo credentials displayed in the local host terminal.", flush=True)
+                        except (OSError, ValueError):
+                            print("Private Demo credential display failed; no credentials logged.", flush=True)
                 supervisor.monitor()
             finally:
                 for sig, handler in previous.items():
@@ -247,17 +280,27 @@ def main():
         parser.add_argument("--" + arg, type=Path, required=True)
     parser.add_argument("--isolated-test-guest", action="store_true",
                         help="Confirm operator-prepared, WAN-disconnected disposable Linux guest")
+    parser.add_argument("--mode", choices=("demo", "live"), default="demo")
+    account = parser.add_mutually_exclusive_group()
+    account.add_argument("--account-file", type=Path)
+    account.add_argument("--interactive-account", action="store_true")
+    parser.add_argument("--wazuh-reader", type=Path)
+    parser.add_argument("--show-demo-credentials", action="store_true")
     args = parser.parse_args()
+    if args.mode != "demo" and args.show_demo_credentials:
+        parser.error("Demo credential display is Demo-only")
+    if args.mode == "demo" and (args.account_file or args.interactive_account or args.wazuh_reader):
+        parser.error("Account and Wazuh options are Live-only")
     try:
         run(args)
     except ServiceFailure as error:
-        parser.exit(1, f"Native Demo service failure: {error}. No data removed.\n")
+        parser.exit(1, f"Native preview service failure: {error}. No data removed.\n")
     except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as error:
         # Never echo subprocess commands or environment variables that may contain secrets.
         reason = f" ({type(error).__name__})"
         if isinstance(error, OSError) and error.errno is not None:
             reason += f" errno={error.errno}"
-        parser.exit(1, "Native Demo failed" + reason + "; inspect private logs and state. No data removed.\n")
+        parser.exit(1, "Native preview failed" + reason + "; inspect private logs and state. No data removed.\n")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,78 @@
+name: Native development draft release
+on:
+  workflow_dispatch:
+    inputs:
+      verified_run:
+        description: Successful native-preview workflow run ID on main
+        required: true
+        type: string
+      revision:
+        description: Exact verified main commit SHA
+        required: true
+        type: string
+permissions:
+  contents: write
+  actions: read
+jobs:
+  draft:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: ${{ inputs.verified_run }}
+      REVISION: ${{ inputs.revision }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify trusted main run and exact revision
+        run: |
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]]
+          test "$REVISION" = "$GITHUB_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > "$RUNNER_TEMP/run.json"
+          jq -e --arg sha "$REVISION" --arg repo "$GITHUB_REPOSITORY" '
+            .head_sha == $sha and .head_branch == "main" and .conclusion == "success"
+            and .path == ".github/workflows/native-preview.yml" and .head_repository.full_name == $repo
+          ' "$RUNNER_TEMP/run.json"
+      - name: Collect verified host installer executables
+        run: |
+          mkdir "$RUNNER_TEMP/release"
+          for host in ubuntu-latest ubuntu-24.04-arm windows-latest windows-11-arm macos-latest macos-15-intel; do
+            gh run download "$RUN_ID" --name "native-host-setup-$host-$REVISION" --dir "$RUNNER_TEMP/setup-$host"
+            # Actions artifact extraction does not preserve POSIX executability.
+            if [[ "$host" != windows-* ]]; then
+              chmod 0755 "$RUNNER_TEMP/setup-$host/aegisbridge-native-setup"
+              if [[ "$host" == macos-* ]]; then chmod 0755 "$RUNNER_TEMP/setup-$host/native-macos-vm"; fi
+            fi
+            (cd "$RUNNER_TEMP/setup-$host" && zip -r "$RUNNER_TEMP/release/setup-$host.zip" .)
+            sha512sum "$RUNNER_TEMP/release/setup-$host.zip" | cut -d ' ' -f1 > "$RUNNER_TEMP/release/setup-$host.zip.sha512"
+          done
+      - name: Assemble and reverify single-download target bundles
+        run: |
+          for target in linux-amd64 linux-arm64 windows-amd64 windows-arm64 macos-amd64 macos-arm64; do
+            gh run download "$RUN_ID" --name "native-$target-preview-$REVISION" --dir "$RUNNER_TEMP/$target"
+            case "$target" in
+              linux-amd64) dir=native-media; digest=native-digest.txt; host=ubuntu-latest ;;
+              linux-arm64) dir=native-media; digest=native-digest.txt; host=ubuntu-24.04-arm ;;
+              windows-amd64) dir=native-wsl-media; digest=native-wsl-digest.txt; host=windows-latest ;;
+              windows-arm64) dir=native-wsl-media; digest=native-wsl-digest.txt; host=windows-11-arm ;;
+              macos-amd64) dir=vm-media; digest=vm-digest.txt; host=macos-15-intel ;;
+              macos-arm64) dir=vm-media; digest=vm-digest.txt; host=macos-latest ;;
+            esac
+            python -m deploy.native.release "$RUNNER_TEMP/$target/$dir" "$RUNNER_TEMP/release/$target.zip" "$RUNNER_TEMP/$target-verified" \
+              --target "${target/-/\/}" --revision "$REVISION" --sha512 "$(cat "$RUNNER_TEMP/$target/$digest")" \
+              --host "$RUNNER_TEMP/setup-$host" > "$RUNNER_TEMP/release/$target.zip.sha512"
+            rm -rf -- "$RUNNER_TEMP/$target" "$RUNNER_TEMP/$target-verified"
+          done
+      - name: Bind all release files to the exact revision
+        run: |
+          python -m deploy.native.release_manifest catalog "$RUNNER_TEMP/release" --revision "$REVISION"
+          python -m deploy.native.release_manifest verify "$RUNNER_TEMP/release" --revision "$REVISION"
+      - name: Create draft prerelease (never publish automatically)
+        run: |
+          tag="native-preview-${REVISION:0:12}"
+          gh release create "$tag" "$RUNNER_TEMP/release/"* --target "$REVISION" --draft --prerelease \
+            --title "Native development preview ${REVISION:0:12}" \
+            --notes "Development media only. Unsigned, not production-ready; real-device acceptance and signing required."

@@ -1,0 +1,156 @@
+name: Native production release gate
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing signed production-candidate draft tag
+        required: true
+        type: string
+      revision:
+        description: Exact verified main commit SHA
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: native-production-release
+  cancel-in-progress: false
+env:
+  TAG: ${{ inputs.tag }}
+  REVISION: ${{ inputs.revision }}
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: native-production
+    timeout-minutes: 30
+    outputs:
+      assets: ${{ steps.verify.outputs.assets }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify exact main checks, trusted owner catalog and physical acceptance
+        id: verify
+        env:
+          OWNER_KEY: ${{ vars.AEGIS_NATIVE_RELEASE_PUBLIC_KEY }}
+          FINGERPRINT: ${{ vars.AEGIS_NATIVE_RELEASE_FINGERPRINT }}
+        run: |
+          [[ "$TAG" =~ ^native-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]]
+          test "$REVISION" = "$GITHUB_SHA"
+          test -n "$OWNER_KEY"
+          [[ "$FINGERPRINT" =~ ^[0-9a-f]{64}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$REVISION&event=push&per_page=100" > "$RUNNER_TEMP/runs.json"
+          for workflow in native-preview.yml demo.yml local-assurance.yml; do
+            jq -e --arg path ".github/workflows/$workflow" --arg sha "$REVISION" --arg repo "$GITHUB_REPOSITORY" '
+              any(.workflow_runs[]; .head_sha == $sha and .head_branch == "main" and .path == $path
+                and .conclusion == "success" and .head_repository.full_name == $repo)
+            ' "$RUNNER_TEMP/runs.json"
+          done
+          gh release view "$TAG" --json isDraft,targetCommitish | jq -e --arg revision "$REVISION" '.isDraft and .targetCommitish == $revision'
+          mkdir "$RUNNER_TEMP/native-release"
+          before=$(gh release view "$TAG" --json assets --jq '[.assets[] | {id,name,size}] | sort_by(.id)' | sha256sum | cut -d ' ' -f1)
+          gh release download "$TAG" --dir "$RUNNER_TEMP/native-release"
+          printf '%s\n' "$OWNER_KEY" > "$RUNNER_TEMP/owner.pem"
+          mv "$RUNNER_TEMP/native-release/physical-acceptance.json" "$RUNNER_TEMP/physical-acceptance.json"
+          mv "$RUNNER_TEMP/native-release/physical-acceptance.sig" "$RUNNER_TEMP/physical-acceptance.sig"
+          python -m deploy.native.production_gate verify "$RUNNER_TEMP/native-release" --revision "$REVISION" \
+            --public-key "$RUNNER_TEMP/owner.pem" --fingerprint "$FINGERPRINT" \
+            --acceptance "$RUNNER_TEMP/physical-acceptance.json" --signature "$RUNNER_TEMP/physical-acceptance.sig"
+          after=$(gh release view "$TAG" --json assets --jq '[.assets[] | {id,name,size}] | sort_by(.id)' | sha256sum | cut -d ' ' -f1)
+          test "$before" = "$after"
+          printf "assets=%s\n" "$after" >> "$GITHUB_OUTPUT"
+  platform-signatures:
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: windows-amd64
+          - os: windows-11-arm
+            target: windows-arm64
+          - os: macos-latest
+            target: macos-arm64
+          - os: macos-15-intel
+            target: macos-amd64
+    runs-on: ${{ matrix.os }}
+    environment: native-production
+    timeout-minutes: 20
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - name: Extract only the owner-signed exact platform payload
+        shell: bash
+        env:
+          OWNER_KEY: ${{ vars.AEGIS_NATIVE_RELEASE_PUBLIC_KEY }}
+          FINGERPRINT: ${{ vars.AEGIS_NATIVE_RELEASE_FINGERPRINT }}
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = macOS ]; then export PATH="$(brew --prefix openssl@3)/bin:$PATH"; fi
+          mkdir "$RUNNER_TEMP/native-release"
+          gh release download "$TAG" --pattern "$TARGET.zip" --pattern native-release.json --pattern native-release.sig --dir "$RUNNER_TEMP/native-release"
+          if [ "$RUNNER_OS" = macOS ]; then gh release download "$TAG" --pattern "$TARGET.dmg" --dir "$RUNNER_TEMP/native-release"; fi
+          printf '%s\n' "$OWNER_KEY" > "$RUNNER_TEMP/owner.pem"
+          python -m deploy.native.production_gate extract-platform "$RUNNER_TEMP/native-release" --revision "$REVISION" \
+            --public-key "$RUNNER_TEMP/owner.pem" --fingerprint "$FINGERPRINT" --target "$TARGET" --output "$RUNNER_TEMP/executable"
+      - name: Require trusted Windows publisher signature
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          PUBLISHER_THUMBPRINT: ${{ vars.AEGIS_WINDOWS_PUBLISHER_THUMBPRINT }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:PUBLISHER_THUMBPRINT -notmatch '^[0-9a-fA-F]{40}$') { throw 'Missing trusted publisher fingerprint' }
+          $sig = Get-AuthenticodeSignature -LiteralPath "$env:RUNNER_TEMP/executable/aegisbridge-native-setup.exe"
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Thumbprint -ne $env:PUBLISHER_THUMBPRINT) { throw 'Untrusted Windows publisher' }
+      - name: Require Developer ID and macOS policy acceptance
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          TEAM: ${{ vars.AEGIS_MACOS_TEAM_ID }}
+          FINGERPRINT: ${{ vars.AEGIS_NATIVE_RELEASE_FINGERPRINT }}
+        run: |
+          [[ "$TEAM" =~ ^[A-Z0-9]{10}$ ]]
+          export PATH="$(brew --prefix openssl@3)/bin:$PATH"
+          python -m deploy.native.production_gate verify-macos-image "$RUNNER_TEMP/native-release" --revision "$REVISION" \
+            --public-key "$RUNNER_TEMP/owner.pem" --fingerprint "$FINGERPRINT" --target "$TARGET" --team "$TEAM"
+          for exe in aegisbridge-native-setup native-macos-vm; do
+            path="$RUNNER_TEMP/executable/$exe"
+            codesign --verify --strict --verbose=2 "$path"
+            codesign -dv --verbose=4 "$path" 2>&1 | grep -qx "TeamIdentifier=$TEAM"
+            codesign -dv --verbose=4 "$path" 2>&1 | grep -q '^Authority=Developer ID Application:'
+            spctl --assess --type execute --verbose=2 "$path"
+          done
+  publish:
+    needs: [verify, platform-signatures]
+    runs-on: ubuntu-latest
+    environment: native-production
+    permissions:
+      contents: write
+    timeout-minutes: 5
+    steps:
+      - name: Publish only the same immutable asset set after all gates
+        env:
+          EXPECTED_ASSETS: ${{ needs.verify.outputs.assets }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^native-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$REVISION" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$REVISION"
+          gh release view "$TAG" --json isDraft,targetCommitish | jq -e --arg revision "$REVISION" '.isDraft and .targetCommitish == $revision'
+          actual=$(gh release view "$TAG" --json assets --jq '[.assets[] | {id,name,size}] | sort_by(.id)' | sha256sum | cut -d ' ' -f1)
+          test "$actual" = "$EXPECTED_ASSETS"
+          gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" | jq -e --arg tag "refs/tags/$TAG" --arg sha "$REVISION" '
+            all(.[] | select(.ref == $tag); .object.type == "commit" and .object.sha == $sha)
+          '
+          gh release edit "$TAG" --draft=false --prerelease=false

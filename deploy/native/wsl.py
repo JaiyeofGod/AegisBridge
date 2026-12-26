@@ -65,6 +65,36 @@ def import_preview(media: Path, catalog_sha512: str, staging: Path, location: Pa
     return NAME
 
 
+def launch_demo(wsl: Path):
+    if os.name != "nt" or not wsl.is_file():
+        raise ValueError("Windows WSL required")
+    # A fixed distribution, account, script and mode. No arbitrary shell or root.
+    subprocess.run([str(wsl), "--distribution", NAME, "--user", "aegis-native",
+                    "--exec", "/bin/bash", "/opt/aegisbridge/deploy/native/guest_launch.sh", "demo"],
+                   check=True)
+
+
+def live_command(wsl: Path, initial=False, reader_address=None):
+    if not wsl.is_absolute():
+        raise ValueError("Absolute WSL executable required")
+    base = [str(wsl), "--distribution", NAME, "--user", "root", "--exec",
+            "/bin/bash", "/opt/aegisbridge/deploy/native/wsl_live.sh"]
+    if reader_address is not None:
+        from deploy.native.reader_media import address
+        if initial:
+            raise ValueError("Initialize the local account before connecting reader media")
+        return base + ["reader", address(reader_address)]
+    return base + ["initial-account" if initial else "restart"]
+
+
+def launch_live(wsl: Path, initial=False, reader_address=None, reader_data=None):
+    if os.name != "nt" or not wsl.is_file():
+        raise ValueError("Windows WSL required")
+    if (reader_address is None) != (reader_data is None):
+        raise ValueError("Reader address and media required together")
+    subprocess.run(live_command(wsl, initial, reader_address), input=reader_data, check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--media", type=Path, required=True)

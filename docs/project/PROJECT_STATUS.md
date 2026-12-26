@@ -3,6 +3,14 @@
 **Updated:** December 18, 2026. **Active work:** Phase 1 and Phase 2 integration. Main development preview includes merged PR #2 and PR #3.  
 **Current planning authority:** [ROADMAP.md](ROADMAP.md) and [ADR-022](../decisions/ADR-022-local-only-distribution.md).
 
+## Wazuh 4.14.12 patch alignment (2026-12-24)
+
+- Candidate pins: Wazuh 4.14.12 manager, indexer, dashboard and endpoint packages; vendor Docker revision `08ed8401c0c2d15af5dbf9d165e0dfa0ff604878` and certificate generator 0.0.5. Existing 4.14.9 stacks remain identifiable for status/start/stop and same-revision recovery; no automatic upgrade or deletion. Existing old agents are not upgraded in place.
+- Upstream 4.14.10–4.14.12 include authorization/permission, service recovery, vulnerability inventory and agent fixes. The 4.14.12 Docker template still has the old enrollment cipher string; explicitly exclude static RSA on new installations and cloned native upgrades. Custom cipher policies without that exclusion require review. Remote enrollment remains disabled in the managed Docker stack.
+- Local deployment regression: 208 tests run, 206 passed and two platform/tool-dependent cases skipped. Hosted exact-head PR and push smoke are required.
+- Validation boundary: fresh real-package native installation/upgrade, legacy-to-current Docker migration, signed offline vendor media, endpoint telemetry, and physical device acceptance remain unverified. Do not merge or publish production installers on the strength of synthetic tests alone.
+- Vendor references: https://documentation.wazuh.com/current/release-notes/release-4-14-10.html, https://documentation.wazuh.com/current/release-notes/release-4-14-11.html, https://documentation.wazuh.com/current/release-notes/release-4-14-12.html.
+
 ## Verified baseline
 
 - Local Kali VM: live app UI/API/storage/access passed; Wazuh alerts, recent agent snapshots and vulnerability index passed, after TLS/permissions fixes.
@@ -224,3 +232,44 @@ Still verify at Phase 1 start:
 - No native Live release, Wazuh guest provisioning, platform installers, GUI integration, production signing or physical acceptance yet. See [Phase 13 native distribution](../deployment/NATIVE_DISTRIBUTION.md).
 
 - Initial hosted push/PR native smoke at `27ff0d1` built the real rootfs, initialized PostgreSQL, applied all migrations, seeded and authenticated the Demo account, and passed UI/API/storage/access checks in the WAN-disconnected namespace. It failed during stop/restart. Added a listener-vs-TIME_WAIT regression and restart diagnostics; 16 local native contract tests passed. Exact corrected-head hosted tests remain pending.
+
+- Main `455f1ab` hosted native preview, security, and post-deployment smoke workflows completed successfully. The native Demo restart gate is now verified in hosted CI.
+- Second increment adds a loopback-only native Live preview, separate private state/account setup and scheduler, pinned Wazuh HTTPS reader integration, synthetic alert ingestion smoke, and Windows amd64 WSL import media preparation. 19 local native contract tests passed. Exact-head push/PR workflows and all real-device gates remain pending; no actual native Wazuh server, host installer or production signing is claimed.
+
+- Follow-up adds the native recovery console and integration checks for single-use recovery keys, password rotation and session revocation. Full local deployment regression snapshot: 175 tests run (174 pass, 1 skip); original artwork bytes restored to the test snapshot and verified against pinned SHA-256. Native smoke at the first preview commit passed on the PR. The recovery revision requires new exact-head CI evidence.
+
+- Exact-head `50058ab` completed all 28 hosted jobs successfully. Third native preview increment adds cold application backup/restore/candidate staging, Wazuh offline vendor media verification and guarded installer, Windows Demo launcher, Linux import, bootable amd64 VM recipe and macOS VZ launcher, and an exact-run draft-release pipeline. Local contract tests passed (24). Real native Wazuh installation, Windows/macOS guest boot and UI, production signing/distribution, actual upgrade cutover and physical acceptance remain unverified; exact-head hosted checks pending.
+
+- `c9c5ddb` native workflows both passed, including real stopped-state backup/restore/candidate boot and offline QEMU amd64 appliance boot to Demo readiness. Added unified standalone host installer/launcher packaging for Windows, Linux, Intel Mac and Apple Silicon Mac, with explicit safety preconditions. Local full deployment snapshot: 180 passed, one skipped. New exact-head workflows pending; host install/launch, real Wazuh integration, ARM64 runtime media, macOS browser access and production acceptance remain open.
+
+- Added fixed localhost-only Virtio socket browser bridge for the macOS VM. Guest proxy forwards only Demo HTTP port, rejects non-host CID and limits concurrent connections; host bridge uses a fixed loopback listener and no virtual NIC. Bidirectional relay test passes locally. Hosted compilation and appliance regression pending, and the physical Mac browser transport must still be tested.
+
+- `3a52c8d` completed 32/32 push and PR checks. Next increment adds ARM64 runtime/VM build and boot matrix, six-target draft catalog, offline Debian dependency validation/install, guarded Microsoft WSL prerequisites, Linux isolated Live setup entrypoint, least-privilege indexer reader provisioning and same-version Wazuh cold backup/restoration with retained originals. Local deployment regression snapshot: 186 passed, one skipped. Exact-head hosted verification pending. Real vendor dependency closure, live endpoint LAN path, Windows/macOS Live launch, real-package restore, integrated production installers and signing/publication remain open; no physical acceptance inferred.
+
+
+### Phase 13 native integration candidate (2026-12-24)
+
+Implemented dedicated Linux agent-only LAN relay, isolated Windows/macOS Live launch paths, offline signed-index dependency collection, guarded forward Wazuh patch-upgrade, integrated per-platform media and owner-signed production publication gate. Local deployment regression: 194 tests, 193 passed, one skipped. Hosted exact-head checks and real-device acceptance remain required. Native Windows/macOS Wazuh telemetry handoff, actual vendor media closure/migration and publisher signing are not yet certified. Existing Docker runtime and Spline assets unchanged.
+
+
+### Phase 13 publication and acceptance follow-up
+
+- Exact head `16b0513`: all 44 push/PR jobs passed; local regression 200 run, 199 passed, one skipped. Added isolated native desktop Wazuh reader, independent vendor acquisition/dependency tooling, cloned-VM real-package acceptance and signed production assembly. Synthetic fixtures are not real endpoint acceptance.
+- New increment adds integrated signed/stapled macOS DMG assembly and independent publication verification, guarded architecture-specific public vendor acquisition workflow, and read-only desktop acceptance of fresh linked Wazuh alerts, active agent and successful alert/agent/findings polls. Real-package acceptance now demands exact target central package versions. Local deployment regression: 205 tests run, 203 passed, two platform/environment skips. Exact new-head hosted verification pending at authoring. No production artifacts have been signed or published; no real vendor pins, media, physical telemetry, or cross-version vendor migration supplied or accepted. Existing Docker runtime and Spline unchanged.
+
+### Intel Mac physical preview feedback (2026-12-26)
+
+- Operator verified the SHA-256 downloads and native catalog, Intel architecture,
+  separate Docker-free installation and actual VM Demo boot on macOS 15.8.3.
+  Native UI/API/storage/access checks passed and the browser login page opened.
+  Artwork loaded and animated smoothly; full interactive rotation was deferred.
+  Demo authentication was blocked by missing host access to the generated
+  password (not by a failed authentication attempt).
+- Added a Mac-only, explicit local-terminal Demo credential display over a
+  separate one-shot virtio channel; neither Live nor the original Docker
+  deployment changes. New matching host/VM preview media are required; install
+  into a new test directory to preserve the previous disk. Five new local
+  regressions passed; full local deployment suite: 213 run, 211 passed,
+  two skipped. Hosted exact-head compilation, workflows, physical login and
+  repeated credential retrieval remain pending. No production signing or
+  publication is implied.

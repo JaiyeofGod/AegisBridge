@@ -140,7 +140,7 @@ class ManagedWazuhTests(unittest.TestCase):
                         ("config/wazuh_dashboard/wazuh.yml", "password: MyS3cr37P450r.*-"),
                         ("config/wazuh_indexer/internal_users.yml", "default"),
                         ("config/wazuh_cluster/wazuh_manager.conf",
-                         "<auth>\n    <disabled>no</disabled>\n    <use_password>no</use_password>"),
+                         "<auth>\n    <disabled>no</disabled>\n    <use_password>no</use_password>\n    <ciphers>HIGH:!ADH:!EXP:!MD5:!RC4:!3DES:!CAMELLIA:@STRENGTH</ciphers>\n  </auth>"),
                     ):
                         file = stack / relative
                         file.parent.mkdir(parents=True, exist_ok=True)
@@ -170,6 +170,7 @@ class ManagedWazuhTests(unittest.TestCase):
                 self.assertEqual((home / "credentials.json").stat().st_mode & 0o777, 0o600)
                 self.assertEqual(home.stat().st_mode & 0o777, 0o700)
                 self.assertNotIn("SecretPassword", (home / "docker-compose.yml").read_text())
+                self.assertIn(":!kRSA:@STRENGTH", (home / "config/wazuh_cluster/wazuh_manager.conf").read_text())
                 with self.assertRaises(ValueError):
                     wazuh.prepare()
 
@@ -230,6 +231,7 @@ class ManagedWazuhTests(unittest.TestCase):
             stack = root / "stack"
             directory = stack / "config/wazuh_indexer_ssl_certs"
             directory.mkdir(parents=True)
+            (stack / "revision").write_text(wazuh.REVISION)
             (directory / "root-ca.pem").write_text("disposable")
             ca = wazuh.ensure_ca_directory(root) / "wazuh.pem"
             ca.write_text("different")
@@ -247,6 +249,25 @@ class ManagedWazuhTests(unittest.TestCase):
                 args = run.call_args.args[0]
                 self.assertIn("none", args)
                 self.assertIn("install_strict_certs", args[args.index("-ec") + 1])
+
+    def test_patch_cipher_migration_and_legacy_marker(self):
+        old = "<auth><ciphers>HIGH:!ADH:!EXP:!MD5:!RC4:!3DES:!CAMELLIA:@STRENGTH</ciphers></auth>"
+        new = wazuh.hardened_enrollment_ciphers(old)
+        self.assertIn("!kRSA:@STRENGTH", new)
+        self.assertEqual(wazuh.hardened_enrollment_ciphers(new), new)
+        self.assertEqual(wazuh.hardened_enrollment_ciphers("<auth></auth>"), "<auth></auth>")
+        with self.assertRaises(ValueError):
+            wazuh.hardened_enrollment_ciphers("<auth><ciphers>HIGH</ciphers></auth>")
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            marker = home / "revision"
+            marker.write_text(wazuh.LEGACY_REVISION)
+            with patch.object(wazuh, "HOME", home):
+                self.assertEqual(wazuh.validated_home(), home)
+                self.assertEqual(wazuh.STACK_RELEASES[wazuh.stack_revision(home)], "4.14.9")
+                marker.write_text("unknown")
+                with self.assertRaises(ValueError):
+                    wazuh.validated_home()
 
     def test_local_only_enrollment_config_and_migration(self):
         vendor = "<auth>\n    <disabled>no</disabled>\n    <use_password>no</use_password>\n  </auth>"
