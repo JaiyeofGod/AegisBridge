@@ -6,6 +6,7 @@ from pathlib import Path
 from deploy.native.guest_control import clean_boot_locks
 
 
+@unittest.skipUnless(os.name == "posix", "Guest disk recovery uses POSIX filesystem semantics")
 class GuestRecoveryTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -43,6 +44,7 @@ class GuestRecoveryTests(unittest.TestCase):
         self.assertEqual(self.wal.read_bytes(), b"keep me")
 
 
+@unittest.skipUnless(os.name == "posix", "Guest recovery files require POSIX permissions")
 class RecoveryHandoffTests(unittest.TestCase):
     def test_host_ack_required_before_account_activation(self):
         from unittest.mock import patch
