@@ -406,7 +406,7 @@ function AddDeviceGuide() {
   const windowsManagerFlag = remote ? " -ManagerIp " + manager : "";
   const register = "python3 -m deploy.local.wazuh register --name " + name + (remote ? " --agent-ip " + endpoint : "") + " --apply";
   return (
-    <details className="w-full max-w-xl rounded-[var(--radius-control)] border border-[var(--border)] p-3 text-sm">
+    <details data-testid="add-device-guide" className="w-full max-w-xl rounded-[var(--radius-control)] border border-[var(--border)] p-3 text-sm">
       <summary className="cursor-pointer font-semibold">Add device</summary>
       <div className="mt-3 space-y-3">
         <p>Enroll a new authorized endpoint. Run commands locally; enrollment keys never enter the browser.</p>
@@ -458,11 +458,11 @@ function AddDeviceGuide() {
         </label>
         <p className="text-xs text-[var(--muted)]">Lowercase letters, digits and hyphens only.</p>
         <label className="flex items-start gap-2">
-          <input type="checkbox" checked={authorized} onChange={(event) => setAuthorized(event.target.checked)} />
+          <input type="checkbox" checked={authorized} onChange={(event) => { setPrepared(false); setAuthorized(event.target.checked); }} />
           <span>I own or administer this new endpoint and have verified the network is isolated.</span>
         </label>
         <div className="flex gap-2">
-          <Button type="button" disabled={!valid || !networkValid || !authorized} onClick={() => setPrepared(true)}>Add device</Button>
+          <Button data-testid="prepare-device" type="button" disabled={!valid || !networkValid || !authorized} onClick={() => setPrepared(true)}>Add device</Button>
           <Button type="button" variant="secondary" onClick={() => {
             setPrepared(false); setName(""); setPlatform("linux"); setRemote(false);
             setManager(""); setEndpoint(""); setAuthorized(false);

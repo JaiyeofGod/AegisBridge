@@ -12,6 +12,8 @@
 - Opt-in host passive neighbor collection for Mac/Windows/Linux, local authenticated periodic import, optional MAC and cache-state storage, separate discovered-device inventory; no network scans, external DNS, automatic Wazuh enrollment or reliable disconnected inference. Hostnames, active authorized discovery, accurate reachability transitions and collector packaging/GUI authorization remain open.
 - Fast local deployment suite: 219 tests (217 passed, 2 skipped); frontend dependencies unavailable in this workspace's offline package mirror, so TypeScript build, UI tests, Python 3.14 database integration, Swift compilation and physical acceptance remain pending. Source compilation checked on changed Python files. No production release or merge authorized.
 
+- Exact-head CI on `6eadc35`: frontend 296 tests passed, API security 57 tests passed; Windows and macOS enrollment jobs passed on push and PR. Both end-to-end smoke runs failed at the outdated Add device text locator and implicit preparation assumption. Updated the browser smoke to exercise explicit preparation, approval revocation, and Clear, and reset preparation when approval changes. Full push/PR regression remains pending on the corrected commit; no physical acceptance or release inferred.
+
 ## Wazuh 4.14.12 patch alignment (2026-12-24)
 
 - Candidate pins: Wazuh 4.14.12 manager, indexer, dashboard and endpoint packages; vendor Docker revision `08ed8401c0c2d15af5dbf9d165e0dfa0ff604878` and certificate generator 0.0.5. Existing 4.14.9 stacks remain identifiable for status/start/stop and same-revision recovery; no automatic upgrade or deletion. Existing old agents are not upgraded in place.
