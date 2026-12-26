@@ -5,10 +5,42 @@ import Darwin
 import Virtualization
 
 final class VMDelegate: NSObject, VZVirtualMachineDelegate {
-    func guestDidStop(_ virtualMachine: VZVirtualMachine) { exit(0) }
+    var guestStatus: Int32 = 1
+    func guestDidStop(_ virtualMachine: VZVirtualMachine) { exit(guestStatus) }
     func virtualMachine(_ virtualMachine: VZVirtualMachine, didStopWithError error: Error) {
         FileHandle.standardError.write(Data("Guest stopped with error.\n".utf8))
         exit(1)
+    }
+}
+
+// One-byte guest completion status. This lane is virtio-only and cannot
+// invoke host commands. A missing status is a failure, not a successful boot.
+final class GuestStatusBridge: NSObject, VZVirtioSocketListenerDelegate {
+    private let delegate: VMDelegate
+    private var accepted = false
+    init(delegate: VMDelegate) { self.delegate = delegate }
+    func listener(_ listener: VZVirtioSocketListener,
+                  shouldAcceptNewConnection connection: VZVirtioSocketConnection,
+                  from socketDevice: VZVirtioSocketDevice) -> Bool {
+        guard !accepted else { return false }
+        accepted = true
+        DispatchQueue.global(qos: .utility).async {
+            let fd = connection.fileDescriptor
+            var poller = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            var status: UInt8 = 0
+            let valid = Darwin.poll(&poller, 1, 3000) > 0 && Darwin.recv(fd, &status, 1, 0) == 1 && (status == 48 || status == 49)
+            DispatchQueue.main.async {
+                if valid {
+                    self.delegate.guestStatus = status == 48 ? 0 : 1
+                    var ack: UInt8 = 1
+                    var noSignal: Int32 = 1
+                    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
+                    _ = Darwin.send(fd, &ack, 1, 0)
+                }
+                connection.close()
+            }
+        }
+        return true
     }
 }
 
@@ -167,9 +199,11 @@ final class ReaderBridge: NSObject, VZVirtioSocketListenerDelegate {
 // HTTP bridge: no host TCP listener, file, stdout/stderr, or serial log.
 final class DemoCredentialBridge: NSObject, VZVirtioSocketListenerDelegate {
     private let terminal: FileHandle
+    private let recoveryDirectory: URL?
     private var accepted = false
 
-    override init() {
+    init(recoveryDirectory: URL? = nil) {
+        self.recoveryDirectory = recoveryDirectory
         let fd = Darwin.open("/dev/tty", O_WRONLY | O_NOCTTY | O_CLOEXEC)
         guard fd >= 0, isatty(fd) == 1, isatty(STDIN_FILENO) == 1,
               isatty(STDOUT_FILENO) == 1 else {
@@ -216,7 +250,23 @@ final class DemoCredentialBridge: NSObject, VZVirtioSocketListenerDelegate {
             message.append(contentsOf: bytes)
             message.append(contentsOf: "\nKeep this password private.\n".utf8)
             do {
-                try self.terminal.write(contentsOf: message)
+                if let directory = self.recoveryDirectory {
+                    let path = directory.appendingPathComponent("recovery-candidate-" + UUID().uuidString + ".txt").path
+                    let keyFD = Darwin.open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+                    guard keyFD >= 0 else { return }
+                    let keyFile = FileHandle(fileDescriptor: keyFD, closeOnDealloc: true)
+                    try keyFile.write(contentsOf: Data(bytes + [10]))
+                    guard fsync(keyFD) == 0 else { return }
+                    try keyFile.close()
+                    let dirFD = Darwin.open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+                    guard dirFD >= 0 else { return }
+                    let synced = fsync(dirFD) == 0
+                    Darwin.close(dirFD)
+                    guard synced else { return }
+                    try self.terminal.write(contentsOf: Data(("Recovery candidate saved privately: " + path + "\nKeep this file offline; candidate is active only after account operation succeeds.\n").utf8))
+                } else {
+                    try self.terminal.write(contentsOf: message)
+                }
                 var ack: UInt8 = 1
                 _ = Darwin.send(fd, &ack, 1, 0)
             } catch {
@@ -230,15 +280,16 @@ final class DemoCredentialBridge: NSObject, VZVirtioSocketListenerDelegate {
 
 let arguments = CommandLine.arguments
 guard [4, 5, 6, 8].contains(arguments.count) else {
-    print("Usage: native-vm KERNEL INITRD DISK [demo|live] [initial-account | show-demo-credentials | reader MEDIA ADDRESS]")
+    print("Usage: native-vm KERNEL INITRD DISK [demo|live] [initial-account | recover-account | show-demo-credentials | reader MEDIA ADDRESS]")
     exit(2)
 }
 let mode = arguments.count >= 5 ? arguments[4] : "demo"
 let initial = arguments.count == 6 && arguments[5] == "initial-account"
+let recover = arguments.count == 6 && arguments[5] == "recover-account"
 let showDemoCredentials = arguments.count == 6 && arguments[5] == "show-demo-credentials"
 let readerEnabled = arguments.count == 8
 guard ["demo", "live"].contains(mode),
-      arguments.count != 6 || (initial && mode == "live") || (showDemoCredentials && mode == "demo"),
+      arguments.count != 6 || ((initial || recover) && mode == "live") || (showDemoCredentials && mode == "demo"),
       !readerEnabled || (mode == "live" && arguments[5] == "reader") else {
     print("Unsupported native boot mode.")
     exit(2)
@@ -254,7 +305,7 @@ configuration.memorySize = 4 * 1024 * 1024 * 1024
 configuration.platform = VZGenericPlatformConfiguration()
 let loader = VZLinuxBootLoader(kernelURL: URL(fileURLWithPath: CommandLine.arguments[1]))
 loader.initialRamdiskURL = URL(fileURLWithPath: CommandLine.arguments[2])
-loader.commandLine = "root=/dev/vda rw console=hvc0 init=/opt/aegisbridge/deploy/native/guest_init.sh aegis.mode=" + mode + (initial ? " aegis.account=interactive" : "") + (readerEnabled ? " aegis.reader=media" : "") + (showDemoCredentials ? " aegis.demo-credentials=show" : "")
+loader.commandLine = "root=/dev/vda rw console=hvc0 init=/opt/aegisbridge/deploy/native/guest_init.sh aegis.mode=" + mode + (initial ? " aegis.account=host-interactive" : (recover ? " aegis.account=host-recover" : "")) + (readerEnabled ? " aegis.reader=media" : "") + (showDemoCredentials ? " aegis.demo-credentials=show" : "")
 configuration.bootLoader = loader
 let attachment = try VZDiskImageStorageDeviceAttachment(
     url: URL(fileURLWithPath: CommandLine.arguments[3]), readOnly: false)
@@ -278,6 +329,10 @@ guard let socketDevice = vm.socketDevices.first as? VZVirtioSocketDevice else {
     print("Virtual socket unavailable.")
     exit(1)
 }
+let statusListener = VZVirtioSocketListener()
+let statusBridge = GuestStatusBridge(delegate: delegate)
+statusListener.delegate = statusBridge
+socketDevice.setSocketListener(statusListener, forPort: 8792)
 let bridge = try LoopbackBridge(device: socketDevice, port: port)
 let readerListener = VZVirtioSocketListener()
 let readerBridge: ReaderBridge?
@@ -287,10 +342,52 @@ if let remote = readerBridge {
     socketDevice.setSocketListener(readerListener, forPort: 9200)
 }
 let credentialListener = VZVirtioSocketListener()
-let credentialBridge = showDemoCredentials ? DemoCredentialBridge() : nil
+let credentialBridge = showDemoCredentials ? DemoCredentialBridge() :
+    ((initial || recover) ? DemoCredentialBridge(recoveryDirectory: URL(fileURLWithPath: arguments[3]).deletingLastPathComponent()) : nil)
 if let credentials = credentialBridge {
     credentialListener.delegate = credentials
     socketDevice.setSocketListener(credentialListener, forPort: 8790)
+}
+// Ctrl-C and SIGTERM request an orderly appliance shutdown. Never stop
+// the VM forcibly while the guest may be flushing PostgreSQL or storage.
+var stopping = false
+var shutdownAttempts = 0
+func requestGuestShutdown() {
+    shutdownAttempts += 1
+    socketDevice.connect(toPort: 8791) { result in
+        switch result {
+        case .success(let connection):
+            var noSignal: Int32 = 1
+            setsockopt(connection.fileDescriptor, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
+            let request = Array("AEGIS-STOP\n".utf8)
+            let sent = request.withUnsafeBytes { bytes in
+                Darwin.write(connection.fileDescriptor, bytes.baseAddress, bytes.count)
+            }
+            connection.close()
+            if sent == request.count { return }
+        case .failure:
+            break
+        }
+        if shutdownAttempts < 30 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { requestGuestShutdown() }
+        } else {
+            FileHandle.standardError.write(Data("Guest shutdown channel unavailable; VM remains running to protect data.\n".utf8))
+            stopping = false
+            shutdownAttempts = 0
+        }
+    }
+}
+let shutdownSignals = [SIGINT, SIGTERM].map { number -> DispatchSourceSignal in
+    signal(number, SIG_IGN)
+    let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
+    source.setEventHandler {
+        guard !stopping else { return }
+        stopping = true
+        print("Requesting graceful native shutdown; wait for the terminal prompt.")
+        requestGuestShutdown()
+    }
+    source.resume()
+    return source
 }
 vm.start { result in
     if case .failure = result {
@@ -300,4 +397,4 @@ vm.start { result in
     bridge.start()
     print("Native \(mode) UI will be available at http://127.0.0.1:\(port) when guest startup finishes.")
 }
-withExtendedLifetime((readerListener, readerBridge, credentialListener, credentialBridge)) { RunLoop.main.run() }
+withExtendedLifetime((readerListener, readerBridge, credentialListener, credentialBridge, shutdownSignals, statusListener, statusBridge)) { RunLoop.main.run() }

@@ -242,7 +242,10 @@ def run(args):
                 if mode == "demo":
                     command([python, "-m", "app.db.seed"], dict(app, AEGIS_DEV_ADMIN_PASSWORD=values["admin"]), ROOT)
                 else:
-                    initialize_account(python, app, ROOT, state, args.account_file, getattr(args, "interactive_account", False))
+                    initialize_account(python, app, ROOT, state, args.account_file,
+                        getattr(args, "interactive_account", False),
+                        host_recovery=getattr(args, "host_recovery", False),
+                        recover=getattr(args, "recover_account", False))
                 supervisor.start("api", [python, "-m", "uvicorn", "app.main:app", "--host",
                      "127.0.0.1", "--port", "18000"], app, ROOT)
                 supervisor.wait_ready(lambda: check_http("http://127.0.0.1:18000/api/v1/health/ready"), timeout=240, label="API")
@@ -284,12 +287,14 @@ def main():
     account = parser.add_mutually_exclusive_group()
     account.add_argument("--account-file", type=Path)
     account.add_argument("--interactive-account", action="store_true")
+    account.add_argument("--recover-account", action="store_true")
+    parser.add_argument("--host-recovery", action="store_true")
     parser.add_argument("--wazuh-reader", type=Path)
     parser.add_argument("--show-demo-credentials", action="store_true")
     args = parser.parse_args()
     if args.mode != "demo" and args.show_demo_credentials:
         parser.error("Demo credential display is Demo-only")
-    if args.mode == "demo" and (args.account_file or args.interactive_account or args.wazuh_reader):
+    if args.mode == "demo" and (args.account_file or args.interactive_account or args.wazuh_reader or args.recover_account or args.host_recovery):
         parser.error("Account and Wazuh options are Live-only")
     try:
         run(args)

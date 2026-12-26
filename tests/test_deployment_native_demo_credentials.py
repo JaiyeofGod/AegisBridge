@@ -54,7 +54,7 @@ class DemoCredentialLaunchTests(unittest.TestCase):
                  patch.object(setup.platform, "machine", return_value="x86_64"), \
                  patch.object(setup.sys.stdin, "isatty", return_value=tty), \
                  patch.object(setup.sys.stdout, "isatty", return_value=tty), \
-                 patch.object(setup.subprocess, "run") as run:
+                 patch.object(setup, "run_mac_guest") as run:
                 with self.assertRaises(ValueError):
                     setup.launch(None, False, Path("unused"), mode,
                                  show_demo_credentials=True)
@@ -76,11 +76,11 @@ class DemoCredentialLaunchTests(unittest.TestCase):
                  patch.object(setup.platform, "machine", return_value="x86_64"), \
                  patch.object(setup.sys.stdin, "isatty", return_value=True), \
                  patch.object(setup.sys.stdout, "isatty", return_value=True), \
-                 patch.object(setup.subprocess, "run") as run:
+                 patch.object(setup, "run_mac_guest") as run:
                 setup.launch(location, False, helper)
-                run.assert_called_once_with([str(helper), *map(str, files), "demo"], check=True)
+                run.assert_called_once_with([str(helper), *map(str, files), "demo"])
                 run.reset_mock()
                 setup.launch(location, False, helper, show_demo_credentials=True)
                 run.assert_called_once_with(
-                    [str(helper), *map(str, files), "demo", "show-demo-credentials"], check=True)
+                    [str(helper), *map(str, files), "demo", "show-demo-credentials"])
             self.assertTrue(all(file.read_bytes() == b"fixture" for file in files))

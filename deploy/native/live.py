@@ -71,8 +71,15 @@ def prompt_account():
     return dict(data, password=password)
 
 
-def initialize_account(python, app, root, state, account_file, interactive=False):
+def initialize_account(python, app, root, state, account_file, interactive=False, host_recovery=False, recover=False):
     status = account_command(python, app, root, "status")
+    if recover:
+        if status != "ready" or not host_recovery:
+            raise ValueError("Existing Live account and private host recovery required")
+        data = prompt_recovery()
+        path = account_change(python, app, root, state, "reset", data, host_recovery=True)
+        print("Password reset completed. The new host recovery file is active.", flush=True)
+        return
     if status == "ready":
         if account_file is not None or interactive:
             raise ValueError("An administrator already exists; omit account file on restart")
@@ -80,11 +87,37 @@ def initialize_account(python, app, root, state, account_file, interactive=False
     if status != "empty" or (account_file is None and not interactive) or (account_file is not None and interactive):
         raise ValueError("First Live launch requires an owner-only account file")
     data = prompt_account() if interactive else private_json(account_file, ("email", "name", "organization", "password"))
-    path = account_change(python, app, root, state, "setup", data)
-    print("Administrator initialized. Secure the recovery file: " + path.name, flush=True)
+    path = account_change(python, app, root, state, "setup", data, host_recovery=host_recovery)
+    print("Administrator initialized. The new host recovery file is active." if host_recovery
+          else "Administrator initialized. Secure the recovery file: " + path.name, flush=True)
 
 
-def account_change(python, app, root, state, action, data):
+def prompt_recovery():
+    import sys
+    import termios
+    if not sys.stdin.isatty():
+        raise ValueError("Recovery requires the local terminal")
+    email = input("Account email: ").strip()
+    fd = sys.stdin.fileno()
+    original = termios.tcgetattr(fd)
+    try:
+        hidden = termios.tcgetattr(fd)
+        hidden[3] &= ~termios.ECHO
+        termios.tcsetattr(fd, termios.TCSAFLUSH, hidden)
+        key = input("Existing recovery key: ").strip()
+        print()
+        password = input("New password: ")
+        print()
+        confirm = input("Confirm password: ")
+        print()
+    finally:
+        termios.tcsetattr(fd, termios.TCSAFLUSH, original)
+    if not email or password != confirm or not 12 <= len(password) <= 1024 or len(key) != 64:
+        raise ValueError("Invalid recovery input")
+    return {"email": email, "password": password, "key": key}
+
+
+def account_change(python, app, root, state, action, data, host_recovery=False):
     if action not in {"setup", "reset"}:
         raise ValueError("Unsupported account action")
     key = secrets.token_hex(32)
@@ -101,6 +134,10 @@ def account_change(python, app, root, state, action, data):
         os.close(directory)
     # Leave the candidate file intact even if account creation fails.
     # The operator must verify success before treating it as active.
+    if host_recovery:
+        # Acknowledge an owner-only host copy before activating the candidate.
+        from deploy.native.demo_credentials import deliver
+        deliver(key)
     account_command(python, app, root, action, dict(data, new_key=key))
     return path
 

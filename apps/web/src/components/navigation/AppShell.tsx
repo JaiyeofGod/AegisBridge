@@ -1,6 +1,7 @@
+import { useAccountPreferencesQuery } from "@/features/account/useAccountData";
 import * as Dialog from "@radix-ui/react-dialog";
 import { VisuallyHidden } from "@radix-ui/react-visually-hidden";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { localLive } from "@/features/data-origin";
 import { GlobalHeader } from "@/components/navigation/GlobalHeader";
@@ -14,6 +15,21 @@ export function AppShell({
   environmentLabel?: string;
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const preferences = useAccountPreferencesQuery();
+  const theme = preferences.data?.theme;
+  useEffect(() => {
+    if (!theme) return;
+    const media = window.matchMedia?.("(prefers-color-scheme: light)");
+    const apply = () => {
+      document.documentElement.dataset.theme = theme === "system" ? (media?.matches ? "light" : "dark") : theme;
+    };
+    apply();
+    media?.addEventListener("change", apply);
+    return () => {
+      media?.removeEventListener("change", apply);
+      delete document.documentElement.dataset.theme;
+    };
+  }, [theme]);
 
   return (
     <Dialog.Root open={mobileOpen} onOpenChange={setMobileOpen}>

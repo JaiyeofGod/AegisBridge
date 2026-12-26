@@ -3,6 +3,15 @@
 **Updated:** December 18, 2026. **Active work:** Phase 1 and Phase 2 integration. Main development preview includes merged PR #2 and PR #3.  
 **Current planning authority:** [ROADMAP.md](ROADMAP.md) and [ADR-022](../decisions/ADR-022-local-only-distribution.md).
 
+
+## Physical preview remediation candidate (2026-12-26)
+
+- Mac Intel physical evidence on prior preview: Docker-free Demo/Live launch, administrator login and risk record creation verified by operator. Unexpected shutdown left stale PostgreSQL locks; operator recovered a separate copy and verified the risk record survived. Original installation retained. Artwork rotation works; translation deferred per operator.
+- Candidate: boot-only PostgreSQL runtime-lock recovery, checkpointed Mac stop lane and nonzero guest failure status; private host recovery candidate export and key-authenticated Live reset. Password change requires current password, CSRF, operator account and session revocation.
+- UI candidate: direct existing risk, incident and manual control assessment forms, operator-recorded indicators, theme application, scoped global local record search, overview security highlights, directory/business process views and enrollment preparation/clear.
+- Opt-in host passive neighbor collection for Mac/Windows/Linux, local authenticated periodic import, optional MAC and cache-state storage, separate discovered-device inventory; no network scans, external DNS, automatic Wazuh enrollment or reliable disconnected inference. Hostnames, active authorized discovery, accurate reachability transitions and collector packaging/GUI authorization remain open.
+- Fast local deployment suite: 219 tests (217 passed, 2 skipped); frontend dependencies unavailable in this workspace's offline package mirror, so TypeScript build, UI tests, Python 3.14 database integration, Swift compilation and physical acceptance remain pending. Source compilation checked on changed Python files. No production release or merge authorized.
+
 ## Wazuh 4.14.12 patch alignment (2026-12-24)
 
 - Candidate pins: Wazuh 4.14.12 manager, indexer, dashboard and endpoint packages; vendor Docker revision `08ed8401c0c2d15af5dbf9d165e0dfa0ff604878` and certificate generator 0.0.5. Existing 4.14.9 stacks remain identifiable for status/start/stop and same-revision recovery; no automatic upgrade or deletion. Existing old agents are not upgraded in place.

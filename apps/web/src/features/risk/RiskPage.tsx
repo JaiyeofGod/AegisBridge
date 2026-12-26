@@ -1,6 +1,7 @@
-import { useDeferredValue, useMemo, useState } from "react";
+import { useLocation } from "react-router-dom";
+import { LocalWorkflowAction } from "@/features/local-operations/LocalOperationsPage";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 
-import { Button } from "@/components/buttons/Button";
 import { Panel } from "@/components/cards/Panel";
 import { SummaryMetric } from "@/components/cards/SummaryMetric";
 import { ErrorState } from "@/components/feedback/ErrorState";
@@ -36,7 +37,10 @@ export function RiskPage() {
   const catalog = useRiskCatalog();
   const [section, setSection] = useState<RiskSectionId>("register");
   const [selectedId, setSelectedId] = useState("");
-  const [filters, setFilters] = useState<RiskTableFilters>(emptyFilters);
+  const location = useLocation();
+  const requestedSearch = new URLSearchParams(location.search).get("search") ?? "";
+  const [filters, setFilters] = useState<RiskTableFilters>({ ...emptyFilters, search: requestedSearch });
+  useEffect(() => { setFilters({ ...emptyFilters, search: requestedSearch }); }, [requestedSearch]);
   const deferredSearch = useDeferredValue(filters.search.trim());
   const query = useMemo(
     () => toRiskQuery({ ...filters, search: deferredSearch }),
@@ -73,14 +77,7 @@ export function RiskPage() {
           description="Track business impact, ownership, and treatment decisions."
           actions={
             <div className="flex flex-col items-end gap-2.5">
-              <Button
-                type="button"
-                disabled
-                title="Risk creation is not connected in this phase"
-                aria-label="Create risk (not connected in this phase)"
-              >
-                Create risk
-              </Button>
+              <LocalWorkflowAction label="Create risk" workflow="Create risk" />
               <SimulatedDataBanner message={SEEDED_DATA_NOTE} />
               {catalog.dataUpdatedAt ? (
                 <p className="text-xs text-[var(--muted)]" data-testid="last-successful-fetch">

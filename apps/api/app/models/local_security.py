@@ -35,6 +35,8 @@ class LocalNetworkEvent(UUIDMixin, TimestampMixin, Base):
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     local_address: Mapped[str] = mapped_column(String(45))
     peer_address: Mapped[str | None] = mapped_column(String(45))
+    mac_address: Mapped[str | None] = mapped_column(String(17))
+    neighbor_state: Mapped[str | None] = mapped_column(String(16))
     protocol: Mapped[str | None] = mapped_column(String(16))
     rule_id: Mapped[str | None] = mapped_column(String(32))
     rule_level: Mapped[int | None] = mapped_column(Integer)

@@ -69,6 +69,11 @@ def parse(source, sensor, interface, subnet, content, now):
             if address not in net or address.is_multicast or address.is_unspecified:
                 raise ValueError("Neighbor outside the approved LAN.")
             event.update(kind="dhcp" if source == "dhcp" else "discovered", local_address=str(address))
+            if source == "neighbors" and "mac_address" in item:
+                mac = item["mac_address"]
+                if not isinstance(mac, str) or not re.fullmatch(r"[0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5}", mac):
+                    raise ValueError("Invalid neighbor MAC")
+                event.update(mac_address=mac.lower(), neighbor_state=item["state"])
         else:
             kind = item.get("event_type")
             if kind not in {"alert", "flow", "dns"}:
@@ -128,7 +133,7 @@ def import_events(session, organization_id, events, now):
     if not events:
         return 0
     result = session.execute(insert(LocalNetworkEvent).values(
-        [dict(event, organization_id=organization_id) for event in events]
+        [dict({"mac_address": None, "neighbor_state": None}, **event, organization_id=organization_id) for event in events]
     ).on_conflict_do_nothing(index_elements=["organization_id", "event_key"]).returning(LocalNetworkEvent.id))
     return len(list(result.scalars()))
 

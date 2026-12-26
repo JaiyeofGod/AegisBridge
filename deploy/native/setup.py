@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import platform
 import socket
+import signal
 import stat
 import subprocess
 import sys
@@ -53,10 +54,30 @@ def install(source, pin, destination, approved):
     return vm_stage.unpack(archive, location)
 
 
-def launch(location, approved, helper, mode="demo", account=False, reader=False, reader_media=None, reader_address=None, show_demo_credentials=False):
+def run_mac_guest(arguments):
+    """Keep the disk lock until the VM helper finishes its graceful stop."""
+    with subprocess.Popen(arguments) as child:
+        def forward(signum, _frame):
+            if child.poll() is None:
+                child.send_signal(signum)
+        previous = {sig: signal.signal(sig, forward) for sig in (signal.SIGINT, signal.SIGTERM)}
+        try:
+            code = child.wait()
+            if code:
+                raise subprocess.CalledProcessError(code, arguments)
+        finally:
+            for sig, handler in previous.items():
+                signal.signal(sig, handler)
+
+
+def launch(location, approved, helper, mode="demo", account=False, reader=False, reader_media=None, reader_address=None, show_demo_credentials=False, recover_account=False):
     selected = target(platform.system(), platform.machine())
     if mode not in {"demo", "live"} or (mode == "demo" and (account or reader)):
         raise ValueError("Unsupported native launch mode")
+    if recover_account and (not selected.startswith("macos/") or mode != "live" or account or reader or reader_media is not None):
+        raise ValueError("Recovery is a separate macOS Live launch")
+    if (recover_account or (account and selected.startswith("macos/"))) and not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise ValueError("Local terminal required for private account recovery")
     if show_demo_credentials and (mode != "demo" or not selected.startswith("macos/")
                                   or not sys.stdin.isatty() or not sys.stdout.isatty()):
         raise ValueError("Demo credential display requires macOS Demo and a local terminal")
@@ -117,9 +138,11 @@ def launch(location, approved, helper, mode="demo", account=False, reader=False,
             arguments.append("show-demo-credentials")
         if account:
             arguments.append("initial-account")
+        if recover_account:
+            arguments.append("recover-account")
         if reader_media is not None:
             arguments += ["reader", str(reader_media), reader_address]
-        if account:
+        if account or recover_account:
             # The host terminal does not inherit guest serial echo settings.
             import termios
             if not sys.stdin.isatty():
@@ -129,11 +152,11 @@ def launch(location, approved, helper, mode="demo", account=False, reader=False,
             private[3] &= ~termios.ECHO
             termios.tcsetattr(sys.stdin.fileno(), termios.TCSAFLUSH, private)
             try:
-                subprocess.run(arguments, check=True)
+                run_mac_guest(arguments)
             finally:
                 termios.tcsetattr(sys.stdin.fileno(), termios.TCSAFLUSH, original)
         else:
-            subprocess.run(arguments, check=True)
+            run_mac_guest(arguments)
     finally:
         os.close(fd)
 
@@ -158,7 +181,9 @@ def main():
     start.add_argument("--mode", choices=("demo", "live"), default="demo")
     start.add_argument("--show-demo-credentials", action="store_true",
                        help="macOS Demo only: display the password privately in the local terminal")
-    start.add_argument("--initial-account", action="store_true")
+    account = start.add_mutually_exclusive_group()
+    account.add_argument("--initial-account", action="store_true")
+    account.add_argument("--recover-account", action="store_true")
     start.add_argument("--wazuh-reader", action="store_true")
     start.add_argument("--reader-media", type=Path, help="Private, locally provisioned reader envelope; Windows/macOS only")
     start.add_argument("--reader-address", help="Approved private IPv4 indexer address, fixed port 9200")
@@ -191,7 +216,7 @@ def main():
             directory = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).parent
             launch(args.location, args.approved_dedicated_vm, directory / "native-macos-vm",
                    args.mode, args.initial_account, args.wazuh_reader, args.reader_media, args.reader_address,
-                   args.show_demo_credentials)
+                   args.show_demo_credentials, args.recover_account)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         parser.exit(1, "Native preview setup failed; existing state was not removed.\n")
 

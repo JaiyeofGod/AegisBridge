@@ -60,15 +60,23 @@ class Supervisor:
 
     def stop(self):
         self.stopping = True
-        for _, process in reversed(self.processes):
+        for name, process in reversed(self.processes):
             if process.poll() is None:
                 try:
-                    os.killpg(process.pid, signal.SIGTERM)
+                    if name == "postgres":
+                        # Fast shutdown rejects new work and checkpoints cleanly.
+                        process.send_signal(signal.SIGINT)
+                    else:
+                        os.killpg(process.pid, signal.SIGTERM)
                 except ProcessLookupError:
                     pass
             try:
-                process.wait(timeout=15)
+                process.wait(timeout=60 if name == "postgres" else 15)
             except subprocess.TimeoutExpired:
+                if name == "postgres":
+                    print("PostgreSQL is still shutting down; waiting to protect data.", flush=True)
+                    process.wait()
+                    continue
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
                 except ProcessLookupError:

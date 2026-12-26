@@ -16,6 +16,9 @@ function categoryFor(code: string): AssetRecord["category"] {
   if (code === "windows_endpoint" || code === "endpoint") return "endpoint";
   if (code === "linux_server") return "server";
   if (code === "network_device" || code === "security_platform") return "appliance";
+  if (code === "application" || code === "business_service") return "application";
+  if (code === "identity") return "identity";
+  if (code === "cloud") return "cloud";
   return "server";
 }
 

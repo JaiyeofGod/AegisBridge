@@ -454,3 +454,36 @@ def test_openapi_includes_auth_and_account_without_secret_fields(client: TestCli
     security = schemas["AccountSecurity"]["properties"]
     assert "password_authentication_configured" in security
     assert "password_hash" not in security
+
+
+def test_local_password_change_requires_csrf_and_current_password(client: TestClient) -> None:
+    replacement = "New-Disposable-Password-23!"
+    with SessionLocal() as session:
+        user = session.scalar(select(User).where(User.email == ADMIN_EMAIL))
+        assert user is not None
+        previous_origin = user.organization.data_origin
+        user.organization.data_origin = "operator"
+        session.commit()
+    try:
+        login = _login(client)
+        assert login.status_code == 200
+        headers = {"X-CSRF-Token": login.json()["csrf_token"]}
+        body = {"current_password": DEV_PASSWORD, "new_password": replacement}
+        assert client.post("/api/v1/auth/change-password", json=body).status_code == 403
+        assert client.post("/api/v1/auth/change-password", headers=headers,
+            json={**body, "current_password": "incorrect"}).status_code == 400
+        changed = client.post("/api/v1/auth/change-password", headers=headers, json=body)
+        assert changed.status_code == 200
+        assert changed.json()["authenticated"] is False
+        assert client.get("/api/v1/auth/session").json()["authenticated"] is False
+        assert _login(client).status_code == 401
+        assert _login(client, password=replacement).status_code == 200
+    finally:
+        with SessionLocal() as session:
+            user = session.scalar(select(User).where(User.email == ADMIN_EMAIL))
+            assert user is not None
+            user.organization.data_origin = previous_origin
+            credential = session.scalar(select(UserCredential).where(UserCredential.user_id == user.id))
+            assert credential is not None
+            credential.password_hash = hash_password(DEV_PASSWORD)
+            session.commit()

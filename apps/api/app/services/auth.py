@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.errors import ApiError
@@ -69,7 +69,7 @@ def authenticate_and_create_session(
     credential = (
         None
         if user is None
-        else session.scalar(select(UserCredential).where(UserCredential.user_id == user.id))
+        else session.scalar(select(UserCredential).where(UserCredential.user_id == user.id).with_for_update())
     )
 
     # Always perform Argon2 work (real hash or fixed dummy) before branching on outcome.
@@ -131,6 +131,38 @@ def authenticate_and_create_session(
     session.commit()
     session.refresh(auth_session)
     return raw_token, auth_session, to_current_user(user), csrf_token
+
+
+def change_password(session: Session, principal: AuthenticatedPrincipal, current: str, new: str):
+    """Local operator password change; revoke every session in the same transaction."""
+    if principal.data_origin != "operator":
+        raise ApiError(403, "forbidden", "Password changes require a local operator account.")
+    credential = session.scalar(select(UserCredential).where(
+        UserCredential.user_id == principal.user_id).with_for_update())
+    active_session = session.scalar(select(AuthSession).where(
+        AuthSession.user_id == principal.user_id,
+        AuthSession.human_id == principal.session_human_id,
+        AuthSession.revoked_at.is_(None),
+        AuthSession.expires_at > datetime.now(UTC)))
+    if active_session is None:
+        raise ApiError(401, "unauthenticated", "Authentication is required.")
+    if not verify_password_or_dummy(credential.password_hash if credential else None, current) or credential is None:
+        raise ApiError(400, "password_incorrect", "Current password is incorrect.")
+    if new == current or not 12 <= len(new) <= 1024:
+        raise ApiError(422, "invalid_password", "Choose a different password of at least 12 characters.")
+    user = session.get(User, principal.user_id)
+    if user is None or user.account_status.lower() != "active":
+        raise ApiError(403, "forbidden", "Account unavailable.")
+    credential.password_hash = hash_password(new)
+    session.execute(update(AuthSession).where(
+        AuthSession.user_id == principal.user_id,
+        AuthSession.revoked_at.is_(None)).values(revoked_at=datetime.now(UTC)))
+    record_audit_event(
+        session, organization_id=user.organization_id, action="LOCAL_PASSWORD_CHANGE",
+        object_type="user", object_id=user.human_id, result="success",
+        actor_user_id=user.id, actor_label=user.human_id,
+        detail="Password changed; all sessions revoked.")
+    session.commit()
 
 
 def issue_csrf_token(session: Session, *, principal: AuthenticatedPrincipal) -> str:

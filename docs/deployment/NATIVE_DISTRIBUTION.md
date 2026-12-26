@@ -370,3 +370,44 @@ in the serial application logs. The guest reports only delivery status.
 This flag is not supported in Live mode or on Windows/Linux; the old VM media
 cannot deliver the password through this new lane. Physical Mac authentication
 and repeated credential retrieval remain acceptance checks.
+
+### Mac preview reliability and local recovery candidate
+
+Use matching host setup and runtime media from the same revision in a new
+installation directory. Do not replace a previously installed disk image.
+Ctrl-C in the new Mac launcher requests guest shutdown over a fixed virtio lane;
+wait until the terminal prompt returns. PostgreSQL performs fast, checkpointed
+shutdown. Fresh appliance boots validate and remove only previous-boot runtime
+lock files, before services start. PostgreSQL performs its own WAL recovery;
+unexpected lock contents fail closed. Startup failure reports a nonzero result
+and powers off the guest rather than exiting PID 1.
+
+For a **new** Mac Live account, launch with `--mode live --initial-account`.
+The new recovery candidate is written to an exclusive owner-only file in the
+installation directory before account activation. Keep it offline only once
+the terminal confirms activation. For an existing account with its active
+recovery key, stop the VM and use `--mode live --recover-account` instead;
+enter the account email, active recovery key and replacement password privately.
+Successful reset rotates the recovery key and revokes sessions. Failed attempts
+do not activate the candidate. An older installation without an exported key
+is not retroactively certified; do not overwrite it.
+
+### Authorized host neighbor discovery (source preview)
+
+From a trusted local source checkout on the **host**, not inside the appliance:
+
+```sh
+python3 -m deploy.local.host_discovery --list-interfaces
+python3 -m deploy.local.host_discovery --interface en0 --subnet 192.168.1.0/24 --authorized --import-live --interval 60
+```
+
+Replace the interface and CIDR with your explicitly approved private LAN.
+On Windows use the numeric interface index, on Linux use the interface name.
+The optional import is administrator-authenticated against fixed loopback Live
+port 8788, with credentials entered privately, and stops when the host process
+exits or the session/API fails. No packets are probed, no DNS queries are issued,
+and the VM retains its NIC-free boundary. The Asset Inventory shows separately
+labeled cached observations, not an automatic Wazuh enrollment. MAC addresses
+are optional selected metadata; hostnames and reliable online/disconnected
+state are not provided by these caches. Mac support currently covers IPv4.
+The source preview does not install this collector as a background service.
