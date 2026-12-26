@@ -232,6 +232,36 @@ def network_observations(session: DbSession, principal: CurrentPrincipal):
             } for row in events]}
 
 
+@router.get("/business-services", dependencies=[Depends(require_permissions("asset.read"))])
+def business_services(session: DbSession, principal: CurrentPrincipal):
+    from app.models.organization import BusinessProcess
+    user = operator(session, principal)
+    rows = session.scalars(select(BusinessProcess).where(
+        BusinessProcess.organization_id == user.organization_id).order_by(BusinessProcess.name).limit(500)).all()
+    return {"items": [{"id": str(row.id), "name": row.name, "description": row.description} for row in rows]}
+
+
+
+@router.get("/network/devices", dependencies=[Depends(require_permissions("asset.read"))])
+def network_devices(session: DbSession, principal: CurrentPrincipal):
+    user = operator(session, principal)
+    # Latest cached observation per sensor/interface/address, not a managed asset.
+    event = LocalNetworkEvent
+    recent = select(event).where(event.organization_id == user.organization_id,
+        event.kind == "discovered", event.observed_at >= datetime.now(UTC) - local_network.RETENTION
+    ).distinct(event.sensor, event.interface, event.subnet, event.local_address).order_by(
+        event.sensor, event.interface, event.subnet, event.local_address, event.observed_at.desc()
+    ).subquery()
+    from sqlalchemy.orm import aliased
+    device = aliased(LocalNetworkEvent, recent)
+    rows = session.scalars(select(device).order_by(device.observed_at.desc()).limit(500)).all()
+    return {"items": [{"ip": row.local_address, "mac_address": row.mac_address,
+        "state": row.neighbor_state, "sensor": row.sensor, "interface": row.interface,
+        "subnet": row.subnet, "last_observed": row.observed_at,
+        "identity": "discovered_not_managed"} for row in rows]}
+
+
+
 class SnapshotImport(BaseModel):
     source: Literal["nvd", "kev", "epss", "osv"]
     sha256: str = Field(pattern=r"^[a-f0-9]{64}$")

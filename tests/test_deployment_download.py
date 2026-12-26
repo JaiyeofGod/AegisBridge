@@ -13,8 +13,8 @@ class DownloadTests(unittest.TestCase):
         name = agent.package_names("Linux", "amd64")[0]
         self.assertEqual(agent.package_urls(name), (
             agent.VENDOR + "apt/pool/main/w/wazuh-agent/" + name,
-            agent.VENDOR + "checksums/wazuh/4.14.9/" + name + ".sha512"))
-        for bad in ("../" + name, "https://example.test/x", name.replace("4.14.9", "4.14.8")):
+            agent.VENDOR + "checksums/wazuh/4.14.12/" + name + ".sha512"))
+        for bad in ("../" + name, "https://example.test/x", name.replace("4.14.12", "4.14.8")):
             with self.assertRaises(ValueError):
                 agent.package_urls(bad)
         digest = "a" * 128

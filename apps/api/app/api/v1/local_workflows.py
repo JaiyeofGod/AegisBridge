@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlalchemy import select, text
 from sqlalchemy.orm import selectinload
 
-from app.api.deps import CurrentPrincipal, DbSession, RequireCsrf, require_permissions
+from app.api.deps import CurrentPrincipal, DbSession, RequireCsrf, require_permissions, require_roles
 from app.api.errors import ApiError
 from app.models.dataset import Dataset, DatasetExperiment, DatasetVersion
 from app.models.evidence import Evidence, EvidenceControlLink
@@ -746,3 +746,54 @@ def list_sigma_reviews(session: DbSession, principal: CurrentPrincipal):
     return {"items": [{"id": d.human_id, "rule": d.sigma_reference, "collection": v.logic_summary,
                        "report": run.notes, "reviewed_at": run.ran_at.isoformat()} for d,v,run in rows[:100]],
             "truncated": len(rows) > 100, "coverage": "operator_report_not_independently_verified"}
+
+
+class ManualIndicator(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    indicator_subtype: Literal["ipv4", "ipv6", "domain", "url", "md5", "sha1", "sha256"]
+    value: str = Field(min_length=1, max_length=2048)
+    summary: str = Field(min_length=1, max_length=2000)
+
+
+@router.post("/indicators", dependencies=[Depends(require_roles("Administrator")),
+    Depends(require_permissions("threat_intel.read"))])
+def add_manual_indicator(body: ManualIndicator, session: DbSession, principal: RequireCsrf):
+    from app.models.threat_intel import ThreatIndicator, ThreatIntelSource
+    from app.integrations.threat_intel.normalize import normalize_domain, normalize_ip, normalize_hash, normalize_url
+    user = actor(session, principal)
+    subtype = body.indicator_subtype
+    if subtype in {"ipv4", "ipv6"}:
+        parsed = normalize_ip(body.value)
+        value = parsed[1] if parsed and parsed[0] == subtype else None
+        kind = "ip"
+    elif subtype == "domain":
+        value, kind = normalize_domain(body.value), "domain"
+    elif subtype == "url":
+        value, kind = normalize_url(body.value), "url"
+    else:
+        value, kind = normalize_hash(body.value, subtype), "file_hash"
+    if not value or not body.summary.strip():
+        raise ApiError(422, "invalid_indicator", "Check the indicator type, value and observation notes.")
+    # Serialize manual source initialization and duplicate detection.
+    session.execute(text("SELECT pg_advisory_xact_lock(18882149)"))
+    source = session.scalar(select(ThreatIntelSource).where(
+        ThreatIntelSource.organization_id == user.organization_id, ThreatIntelSource.provider == "local_manual"))
+    if source is None:
+        source = ThreatIntelSource(organization_id=user.organization_id, human_id=identifier("SRC"),
+            name="Local analyst observations", provider="local_manual", purpose="Manually recorded indicators",
+            connection_status="reference_only", notes="No external feed or automated verification.")
+        session.add(source)
+        session.flush()
+    if session.scalar(select(ThreatIndicator.id).where(ThreatIndicator.source_id == source.id,
+        ThreatIndicator.indicator_subtype == subtype, ThreatIndicator.normalized_value == value)):
+        raise ApiError(409, "duplicate_indicator", "This local indicator is already recorded.")
+    now = datetime.now(UTC)
+    row = ThreatIndicator(organization_id=user.organization_id, source_id=source.id,
+        human_id=identifier("IOC"), indicator_type=kind, indicator_subtype=subtype,
+        value=value, normalized_value=value, status="active", internal_match=False,
+        first_seen=now, last_seen=now, summary=body.summary.strip(), tags=["manual"])
+    session.add(row)
+    audit(session, user, "LOCAL_INDICATOR_CREATE", "indicator", row.human_id,
+          "Analyst observation recorded; not a confirmed compromise.")
+    session.commit()
+    return {"id": row.human_id, "status": "recorded"}

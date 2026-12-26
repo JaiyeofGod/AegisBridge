@@ -59,6 +59,7 @@ class OfflineWazuh(unittest.TestCase):
     def test_start_no_pull_and_reject_public_network(self):
         home = self.root / "home"
         home.mkdir(mode=0o700)
+        (home / "revision").write_text(wazuh.REVISION)
         (home / "offline-images.json").write_text(json.dumps(self.manifest))
         config = {"networks": {"default": {"internal": True}}, "services": {
             name: {"image": "wazuh/" + name.replace(".", "-") + ":" + wazuh.VERSION,
@@ -69,6 +70,26 @@ class OfflineWazuh(unittest.TestCase):
             offline.start(self.docker, home)
             self.assertEqual(run.call_args.args[2:], ("up", "-d", "--no-build", "--pull", "never"))
             config["networks"]["default"]["internal"] = False
+            run.return_value = json.dumps(config)
+            with self.assertRaises(ValueError):
+                offline.start(self.docker, home)
+
+    def test_legacy_start_uses_matching_cached_images_only(self):
+        home = self.root / "legacy"
+        home.mkdir(mode=0o700)
+        (home / "revision").write_text(wazuh.LEGACY_REVISION)
+        images = {name: "sha256:" + "a" * 64 for name in offline.release_images(wazuh.LEGACY_REVISION)}
+        (home / "offline-images.json").write_text(json.dumps({"images": images, "platform": "linux/amd64"}))
+        config = {"networks": {"default": {"internal": True}}, "services": {
+            name: {"image": "wazuh/" + name.replace(".", "-") + ":4.14.9",
+                   "networks": {"default": {}}}
+            for name in ("wazuh.manager", "wazuh.indexer", "wazuh.dashboard")}}
+        with patch.object(offline, "check_resources") as resources, patch.object(offline, "ensure_network"), \
+                patch.object(offline, "command", return_value=json.dumps(config)) as run:
+            offline.start(self.docker, home)
+            resources.assert_called_once_with(self.docker, home.parent, wazuh.LEGACY_REVISION)
+            self.assertEqual(run.call_args.args[2:], ("up", "-d", "--no-build", "--pull", "never"))
+            config["services"]["wazuh.manager"]["image"] = "wazuh/wazuh-manager:4.14.12"
             run.return_value = json.dumps(config)
             with self.assertRaises(ValueError):
                 offline.start(self.docker, home)

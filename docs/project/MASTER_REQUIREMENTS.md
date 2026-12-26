@@ -1741,7 +1741,7 @@ Run:
 - Wazuh Indexer
 - Wazuh Dashboard
 
-Pin deployment to the chosen 4.14.x patch release; current planning baseline is **Wazuh 4.14.9** (October 14, 2026).
+Pin deployment to the chosen 4.14.x patch release; current planning baseline is **Wazuh 4.14.12** (December 21, 2026).
 
 ---
 
@@ -2979,7 +2979,7 @@ Initial planning baseline:
 | Node | 24 LTS |
 | Python app baseline | 3.14.x |
 | PostgreSQL | 18 |
-| Wazuh | 4.14.9 planning baseline |
+| Wazuh | 4.14.12 planning baseline |
 | Suricata | 8.0.7 |
 
 Patch versions may move after testing; major architectural changes require documentation.

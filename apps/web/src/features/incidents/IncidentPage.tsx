@@ -1,7 +1,8 @@
-import { useDeferredValue, useMemo, useState } from "react";
+import { useLocation } from "react-router-dom";
+import { LocalWorkflowAction } from "@/features/local-operations/LocalOperationsPage";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { Button } from "@/components/buttons/Button";
 import { Panel } from "@/components/cards/Panel";
 import { SummaryMetric } from "@/components/cards/SummaryMetric";
 import { ErrorState } from "@/components/feedback/ErrorState";
@@ -58,7 +59,10 @@ export function IncidentPage() {
   const catalog = useIncidentCatalog();
   const [section, setSection] = useState<IncidentSectionId>("incidents");
   const [selectedId, setSelectedId] = useState("");
-  const [filters, setFilters] = useState<IncidentTableFilters>(emptyFilters);
+  const location = useLocation();
+  const requestedSearch = new URLSearchParams(location.search).get("search") ?? "";
+  const [filters, setFilters] = useState<IncidentTableFilters>({ ...emptyFilters, search: requestedSearch });
+  useEffect(() => { setFilters({ ...emptyFilters, search: requestedSearch }); }, [requestedSearch]);
   const deferredSearch = useDeferredValue(filters.search.trim());
   const query = useMemo(
     () => toIncidentQuery({ ...filters, search: deferredSearch }),
@@ -96,14 +100,7 @@ export function IncidentPage() {
           description="Coordinate decisions, containment, recovery, and follow-up."
           actions={
             <div className="flex flex-col items-end gap-2.5">
-              <Button
-                type="button"
-                disabled
-                title="Incident creation is not connected in this phase"
-                aria-label="Create incident (not connected in this phase)"
-              >
-                Create incident
-              </Button>
+              <LocalWorkflowAction label="Create incident" workflow="Create investigation" />
               <SimulatedDataBanner message={SEEDED_DATA_NOTE} />
               {catalog.dataUpdatedAt ? (
                 <p className="text-xs text-[var(--muted)]" data-testid="last-successful-fetch">

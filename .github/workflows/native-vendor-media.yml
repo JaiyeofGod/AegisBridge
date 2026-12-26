@@ -1,0 +1,75 @@
+name: Verified native Wazuh vendor acquisition
+on:
+  workflow_dispatch:
+    inputs:
+      architecture:
+        description: Exact Ubuntu 24.04 target architecture
+        type: choice
+        options: [amd64, arm64]
+        required: true
+      script_sha512:
+        description: Independently reviewed Wazuh assistant SHA512
+        type: string
+        required: true
+      manifest_sha512:
+        description: SHA512 of exact independently reviewed JSON member manifest
+        type: string
+        required: true
+      manifest_json:
+        description: Public vendor archive member path to SHA512 JSON (no secrets)
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ inputs.architecture == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    environment: native-vendor-build
+    timeout-minutes: 110
+    env:
+      ARCH: ${{ inputs.architecture }}
+      SCRIPT_PIN: ${{ inputs.script_sha512 }}
+      MANIFEST_PIN: ${{ inputs.manifest_sha512 }}
+      MEMBER_MANIFEST: ${{ inputs.manifest_json }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Validate independent public pins and input
+        run: |
+          set -euo pipefail
+          test "$(dpkg --print-architecture)" = "$ARCH"
+          [[ "$SCRIPT_PIN" =~ ^[0-9a-f]{128}$ ]]
+          [[ "$MANIFEST_PIN" =~ ^[0-9a-f]{128}$ ]]
+          umask 077
+          mkdir "$RUNNER_TEMP/vendor-build"
+          printf '%s' "$MEMBER_MANIFEST" > "$RUNNER_TEMP/vendor-build/members.json"
+          test "$(sha512sum "$RUNNER_TEMP/vendor-build/members.json" | cut -d ' ' -f1)" = "$MANIFEST_PIN"
+      - name: Acquire public packages inside a disposable connected builder
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/vendor-output"
+          # No runner credentials, Docker socket, writable checkout or host data in the builder.
+          docker run --rm --security-opt no-new-privileges \
+            --mount "type=bind,src=$PWD/deploy,dst=/src/deploy,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/vendor-build,dst=/pins,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/vendor-output,dst=/output" \
+            -e "SCRIPT_PIN=$SCRIPT_PIN" -e "MANIFEST_PIN=$MANIFEST_PIN" \
+            -e PYTHONPATH=/src -e PYTHONDONTWRITEBYTECODE=1 \
+            ubuntu:24.04 bash -euc '
+              apt-get update
+              apt-get install -y --no-install-recommends python3 curl ca-certificates gnupg gawk openssl
+              python3 -m deploy.native.wazuh_vendor_build /output/media \
+                --script-sha512 "$SCRIPT_PIN" --member-manifest /pins/members.json \
+                --manifest-sha512 "$MANIFEST_PIN" --approved-disposable-builder
+            '
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/vendor-output"
+          test -z "$(find "$RUNNER_TEMP/vendor-output" ! -type f ! -type d -print -quit)"
+      - name: Upload verified public vendor and dependency closure
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: wazuh-linux-${{ inputs.architecture }}-${{ github.sha }}
+          path: ${{ runner.temp }}/vendor-output/media/
+          if-no-files-found: error
+          retention-days: 7

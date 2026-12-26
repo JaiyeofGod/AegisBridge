@@ -10,9 +10,9 @@ from deploy.local import agent
 
 class AgentInstallTests(unittest.TestCase):
     def test_platform_selection(self):
-        self.assertEqual(agent.package_names("Darwin", "arm64"), ["wazuh-agent-4.14.9-1.arm64.pkg"])
-        self.assertEqual(agent.package_names("Windows", "AMD64"), ["wazuh-agent-4.14.9-1.msi"])
-        self.assertIn("wazuh-agent_4.14.9-1_amd64.deb", agent.package_names("Linux", "x86_64"))
+        self.assertEqual(agent.package_names("Darwin", "arm64"), ["wazuh-agent-4.14.12-1.arm64.pkg"])
+        self.assertEqual(agent.package_names("Windows", "AMD64"), ["wazuh-agent-4.14.12-1.msi"])
+        self.assertIn("wazuh-agent_4.14.12-1_amd64.deb", agent.package_names("Linux", "x86_64"))
         with self.assertRaises(ValueError):
             agent.package_names("Windows", "arm64")
 

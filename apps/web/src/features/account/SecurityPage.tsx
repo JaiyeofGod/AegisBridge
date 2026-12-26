@@ -1,5 +1,7 @@
+import { apiMutate } from "@/services/api-client";
+import { localLive } from "@/features/data-origin";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { Button } from "@/components/buttons/Button";
@@ -12,10 +14,11 @@ import { AccountLayout } from "@/features/account/AccountLayout";
 import { PrototypeAction } from "@/features/account/AccountActions";
 import { useAccountSecurityQuery } from "@/features/account/useAccountData";
 import { accountKeys } from "@/features/auth/auth-keys";
-import { useAuthActions } from "@/features/auth/useAuthSession";
+import { useAuthActions, useAuthStatus } from "@/features/auth/useAuthSession";
 import { logoutAllSessions } from "@/services/auth";
 
 export function SecurityPage() {
+  const auth = useAuthStatus();
   const securityQuery = useAccountSecurityQuery();
   const security = securityQuery.data;
   const queryClient = useQueryClient();
@@ -68,10 +71,8 @@ export function SecurityPage() {
               <AccountField label="Active sessions" value={String(security.activeSessionCount)} />
               <AccountField label="Last authenticated" value={security.lastAuthenticatedAt} />
               <div className="flex flex-wrap gap-2 pt-4">
-                <PrototypeAction
-                  label="Change password"
-                  reason="Password change is not connected in this phase."
-                />
+                {localLive && auth.user?.data_origin === "operator" ? <ChangePassword /> :
+                  <PrototypeAction label="Change password" reason="Requires a local operator account." />}
                 <PrototypeAction
                   label="Enable MFA"
                   reason="MFA enrollment is not available in this phase."
@@ -130,4 +131,47 @@ export function SecurityPage() {
       ) : null}
     </AccountLayout>
   );
+}
+
+function ChangePassword() {
+  const [open, setOpen] = useState(false);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const { clearAuthCaches } = useAuthActions();
+  const navigate = useNavigate();
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const current = String(data.get("current"));
+    const next = String(data.get("new"));
+    setError("");
+    if (next !== data.get("confirm") || next === current) {
+      setError("Enter a different password and matching confirmation.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await apiMutate("POST", "/api/v1/auth/change-password", { current_password: current, new_password: next });
+      form.reset();
+      await clearAuthCaches();
+      navigate("/signin", { replace: true });
+    } catch {
+      setError("Password change failed. Check your current password or try again later.");
+    } finally { setBusy(false); }
+  }
+  return <div className="w-full">
+    <Button type="button" variant="secondary" onClick={() => { setOpen(!open); setError(""); }} disabled={busy}>Change password</Button>
+    {open && <form className="mt-3 space-y-3" onSubmit={e => void submit(e)}>
+      <p className="text-sm text-[var(--muted)]">Changing your password signs out all sessions. Your existing offline recovery key is unchanged.</p>
+      {[["current", "Current password", "current-password"], ["new", "New password", "new-password"], ["confirm", "Confirm new password", "new-password"]].map(([name,label,autocomplete]) =>
+        <label key={name} className="block text-sm">{label}
+          <input className="mt-1 block w-full rounded border border-[var(--border)] bg-[var(--raised)] p-2" type="password" autoComplete={autocomplete} name={name} required minLength={name === "current" ? 1 : 12} maxLength={1024} disabled={busy} />
+        </label>
+      )}
+      {error && <p role="alert" className="text-sm text-[var(--critical)]">{error}</p>}
+      <Button type="submit" disabled={busy}>{busy ? "Saving…" : "Save new password"}</Button>
+    </form>}
+  </div>;
 }

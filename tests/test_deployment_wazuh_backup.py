@@ -35,6 +35,25 @@ class WazuhBackupTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "digest"):
                 backup.verify(folder, digest)
 
+    def test_legacy_catalog_requires_matching_images(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            tar(folder / "stack.tar", ["revision", "credentials.json", "docker-compose.yml"])
+            tar(folder / "test.tar", ["a"])
+            (folder / "retired.json").write_text("[]")
+            legacy, _ = backup.expected_images(wazuh.LEGACY_REVISION)
+            data = dict(format=1, revision=wazuh.LEGACY_REVISION, platform="linux/amd64",
+                        images={name: "sha256:" + "a" * 64 for name in legacy},
+                        volumes={"test": wazuh.PROJECT + "_test"},
+                        files={p.name: bundle.sha512(p) for p in folder.iterdir()})
+            catalog = folder / backup.MANIFEST
+            catalog.write_text(json.dumps(data))
+            self.assertEqual(backup.verify(folder, bundle.sha512(catalog)), data)
+            data["revision"] = wazuh.REVISION
+            catalog.write_text(json.dumps(data))
+            with self.assertRaises(ValueError):
+                backup.verify(folder, bundle.sha512(catalog))
+
     def test_traversal_and_symlink_descendant_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "archive.tar"

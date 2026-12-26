@@ -1,3 +1,5 @@
+import * as Dialog from "@radix-ui/react-dialog";
+import { useQueryClient } from "@tanstack/react-query";
 import { useId, useState, type FormEvent } from "react";
 import { Button } from "@/components/buttons/Button";
 import { Panel } from "@/components/cards/Panel";
@@ -28,6 +30,7 @@ const groups: { name: string; actions: Action[] }[] = [
     { label: "Import authorized sensor metadata", route: local + "/network/import", method: "POST", permissions: ["asset.read"], admin: true, fields: [choice("source", "Source", ["neighbors", "suricata", "dhcp"]), field("sensor", "Sensor name", 64), field("interface", "Interface", 64), field("subnet", "Approved private subnet (CIDR)", 43), file(2_000_000), approval("I own or have explicit permission to monitor this subnet.")], note: "Import existing passive records only; no network scanning or packet capture is initiated." },
   ] },
   { name: "Offline intelligence", actions: [
+    { label: "Add indicator", route: wf + "/indicators", method: "POST", permissions: ["threat_intel.read"], admin: true, fields: [choice("indicator_subtype", "Indicator type", ["ipv4", "ipv6", "domain", "url", "md5", "sha1", "sha256"]), field("value", "Indicator value", 2048), long("summary", "Observation notes")], note: "Manual local observation, not a confirmed compromise. No network lookups." },
     { label: "View snapshot freshness", route: local + "/intelligence/snapshots", method: "GET", permissions: ["vulnerability.read"] },
     { label: "View OSV references", route: local + "/intelligence/osv", method: "GET", permissions: ["vulnerability.read"] },
     { label: "Import verified snapshot", route: local + "/intelligence/import", method: "POST", permissions: ["vulnerability.manage"], admin: true, fields: [choice("source", "Source", ["nvd", "kev", "epss", "osv"]), {name: "source_date", label: "Source date", kind: "date"}, hash, file(2_000_000)] },
@@ -49,6 +52,7 @@ const groups: { name: string; actions: Action[] }[] = [
     { label: "Verify and export case manifest", route: wf + "/incidents/:item/manifest", method: "GET", permissions: ["incident.read", "alert.read", "risk.read", "vulnerability.read", "evidence.read", "evidence.download"], fields: [id("item", "Incident ID")] },
   ] },
   { name: "Governance and risk", actions: [
+    { label: "Record control assessment", route: "/api/v1/governance/controls/:item/tests", method: "POST", permissions: ["control.manage"], fields: [id("item", "Control ID"), choice("result", "Assessment result", ["pass", "fail", "partial", "inconclusive"]), long("notes", "Assessment notes", 8000)], note: "Records a manual control test, not automated assessment." },
     { label: "Create risk", route: wf + "/risks", method: "POST", permissions: ["risk.manage"], fields: [field("title", "Title"), long("statement", "Risk statement", 8000), {name:"likelihood",label:"Likelihood (1–5)",kind:"number",max:5}, {name:"impact",label:"Impact (1–5)",kind:"number",max:5}] },
     { label: "Import licensed framework references", route: wf + "/controls/import", method: "POST", permissions: ["control.manage"], fields: [choice("framework", "Framework", ["NIST-CSF", "CIS", "NIST-800-53", "NIST-800-171", "ISO-27001", "PCI-DSS"]), hash, file(500_000), approval("I have permission to use these references.")], note: "Existing controls will not be overwritten." },
     { label: "Create control reference", route: wf + "/controls", method: "POST", permissions: ["control.manage"], fields: [choice("framework", "Framework", ["NIST-CSF", "CIS", "NIST-800-53", "NIST-800-171", "ISO-27001", "PCI-DSS"]), field("code", "Control code", 32), field("title", "Operator-defined title")], note: "Operator-defined reference, not official framework equivalence or certification." },
@@ -81,6 +85,7 @@ const groups: { name: string; actions: Action[] }[] = [
 const inputClass = "min-h-10 w-full rounded-md border border-[var(--border)] bg-[var(--canvas)] px-3 py-2 text-[var(--text)]";
 function Operation({action}: {action: Action}) {
   const uid = useId();
+  const queryClient = useQueryClient();
   const [busy,setBusy] = useState(false);
   const [result,setResult] = useState<unknown>(undefined);
   const [error,setError] = useState("");
@@ -112,6 +117,7 @@ function Operation({action}: {action: Action}) {
         }
       }
       setResult(action.method === "GET" ? await apiGet<unknown>(route) : await apiMutate<unknown>(action.method, route, body));
+      if (action.method !== "GET") await queryClient.invalidateQueries();
     } catch (e) { setError(e instanceof Error ? e.message : "Operation failed."); }
     finally { setBusy(false); }
   }
@@ -128,7 +134,10 @@ function Operation({action}: {action: Action}) {
           f.kind === "long" ? <textarea id={uid+f.name} name={f.name} className={inputClass} rows={3} maxLength={f.max} required={!f.optional}/> :
           f.kind === "check" ? <input id={uid+f.name} name={f.name} type="checkbox" required/> :
           <input id={uid+f.name} name={f.name} className={inputClass} type={f.kind === "file" ? "file" : f.kind === "date" ? "date" : f.kind === "number" ? "number" : "text"} maxLength={f.kind === "text" || !f.kind ? f.max : undefined} min={f.kind === "number" ? 1 : undefined} max={f.kind === "number" ? f.max : undefined} required={!f.optional}/>}</div>)}
-      <Button type="submit" disabled={busy}>{busy ? "Working…" : action.method === "GET" ? "Load" : "Submit"}</Button>
+      <div className="flex gap-2">
+        <Button type="submit" disabled={busy}>{busy ? "Working…" : action.method === "GET" ? "Load" : "Submit"}</Button>
+        <Button type="reset" variant="secondary" disabled={busy} onClick={() => { setError(""); setResult(undefined); }}>Clear</Button>
+      </div>
     </form>
     {error && <p role="alert" className="mt-3 text-sm text-[var(--critical)]">{error}</p>}
     {result !== undefined && <div className="mt-4 space-y-2"><p role="status">Operation completed.</p><pre className="max-h-96 overflow-auto whitespace-pre-wrap break-all rounded border border-[var(--border)] p-3 text-xs">{JSON.stringify(result,null,2)}</pre><Button type="button" variant="secondary" onClick={download}>Save result locally</Button></div>}
@@ -149,3 +158,25 @@ export function LocalOperationsPage() {
   </PageContainer></AppShell>;
 }
 
+
+/** Use the same permission-checked workflow from its owning module. */
+export function LocalWorkflowAction({ label, workflow }: { label: string; workflow: string }) {
+  const auth = useAuthStatus();
+  const action = groups.flatMap(g => g.actions).find(a => a.label === workflow);
+  const allowed = localLive && auth.user?.data_origin === "operator" && action &&
+    action.permissions.every(p => auth.user?.permissions.includes(p)) &&
+    (!action.admin || auth.user?.roles.includes("Administrator"));
+  if (!allowed || !action) return <Button disabled title="Requires a permitted Local Live account">{label}</Button>;
+  return <Dialog.Root>
+    <Dialog.Trigger asChild><Button>{label}</Button></Dialog.Trigger>
+    <Dialog.Portal>
+      <Dialog.Overlay className="fixed inset-0 z-50 bg-black/60" />
+      <Dialog.Content className="fixed inset-x-4 top-[8vh] z-50 mx-auto max-h-[84vh] max-w-xl overflow-auto rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 text-[var(--text)]">
+        <Dialog.Title className="mb-2 text-lg font-semibold">{label}</Dialog.Title>
+        <Dialog.Description className="mb-3 text-sm text-[var(--muted)]">Save a record in this local workspace.</Dialog.Description>
+        <Operation action={action} />
+        <Dialog.Close asChild><Button variant="secondary" className="mt-4">Close</Button></Dialog.Close>
+      </Dialog.Content>
+    </Dialog.Portal>
+  </Dialog.Root>;
+}

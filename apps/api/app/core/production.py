@@ -89,7 +89,7 @@ def require_local_live(settings: Settings) -> None:
         issues.append("Live requires disabled public feeds; use verified offline media.")
     if settings.wazuh_enabled:
         try:
-            issues.extend(_wazuh_issues(settings, []))
+            issues.extend(_wazuh_issues(settings, [], allow_native_loopback=True))
         except ValueError:
             issues.append("WAZUH_INDEXER_URL is invalid.")
         if not settings.wazuh_verify_tls:
@@ -265,14 +265,19 @@ def _broker_issues(settings: Settings) -> list[str]:
     return []
 
 
-def _wazuh_issues(settings: Settings, notes: list[str]) -> list[str]:
+def _wazuh_issues(settings: Settings, notes: list[str], *, allow_native_loopback: bool = False) -> list[str]:
     if not settings.wazuh_enabled:
         notes.append("Optional Wazuh: disabled.")
         return []
     notes.append("Optional Wazuh: enabled.")
     issues: list[str] = []
     indexer = (settings.wazuh_indexer_url or "").strip()
-    if not _https_origin(indexer) or _hostname(indexer) in _LOCAL_HOSTS:
+    # The native local runtime has no service DNS outside its loopback-only
+    # namespace. Vendor-generated certificates may contain only an IP SAN.
+    # Permit exactly the fixed TLS indexer port in the local Live review;
+    # hosted production and every other loopback address remain rejected.
+    native = allow_native_loopback and indexer == "https://127.0.0.1:9200"
+    if not native and (not _https_origin(indexer) or _hostname(indexer) in _LOCAL_HOSTS):
         issues.append("WAZUH_INDEXER_URL must be an https indexer outside localhost.")
     if not (settings.wazuh_username or "").strip() or not (settings.wazuh_password or "").strip():
         issues.append("WAZUH_USERNAME and WAZUH_PASSWORD are required when Wazuh is enabled.")

@@ -48,7 +48,7 @@ Patch versions may move after testing. Major architectural changes require an AD
 | Celery | Deferred | Worker foundation not in this slice |
 | PyArrow | **26.0.0** | Parquet metadata and bounded scans for research datasets |
 | NumPy | **2.5.4** | CPU URL n-gram feed-forward baseline. No CUDA dependency |
-| Wazuh | **4.14.9** (`wazuh-docker` tag `v4.14.9`) | Specified, not installed. Do not use the repository `main` branch |
+| Wazuh | **4.14.12** (`wazuh-docker` tag `v4.14.12`) | Specified, not installed. Do not use the repository `main` branch |
 | Suricata | 8.0.7 | Lab phases |
 
 ---

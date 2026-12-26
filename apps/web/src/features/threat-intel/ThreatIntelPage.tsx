@@ -1,7 +1,7 @@
+import { LocalWorkflowAction } from "@/features/local-operations/LocalOperationsPage";
 import { useDeferredValue, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { Button } from "@/components/buttons/Button";
 import { Panel } from "@/components/cards/Panel";
 import { SummaryMetric } from "@/components/cards/SummaryMetric";
 import { ErrorState } from "@/components/feedback/ErrorState";
@@ -111,14 +111,7 @@ export function ThreatIntelPage() {
           description="Turn indicators and advisories into relevant investigative context."
           actions={
             <div className="flex flex-col items-end gap-2.5">
-              <Button
-                type="button"
-                disabled
-                title="Indicator intake is not connected in this phase"
-                aria-label="Add indicator (not connected in this phase)"
-              >
-                Add indicator
-              </Button>
+              <LocalWorkflowAction label="Add indicator" workflow="Add indicator" />
               {section === "attack" ? null : <SimulatedDataBanner message={originNote} />}
               {summary.dataUpdatedAt ? (
                 <p className="text-xs text-[var(--muted)]" data-testid="last-successful-fetch">

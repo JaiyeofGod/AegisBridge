@@ -25,7 +25,7 @@ class MacEnrollmentTests(unittest.TestCase):
 
             def run(args, **kwargs):
                 if args[-1] == "info":
-                    return SimpleNamespace(stdout='WAZUH_VERSION="v4.14.9"\nWAZUH_TYPE="agent"\n')
+                    return SimpleNamespace(stdout='WAZUH_VERSION="v4.14.12"\nWAZUH_TYPE="agent"\n')
                 if args[-1] == "status":
                     return SimpleNamespace(stdout="wazuh-agentd not running...\n")
                 if "print" in args:

@@ -10,9 +10,13 @@ import sys
 import tempfile
 from pathlib import Path
 
-VERSION = "4.14.9"
+VERSION = "4.14.12"
 UPSTREAM = "https://github.com/wazuh/wazuh-docker.git"
-REVISION = "56ece955b1107b7b62823afae5b7057e1dab9d98"
+REVISION = "08ed8401c0c2d15af5dbf9d165e0dfa0ff604878"
+LEGACY_REVISION = "56ece955b1107b7b62823afae5b7057e1dab9d98"
+STACK_RELEASES = {REVISION: VERSION, LEGACY_REVISION: "4.14.9"}
+CERT_GENERATORS = {REVISION: "wazuh/wazuh-certs-generator:0.0.5",
+                   LEGACY_REVISION: "wazuh/wazuh-certs-generator:0.0.4"}
 PROJECT = "aegisbridge-managed-wazuh"
 LINK = "aegisbridge-wazuh-link"
 ROOT = Path(__file__).resolve().parents[2]
@@ -53,7 +57,7 @@ def check_local_docker():
         raise ValueError("Managed Wazuh requires a local Unix Docker socket.")
 
 
-def check_resources():
+def check_resources(version=VERSION):
     check_local_docker()
     info = json.loads(run(["docker", "info", "--format", "{{json .}}"], capture_output=True).stdout)
     if info.get("SecurityOptions") and any("rootless" in s for s in info["SecurityOptions"]):
@@ -62,7 +66,7 @@ def check_resources():
     # Check the actual Docker VM kernel without changing its settings.
     limit = run([
         "docker", "run", "--rm", "--network", "none",
-        "--entrypoint", "/bin/cat", f"wazuh/wazuh-indexer:{VERSION}",
+        "--entrypoint", "/bin/cat", f"wazuh/wazuh-indexer:{version}",
         "/proc/sys/vm/max_map_count"
     ], capture_output=True).stdout.strip()
     if int(limit) < 262144:
@@ -277,6 +281,26 @@ done
     print("PASS Wazuh certificates generated and verified")
 
 
+def hardened_enrollment_ciphers(source):
+    """Migrate the old vendor TLS 1.2 default; do not rewrite custom policies."""
+    matches = re.findall(r"<auth>\s*[\s\S]*?</auth>", source)
+    if len(matches) != 1:
+        raise ValueError("Unexpected managed enrollment configuration.")
+    auth = matches[0]
+    ciphers = re.findall(r"<ciphers>([^<]*)</ciphers>", auth)
+    if not ciphers:
+        return source  # Wazuh 4.14.12's built-in default applies.
+    if len(ciphers) != 1:
+        raise ValueError("Unexpected enrollment cipher configuration.")
+    old = "HIGH:!ADH:!EXP:!MD5:!RC4:!3DES:!CAMELLIA:@STRENGTH"
+    if ciphers[0] == old:
+        return source.replace(auth, auth.replace("<ciphers>" + old + "</ciphers>",
+                              "<ciphers>" + old.replace(":@STRENGTH", ":!kRSA:@STRENGTH") + "</ciphers>"), 1)
+    if "!kRSA" not in ciphers[0].split(":"):
+        raise ValueError("Custom enrollment cipher policy requires review to exclude static RSA.")
+    return source
+
+
 def local_enrollment_config(source):
     # authd must run for manage_agents to register the agent in global.db.
     # Keep its local Unix socket but explicitly disable TCP enrollment.
@@ -364,7 +388,7 @@ def prepare():
         # JSON is valid YAML; hash strings contain no Compose interpolation.
         internal.write_text(json.dumps(users(creds), indent=2) + "\n")
         manager = stack / "config/wazuh_cluster/wazuh_manager.conf"
-        manager.write_text(local_enrollment_config(manager.read_text()))
+        manager.write_text(local_enrollment_config(hardened_enrollment_ciphers(manager.read_text())))
         (stack / "credentials.json").write_text(json.dumps(creds) + "\n")
         (stack / "credentials.json").chmod(0o600)
         (stack / "revision").write_text(REVISION + "\n")
@@ -376,11 +400,20 @@ def prepare():
     print("Prepared local Wazuh stack. Run start when ready.")
 
 
+def stack_revision(folder):
+    marker = folder / "revision"
+    if marker.is_symlink() or not marker.is_file():
+        raise ValueError("Missing managed stack revision.")
+    revision = marker.read_text().strip()
+    if revision not in STACK_RELEASES:
+        raise ValueError("Managed stack revision differs. Do not overwrite existing state.")
+    return revision
+
+
 def validated_home():
     if not HOME.is_dir() or HOME.is_symlink() or HOME.stat().st_mode & 0o077:
         raise ValueError("Prepare a private managed Wazuh stack first.")
-    if (HOME / "revision").read_text().strip() != REVISION:
-        raise ValueError("Managed stack revision differs. Do not overwrite existing state.")
+    stack_revision(HOME)
     return HOME
 
 
@@ -397,12 +430,15 @@ def ensure_network():
 
 def start():
     stack = validated_home()
+    revision = stack_revision(stack)
+    if revision != REVISION:
+        print("WARNING: existing 4.14.9 managed stack; backup and validated migration required before production.")
     if (stack / "offline-images.json").exists():
         from deploy.local import offline_wazuh, offline_bundle
         offline_wazuh.start(offline_bundle.LocalDocker(), stack)
         print("Started verified offline Wazuh. Check readiness before connection.")
         return
-    check_resources()
+    check_resources(STACK_RELEASES[revision])
     from deploy.local.lab_network import verify_binding
     verify_binding(stack)
     ensure_network()
@@ -584,7 +620,7 @@ def repair_certificates():
     try:
         run(["docker", "run", "--rm", "--network", "none", "--user", "0:0",
              "-v", f"{directory}:/certificates", "-v", f"{ca_directory}:/app-ca",
-             "--entrypoint", "/bin/bash", "wazuh/wazuh-certs-generator:0.0.4",
+             "--entrypoint", "/bin/bash", CERT_GENERATORS[stack_revision(stack)],
              "-ec", STRICT_CERTS + '\ninstall_strict_certs "$1" yes', "aegis-certs", owner],
             capture_output=True)
     except (OSError, subprocess.CalledProcessError):

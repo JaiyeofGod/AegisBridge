@@ -22,6 +22,7 @@ from app.schemas.auth import (
     CurrentUser,
     LoginRequest,
     LoginResponse,
+    PasswordChangeRequest,
     SessionStatus,
 )
 from app.security.csrf import CSRF_HEADER_NAME
@@ -102,6 +103,23 @@ def login(
     _set_session_cookie(response, token, settings)
     _no_store(response)
     return LoginResponse(**user.model_dump(), csrf_token=csrf_token)
+
+
+@router.post("/change-password", response_model=SessionStatus)
+def change_password(
+    body: PasswordChangeRequest,
+    response: Response,
+    session: DbSession,
+    principal: RequireCsrf,
+    settings: Annotated[Settings, Depends(get_settings_dep)],
+) -> SessionStatus:
+    limiter = get_login_rate_limiter(settings.login_rate_limit, settings.login_rate_window_seconds)
+    if not limiter.allow("password-change:" + str(principal.user_id)):
+        raise ApiError(429, "password_change_limited", "Try again later.")
+    auth_service.change_password(session, principal, body.current_password, body.new_password)
+    _clear_session_cookie(response, settings)
+    _no_store(response)
+    return SessionStatus(authenticated=False)
 
 
 @router.post("/logout", response_model=SessionStatus)

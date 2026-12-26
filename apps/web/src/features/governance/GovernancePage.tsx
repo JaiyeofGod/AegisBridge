@@ -1,3 +1,4 @@
+import { LocalWorkflowAction } from "@/features/local-operations/LocalOperationsPage";
 import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "react-router-dom";
 
@@ -82,14 +83,7 @@ export function GovernancePage() {
           description="Manage control assurance, evidence, and review obligations."
           actions={
             <div className="flex flex-col items-end gap-2.5">
-              <Button
-                type="button"
-                disabled
-                title="Assessment creation is not connected in this phase"
-                aria-label="New assessment (not connected in this phase)"
-              >
-                New assessment
-              </Button>
+              <LocalWorkflowAction label="New assessment" workflow="Record control assessment" />
               <SimulatedDataBanner message={SEEDED_DATA_NOTE} />
               {governance.dataUpdatedAt ? (
                 <p className="text-xs text-[var(--muted)]" data-testid="last-successful-fetch">

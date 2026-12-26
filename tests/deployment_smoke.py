@@ -425,43 +425,72 @@ def browser_test(pw, password):
                 page.get_by_test_id("monitoring-status").wait_for()
                 page.get_by_text("Device monitoring", exact=True).wait_for()
                 page.get_by_test_id("health-history").wait_for()
-                page.get_by_text("Add device", exact=True).click()
+                guide = page.get_by_test_id("add-device-guide")
+                guide.locator("summary").click()
+                add = guide.get_by_test_id("prepare-device")
                 name = page.get_by_label("Unique device name")
                 consent = page.get_by_role("checkbox", name="I own or administer", exact=False)
                 name.fill("unsafe;name")
                 consent.check()
+                check(add.is_disabled(), "Unsafe name enabled registration")
                 check(page.get_by_test_id("device-register-command").count() == 0,
                       "Unsafe name produced a registration command")
                 name.fill("ci-endpoint")
                 check(page.get_by_test_id("device-register-command").count() == 0,
                       "Registration command without approval")
+                check(add.is_disabled(), "Registration enabled without approval")
                 consent.check()
+                check(add.is_enabled(), "Approved valid endpoint did not enable registration")
+                check(page.get_by_test_id("device-register-command").count() == 0,
+                      "Registration command shown before explicit Add device action")
+                add.click()
                 check("--name ci-endpoint --apply" in page.get_by_test_id("device-register-command").inner_text(),
                       "Registration command missing")
                 page.get_by_role("button", name="Copy registration command").wait_for()
                 page.get_by_role("button", name="Copy enrollment command").wait_for()
                 check("ci-endpoint.key" in page.get_by_test_id("device-enroll-command").inner_text(),
                       "Linux key import command missing")
+                consent.uncheck()
+                check(add.is_disabled(), "Revoked approval did not disable registration")
+                check(page.get_by_test_id("device-register-command").count() == 0,
+                      "Revoked approval left a registration command visible")
+                consent.check()
+                check(page.get_by_test_id("device-register-command").count() == 0,
+                      "Reapproval bypassed explicit Add device action")
+                add.click()
+                page.get_by_test_id("device-register-command").wait_for()
                 page.get_by_label("Device operating system").select_option("windows")
                 page.get_by_label("Manager lab IPv4").fill("192.168.56.10;bad")
                 page.get_by_label("Endpoint lab IPv4").fill("192.168.56.11")
                 consent.check()
+                check(add.is_disabled(), "Invalid remote manager enabled registration")
                 check(page.get_by_test_id("device-enroll-command").count() == 0,
                       "Invalid remote manager generated a command")
                 page.get_by_label("Manager lab IPv4").fill("192.168.56.10")
                 consent.check()
+                add.click()
                 check("--agent-ip 192.168.56.11" in page.get_by_test_id("device-register-command").inner_text(),
                       "Remote registration missing source address")
                 check("windows-agent.ps1" in page.get_by_test_id("device-enroll-command").inner_text() and "-Download" in page.get_by_test_id("device-enroll-command").inner_text(),
                       "Native PowerShell setup command missing")
                 page.get_by_label("Device operating system").select_option("macos")
                 consent.check()
+                add.click()
                 check("agent setup --download" in page.get_by_test_id("device-enroll-command").inner_text(),
                       "macOS setup command missing")
                 check("read -r KEY_FILE" in page.get_by_test_id("device-enroll-command").inner_text(),
                       "Local key file prompt missing")
                 check("--manager-ip 192.168.56.10" in page.get_by_test_id("device-enroll-command").inner_text(),
                       "macOS remote manager argument missing")
+                guide.get_by_role("button", name="Clear", exact=True).click()
+                check(name.input_value() == "", "Clear did not reset endpoint name")
+                check(guide.get_by_label("Device operating system").input_value() == "linux",
+                      "Clear did not reset endpoint platform")
+                check(not consent.is_checked() and add.is_disabled(),
+                      "Clear did not reset approval")
+                check(page.get_by_test_id("device-register-command").count() == 0
+                      and page.get_by_test_id("device-enroll-command").count() == 0,
+                      "Clear left enrollment commands visible")
                 inventory_pagination_browser(page)
             if route == "soc":
                 page.get_by_text("Wazuh level 7", exact=True).first.wait_for()

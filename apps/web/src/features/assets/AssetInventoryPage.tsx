@@ -1,3 +1,5 @@
+import { useAuthStatus } from "@/features/auth/useAuthSession";
+import { fetchDirectoryUsers } from "@/services/directory";
 import { useDeferredValue, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
@@ -89,13 +91,11 @@ export function AssetInventoryPage() {
     if (section === "business-services") {
       return assets.filter(
         (asset) =>
-          asset.category === "application" ||
-          asset.category === "server" ||
-          asset.category === "cloud",
+          asset.category === "application",
       );
     }
     if (section === "identities") {
-      return assets.filter((asset) => asset.category === "identity" || asset.category === "cloud");
+      return assets.filter((asset) => asset.category === "identity");
     }
     if (section === "data-quality") {
       return assets.filter(
@@ -147,6 +147,7 @@ export function AssetInventoryPage() {
         />
 
         {localLive && <MonitoringPanel />}
+        {localLive && <DiscoveredDevices />}
         {catalog.isPending ? <LoadingState label="Updating" rows={4} /> : null}
         {catalog.isError ? (
           <ErrorState
@@ -181,6 +182,9 @@ export function AssetInventoryPage() {
                 setPage(1);
               }}
             />
+            {section === "identities" && <IdentityDirectory />}
+            {section === "business-services" && localLive && <BusinessServices />}
+            {section === "data-quality" && <p className="text-sm text-[var(--muted)]">Assets missing an owner or current reporting telemetry on the selected inventory page.</p>}
             <section aria-labelledby="asset-summary-heading">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <h2
@@ -395,13 +399,14 @@ function AddDeviceGuide() {
   const [manager, setManager] = useState("");
   const [endpoint, setEndpoint] = useState("");
   const [authorized, setAuthorized] = useState(false);
+  const [prepared, setPrepared] = useState(false);
   const valid = /^[a-z0-9][a-z0-9-]{0,62}$/.test(name);
   const networkValid = !remote || (privateLabIp(manager) && privateLabIp(endpoint) && manager !== endpoint);
   const managerFlag = remote ? " --manager-ip " + manager : "";
   const windowsManagerFlag = remote ? " -ManagerIp " + manager : "";
   const register = "python3 -m deploy.local.wazuh register --name " + name + (remote ? " --agent-ip " + endpoint : "") + " --apply";
   return (
-    <details className="w-full max-w-xl rounded-[var(--radius-control)] border border-[var(--border)] p-3 text-sm">
+    <details data-testid="add-device-guide" className="w-full max-w-xl rounded-[var(--radius-control)] border border-[var(--border)] p-3 text-sm">
       <summary className="cursor-pointer font-semibold">Add device</summary>
       <div className="mt-3 space-y-3">
         <p>Enroll a new authorized endpoint. Run commands locally; enrollment keys never enter the browser.</p>
@@ -413,7 +418,7 @@ function AddDeviceGuide() {
             onChange={(event) => {
               setPlatform(event.target.value);
               setRemote(event.target.value !== "linux");
-              setAuthorized(false);
+              setPrepared(false); setAuthorized(false);
             }}
           >
             <option value="linux">Linux</option>
@@ -424,7 +429,7 @@ function AddDeviceGuide() {
         <label className="block">
           Connection
           <select className="mt-1 block w-full rounded border border-[var(--border)] bg-[var(--raised)] p-2"
-            value={remote ? "remote" : "local"} onChange={(event) => { setRemote(event.target.value === "remote"); setAuthorized(false); }}>
+            value={remote ? "remote" : "local"} onChange={(event) => { setRemote(event.target.value === "remote"); setPrepared(false); setAuthorized(false); }}>
             {platform === "linux" ? <option value="local">Same Linux host</option> : null}
             <option value="remote">Separate isolated lab device</option>
           </select>
@@ -433,10 +438,10 @@ function AddDeviceGuide() {
           <>
             <p>Enable the isolated lab listener on the managed server using the README first. No default gateway on the lab adapter.</p>
             <label className="block">Manager lab IPv4
-              <input className="mt-1 block w-full rounded border border-[var(--border)] bg-[var(--raised)] p-2" value={manager} onChange={(event) => { setManager(event.target.value); setAuthorized(false); }} placeholder="192.168.56.10" />
+              <input className="mt-1 block w-full rounded border border-[var(--border)] bg-[var(--raised)] p-2" value={manager} onChange={(event) => { setManager(event.target.value); setPrepared(false); setAuthorized(false); }} placeholder="192.168.56.10" />
             </label>
             <label className="block">Endpoint lab IPv4
-              <input className="mt-1 block w-full rounded border border-[var(--border)] bg-[var(--raised)] p-2" value={endpoint} onChange={(event) => { setEndpoint(event.target.value); setAuthorized(false); }} placeholder="192.168.56.11" />
+              <input className="mt-1 block w-full rounded border border-[var(--border)] bg-[var(--raised)] p-2" value={endpoint} onChange={(event) => { setEndpoint(event.target.value); setPrepared(false); setAuthorized(false); }} placeholder="192.168.56.11" />
             </label>
             {!networkValid ? <p className="text-xs text-[var(--muted)]">Use two different private IPv4 addresses.</p> : null}
           </>
@@ -448,15 +453,23 @@ function AddDeviceGuide() {
             value={name}
             maxLength={63}
             placeholder="lab-endpoint"
-            onChange={(event) => { setName(event.target.value); setAuthorized(false); }}
+            onChange={(event) => { setName(event.target.value); setPrepared(false); setAuthorized(false); }}
           />
         </label>
         <p className="text-xs text-[var(--muted)]">Lowercase letters, digits and hyphens only.</p>
         <label className="flex items-start gap-2">
-          <input type="checkbox" checked={authorized} onChange={(event) => setAuthorized(event.target.checked)} />
+          <input type="checkbox" checked={authorized} onChange={(event) => { setPrepared(false); setAuthorized(event.target.checked); }} />
           <span>I own or administer this new endpoint and have verified the network is isolated.</span>
         </label>
-        {valid && networkValid && authorized ? (
+        <div className="flex gap-2">
+          <Button data-testid="prepare-device" type="button" disabled={!valid || !networkValid || !authorized} onClick={() => setPrepared(true)}>Add device</Button>
+          <Button type="button" variant="secondary" onClick={() => {
+            setPrepared(false); setName(""); setPlatform("linux"); setRemote(false);
+            setManager(""); setEndpoint(""); setAuthorized(false);
+          }}>Clear</Button>
+        </div>
+        <p className="text-xs text-[var(--muted)]">Add device prepares enrollment instructions. The endpoint is added to monitoring only after the agent connects.</p>
+        {prepared && valid && networkValid && authorized ? (
           <div className="space-y-2">
             <p className="font-semibold">1. Register on the managed server</p>
             <CommandCopy key={register} command={register} testId="device-register-command" label="registration command" />
@@ -580,3 +593,48 @@ function mergeOptions(base: FilterOption[], extra: string[]): FilterOption[] {
   return [...base, ...additions];
 }
 
+
+function DiscoveredDevices() {
+  const discovery = useQuery({
+    queryKey: ["assets", "discovered-devices"],
+    queryFn: () => apiGet<{items: Array<{ip: string; mac_address: string | null; state: string | null; sensor: string; interface: string; subnet: string; last_observed: string; identity: string}>}>("/api/v1/local/network/devices"),
+    refetchInterval: 60000,
+    retry: false,
+  });
+  return <Panel title="Discovered network devices" description="Authorized host neighbor-cache observations, separate from Wazuh-managed inventory. Last observed is not proof of current connectivity.">
+    {discovery.isPending && <LoadingState label="Loading discovered devices" />}
+    {discovery.isError && <ErrorState title="Discovery inventory unavailable" description="Check the local API." onRetry={() => void discovery.refetch()} />}
+    {discovery.data && <div className="overflow-auto">
+      {!discovery.data.items.length ? <p className="text-sm text-[var(--muted)]">No authorized network observations imported.</p> :
+        <table className="w-full text-left text-sm"><thead><tr>{["IP address", "MAC address", "Host interface", "Cache state", "Last observed"].map(h => <th key={h} className="p-2">{h}</th>)}</tr></thead><tbody>
+          {discovery.data.items.map(d => <tr key={JSON.stringify([d.sensor,d.interface,d.subnet,d.ip])} className="border-t border-[var(--border)]">
+            <td className="p-2">{d.ip}</td><td className="p-2">{d.mac_address ?? "Not recorded"}</td><td className="p-2">{d.sensor} / {d.interface}</td><td className="p-2">{d.state ?? "Not recorded"}</td><td className="p-2">{formatTimestamp(d.last_observed)}</td>
+          </tr>)}
+        </tbody></table>}
+    </div>}
+  </Panel>;
+}
+
+function IdentityDirectory() {
+  const auth = useAuthStatus();
+  const allowed = auth.user?.permissions.includes("directory.read") === true;
+  const [page, setPage] = useState(1);
+  const directory = useQuery({queryKey: ["asset-identity-directory", page], queryFn: () => fetchDirectoryUsers({page, pageSize: 20}), enabled: allowed, retry: false});
+  return <Panel title="Local identities" description="Active workspace accounts available in the authorized operational directory. Not an external identity-provider scan.">
+    {!allowed ? <p>Directory permission required.</p> : directory.isPending ? <LoadingState label="Loading identities" /> :
+      directory.isError ? <ErrorState title="Directory unavailable" description="Could not read local identities." onRetry={() => void directory.refetch()} /> :
+      <><ul className="divide-y divide-[var(--border)]">{directory.data?.items.map(u => <li key={u.id} className="py-2">{u.display_name} · {u.department ?? "No department"} · {u.account_status}</li>)}</ul>
+      {!directory.data?.total && <p>No directory identities recorded.</p>}
+      <div className="mt-3 flex gap-2"><Button disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</Button><Button disabled={page * 20 >= (directory.data?.total ?? 0)} onClick={() => setPage(page + 1)}>Next</Button></div></>}
+  </Panel>;
+}
+
+function BusinessServices() {
+  const services = useQuery({queryKey: ["local-business-services"], queryFn: () => apiGet<{items: Array<{id: string; name: string; description: string | null}>}>("/api/v1/local/business-services"), retry: false});
+  return <Panel title="Recorded business services" description="Local workspace business-process records, not inferred from endpoint names.">
+    {services.isPending ? <LoadingState label="Loading business services" /> :
+      services.isError ? <ErrorState title="Business services unavailable" description="Could not read local records." onRetry={() => void services.refetch()} /> :
+      services.data?.items.length ? <ul className="divide-y divide-[var(--border)]">{services.data.items.map(service => <li key={service.id} className="py-2"><p className="font-medium">{service.name}</p><p className="text-sm text-[var(--muted)]">{service.description ?? "No description recorded"}</p></li>)}</ul> :
+      <p>No business services recorded in this workspace.</p>}
+  </Panel>;
+}

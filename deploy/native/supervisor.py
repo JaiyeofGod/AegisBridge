@@ -41,7 +41,7 @@ class Supervisor:
             if process.poll() is not None:
                 raise ServiceFailure(f"{name} exited; inspect its private log")
 
-    def wait_ready(self, probe: Callable[[], bool], timeout: float = 90):
+    def wait_ready(self, probe: Callable[[], bool], timeout: float = 90, label: str = "service"):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             self.check()
@@ -51,7 +51,7 @@ class Supervisor:
                 self.check()
                 return
             time.sleep(0.2)
-        raise ServiceFailure("Native service readiness timed out")
+        raise ServiceFailure(f"Native {label} readiness timed out; inspect its private log")
 
     def monitor(self):
         while not self.stopping:
@@ -60,15 +60,23 @@ class Supervisor:
 
     def stop(self):
         self.stopping = True
-        for _, process in reversed(self.processes):
+        for name, process in reversed(self.processes):
             if process.poll() is None:
                 try:
-                    os.killpg(process.pid, signal.SIGTERM)
+                    if name == "postgres":
+                        # Fast shutdown rejects new work and checkpoints cleanly.
+                        process.send_signal(signal.SIGINT)
+                    else:
+                        os.killpg(process.pid, signal.SIGTERM)
                 except ProcessLookupError:
                     pass
             try:
-                process.wait(timeout=15)
+                process.wait(timeout=60 if name == "postgres" else 15)
             except subprocess.TimeoutExpired:
+                if name == "postgres":
+                    print("PostgreSQL is still shutting down; waiting to protect data.", flush=True)
+                    process.wait()
+                    continue
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
                 except ProcessLookupError:

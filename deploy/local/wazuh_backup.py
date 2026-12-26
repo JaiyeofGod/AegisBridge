@@ -23,6 +23,11 @@ SERVICES = {"wazuh.manager", "wazuh.indexer", "wazuh.dashboard"}
 REQUIRED_IMAGES = set(offline.IMAGES[:3])
 
 
+def expected_images(revision):
+    images = offline.release_images(revision)
+    return set(images[:3]), set(images)
+
+
 def project_containers(docker, project, *, all=False):
     return docker.run("ps", *( ["-a"] if all else []), "--filter", "label=com.docker.compose.project=" + project,
                       "--format", "{{.ID}}").splitlines()
@@ -34,11 +39,12 @@ def stopped(docker):
 
 
 def config_volumes(docker, home):
+    version = wazuh.STACK_RELEASES[wazuh.stack_revision(home)]
     config = json.loads(offline.command(docker, home, "config", "--format", "json"))
     if set(config["services"]) != SERVICES:
         raise ValueError("Unexpected managed service configuration.")
     for name, service in config["services"].items():
-        if service.get("image") != "wazuh/" + name.replace(".", "-") + ":" + wazuh.VERSION:
+        if service.get("image") != "wazuh/" + name.replace(".", "-") + ":" + version:
             raise ValueError("Unexpected managed image.")
         for mount in service.get("volumes", []):
             if mount.get("type") == "bind" and not Path(mount["source"]).resolve().is_relative_to(home.resolve()):
@@ -69,12 +75,13 @@ def inspect_volume(docker, key, name):
 
 
 def images_for(docker, home):
+    required, complete = expected_images(wazuh.stack_revision(home))
     available = docker.images()
     if (home / "offline-images.json").is_file():
         images = json.loads((home / "offline-images.json").read_text())["images"]
     else:
-        images = {name: available[name] for name in REQUIRED_IMAGES}
-    if set(images) not in (REQUIRED_IMAGES, set(offline.IMAGES)) or any(not bundle.IMAGE_ID.fullmatch(v) for v in images.values()):
+        images = {name: available[name] for name in required}
+    if set(images) not in (required, complete) or any(not bundle.IMAGE_ID.fullmatch(v) for v in images.values()):
         raise ValueError("Unexpected managed image identities.")
     docker.verify_images(images, docker.platform())
     # When stopped containers exist, check the exact image used rather than a moved tag.
@@ -153,6 +160,8 @@ def backup(destination, docker, home=None):
     if destination.is_relative_to(home.resolve()) or home.resolve().is_relative_to(destination):
         raise ValueError("Choose a separate private backup directory.")
     wazuh.private_directory(destination.parent)
+    revision = wazuh.stack_revision(home)
+    version = wazuh.STACK_RELEASES[revision]
     with lifecycle_lock(home):
         stopped(docker)
         volumes = config_volumes(docker, home)
@@ -160,7 +169,7 @@ def backup(destination, docker, home=None):
         for key, name in volumes.items():
             inspect_volume(docker, key, name)
         destination.mkdir(mode=0o700)
-        image = images[f"wazuh/wazuh-manager:{wazuh.VERSION}"]
+        image = images[f"wazuh/wazuh-manager:{version}"]
         tar_command(docker, image, home, destination / "stack.tar", kind="bind")
         safe_archive(destination / "stack.tar", config=True)
         for key, name in volumes.items():
@@ -172,7 +181,7 @@ def backup(destination, docker, home=None):
         records = lifecycle_records(home)
         private_write(destination / "retired.json", json.dumps(records, sort_keys=True).encode())
         stopped(docker)
-        data = dict(format=1, revision=wazuh.REVISION, platform=docker.platform(), images=images,
+        data = dict(format=1, revision=revision, platform=docker.platform(), images=images,
                     volumes=volumes, files={f.name: bundle.sha512(f) for f in destination.iterdir()})
         private_write(destination / MANIFEST, (json.dumps(data, sort_keys=True) + "\n").encode())
         return bundle.sha512(destination / MANIFEST)
@@ -188,10 +197,11 @@ def verify(folder, digest):
         raise ValueError("Backup catalog digest mismatch.")
     data = json.loads(raw)
     if (set(data) != {"format", "revision", "platform", "images", "volumes", "files"} or type(data["format"]) is not int
-            or data["format"] != 1 or data["revision"] != wazuh.REVISION or data["platform"] not in {"linux/amd64", "linux/arm64"}):
+            or data["format"] != 1 or data["revision"] not in wazuh.STACK_RELEASES or data["platform"] not in {"linux/amd64", "linux/arm64"}):
         raise ValueError("Unsupported backup catalog.")
     images, volumes, files = data["images"], data["volumes"], data["files"]
-    if (set(images) not in (REQUIRED_IMAGES, set(offline.IMAGES)) or any(not bundle.IMAGE_ID.fullmatch(v) for v in images.values())
+    required, complete = expected_images(data["revision"])
+    if (set(images) not in (required, complete) or any(not bundle.IMAGE_ID.fullmatch(v) for v in images.values())
             or not 1 <= len(volumes) <= 40 or any(not KEY.fullmatch(k) or v != wazuh.PROJECT + "_" + k for k, v in volumes.items())
             or set(files) != {"stack.tar", "retired.json", *(k + ".tar" for k in volumes)}
             or {p.name for p in folder.iterdir()} != set(files) | {MANIFEST}):
@@ -217,7 +227,8 @@ def restore(folder, digest, docker, home=None):
     if docker.platform() != data["platform"]:
         raise ValueError("Backup platform mismatch.")
     docker.verify_images(data["images"], data["platform"])
-    image = data["images"][f"wazuh/wazuh-manager:{wazuh.VERSION}"]
+    version = wazuh.STACK_RELEASES[data["revision"]]
+    image = data["images"][f"wazuh/wazuh-manager:{version}"]
     # Stage the complete bytes privately before validating extraction, preventing
     # media replacement between digest verification and restore.
     import shutil
@@ -232,7 +243,7 @@ def restore(folder, digest, docker, home=None):
         stack = root / "stack"
         stack.mkdir(mode=0o700)
         tar_command(docker, image, stack, staging / "stack.tar", restore=True, kind="bind")
-        if (stack / "revision").read_text().strip() != wazuh.REVISION or config_volumes(docker, stack) != data["volumes"]:
+        if wazuh.stack_revision(stack) != data["revision"] or config_volumes(docker, stack) != data["volumes"]:
             raise ValueError("Backup configuration does not match volume manifest.")
         journal = root / "enrollment"
         journal.mkdir(mode=0o700)

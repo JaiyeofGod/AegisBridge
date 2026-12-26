@@ -15,8 +15,13 @@ from pathlib import Path
 
 from deploy.local import offline_bundle as bundle, wazuh
 
-GENERATOR = "wazuh/wazuh-certs-generator:0.0.4"
-IMAGES = tuple(f"wazuh/wazuh-{name}:{wazuh.VERSION}" for name in ("manager", "indexer", "dashboard")) + (GENERATOR,)
+def release_images(revision):
+    version = wazuh.STACK_RELEASES[revision]
+    return tuple(f"wazuh/wazuh-{name}:{version}" for name in ("manager", "indexer", "dashboard")) + (wazuh.CERT_GENERATORS[revision],)
+
+
+IMAGES = release_images(wazuh.REVISION)
+GENERATOR = IMAGES[-1]
 FILES = (
     "docker-compose.yml", "config/wazuh_cluster/wazuh_manager.conf",
     "config/wazuh_dashboard/wazuh.yml", "config/wazuh_dashboard/opensearch_dashboards.yml",
@@ -128,13 +133,13 @@ def command(docker, stack, *args):
     return result.stdout
 
 
-def check_resources(docker, root):
+def check_resources(docker, root, revision=wazuh.REVISION):
     info = json.loads(docker.run("info", "--format", "{{json .}}"))
     if any("rootless" in value for value in info.get("SecurityOptions", [])):
         raise ValueError("Rootless Wazuh is not supported.")
     wazuh.preflight(info, shutil.disk_usage(root).free)
     value = docker.run("run", "--rm", "--pull", "never", "--network", "none",
-                       "--entrypoint", "/bin/cat", IMAGES[1], "/proc/sys/vm/max_map_count")
+                       "--entrypoint", "/bin/cat", release_images(revision)[1], "/proc/sys/vm/max_map_count")
     if int(value.strip()) < 262144:
         raise ValueError("Docker kernel vm.max_map_count must be at least 262144.")
 
@@ -200,7 +205,7 @@ def prepare(folder, digest, docker, home=None):
         dashboard.write_text(wazuh.replace_once(dashboard.read_text(), "MyS3cr37P450r.*-", creds["api"]))
         manager = stack / "config/wazuh_cluster/wazuh_manager.conf"
         # No online CTI refresh is attempted in the offline profile. Offline feed import is separate.
-        config = wazuh.local_enrollment_config(manager.read_text())
+        config = wazuh.local_enrollment_config(wazuh.hardened_enrollment_ciphers(manager.read_text()))
         config = wazuh.replace_once(config, "<vulnerability-detection>\n    <enabled>yes</enabled>",
                                     "<vulnerability-detection>\n    <enabled>no</enabled>")
         manager.write_text(config)
@@ -221,18 +226,19 @@ def start(docker, home=None):
     home = wazuh.HOME if home is None else Path(home)
     if not home.is_dir() or home.is_symlink() or home.stat().st_mode & 0o077:
         raise ValueError("Prepare a private Wazuh installation first.")
+    revision = wazuh.stack_revision(home)
     manifest = json.loads((home / "offline-images.json").read_text())
-    if set(manifest["images"]) != set(IMAGES) or manifest["platform"] != docker.platform():
+    if set(manifest["images"]) != set(release_images(revision)) or manifest["platform"] != docker.platform():
         raise ValueError("Incorrect offline Wazuh manifest.")
     docker.verify_images(manifest["images"], manifest["platform"])
-    check_resources(docker, home.parent)
+    check_resources(docker, home.parent, revision)
     config = json.loads(command(docker, home, "config", "--format", "json"))
     if config["networks"]["default"].get("internal") is not True:
         raise ValueError("Wazuh network must remain internal.")
     if set(config["services"]) != {"wazuh.manager", "wazuh.indexer", "wazuh.dashboard"}:
         raise ValueError("Unexpected Wazuh services.")
     for service, values in config["services"].items():
-        if values.get("image") != "wazuh/" + service.replace(".", "-") + ":" + wazuh.VERSION:
+        if values.get("image") != "wazuh/" + service.replace(".", "-") + ":" + wazuh.STACK_RELEASES[revision]:
             raise ValueError("Unexpected Wazuh image.")
         if values.get("network_mode") or set(values.get("networks", {})) - {"default", "aegis_link"}:
             raise ValueError("Unexpected Wazuh network.")
