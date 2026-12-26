@@ -345,3 +345,28 @@ The draft workflow collects these host executables with the verified media.
   workflow nor the desktop verifier substitutes synthetic data for physical
   acceptance. Signing keys, vendor trust inputs and local acceptance records
   stay with their owner.
+
+### macOS Demo credentials (opt-in, development preview)
+
+Use matching host setup and VM media from the same corrected preview revision.
+The initial appliance generated a random Demo administrator password inside
+the guest but did not provide a host retrieval path. Install the corrected
+media into a **new** private test location (do not overwrite an existing disk).
+When the VM is stopped, launch from an interactive local Mac Terminal:
+
+```sh
+./aegisbridge-native-setup launch --location "$HOME/AegisBridge-Native-Test-v2" \
+  --mode demo --show-demo-credentials
+```
+
+After the guest verification succeeds, the helper displays the Demo email and
+password directly on the controlling terminal, once per opted-in launch. The
+existing password is reused on subsequent boots of that corrected disk.
+Do not record/share that terminal or paste the credentials into issue reports.
+Regular launches never request credential display. The separate fixed virtio
+socket (8790) exists only for this explicit Demo boot; there is no HTTP/TCP
+credential endpoint, no generic shell, no host password file, and no credential
+in the serial application logs. The guest reports only delivery status.
+This flag is not supported in Live mode or on Windows/Linux; the old VM media
+cannot deliver the password through this new lane. Physical Mac authentication
+and repeated credential retrieval remain acceptance checks.

@@ -53,10 +53,13 @@ def install(source, pin, destination, approved):
     return vm_stage.unpack(archive, location)
 
 
-def launch(location, approved, helper, mode="demo", account=False, reader=False, reader_media=None, reader_address=None):
+def launch(location, approved, helper, mode="demo", account=False, reader=False, reader_media=None, reader_address=None, show_demo_credentials=False):
     selected = target(platform.system(), platform.machine())
     if mode not in {"demo", "live"} or (mode == "demo" and (account or reader)):
         raise ValueError("Unsupported native launch mode")
+    if show_demo_credentials and (mode != "demo" or not selected.startswith("macos/")
+                                  or not sys.stdin.isatty() or not sys.stdout.isatty()):
+        raise ValueError("Demo credential display requires macOS Demo and a local terminal")
     if reader and not selected.startswith("linux/"):
         raise ValueError("Use private reader media for Windows/macOS")
     if (reader_media is None) != (reader_address is None):
@@ -110,6 +113,8 @@ def launch(location, approved, helper, mode="demo", account=False, reader=False,
             if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_nlink != 1:
                 raise ValueError("Invalid installed VM media")
         arguments = [str(helper), *map(str, files), mode]
+        if show_demo_credentials:
+            arguments.append("show-demo-credentials")
         if account:
             arguments.append("initial-account")
         if reader_media is not None:
@@ -151,6 +156,8 @@ def main():
     start.add_argument("--location", type=Path)
     start.add_argument("--approved-dedicated-vm", action="store_true")
     start.add_argument("--mode", choices=("demo", "live"), default="demo")
+    start.add_argument("--show-demo-credentials", action="store_true",
+                       help="macOS Demo only: display the password privately in the local terminal")
     start.add_argument("--initial-account", action="store_true")
     start.add_argument("--wazuh-reader", action="store_true")
     start.add_argument("--reader-media", type=Path, help="Private, locally provisioned reader envelope; Windows/macOS only")
@@ -183,7 +190,8 @@ def main():
         else:
             directory = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).parent
             launch(args.location, args.approved_dedicated_vm, directory / "native-macos-vm",
-                   args.mode, args.initial_account, args.wazuh_reader, args.reader_media, args.reader_address)
+                   args.mode, args.initial_account, args.wazuh_reader, args.reader_media, args.reader_address,
+                   args.show_demo_credentials)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         parser.exit(1, "Native preview setup failed; existing state was not removed.\n")
 

@@ -163,16 +163,82 @@ final class ReaderBridge: NSObject, VZVirtioSocketListenerDelegate {
     }
 }
 
+// Explicit one-shot guest-to-owner credential display. Separate from the
+// HTTP bridge: no host TCP listener, file, stdout/stderr, or serial log.
+final class DemoCredentialBridge: NSObject, VZVirtioSocketListenerDelegate {
+    private let terminal: FileHandle
+    private var accepted = false
+
+    override init() {
+        let fd = Darwin.open("/dev/tty", O_WRONLY | O_NOCTTY | O_CLOEXEC)
+        guard fd >= 0, isatty(fd) == 1, isatty(STDIN_FILENO) == 1,
+              isatty(STDOUT_FILENO) == 1 else {
+            if fd >= 0 { Darwin.close(fd) }
+            FileHandle.standardError.write(Data("Demo credential display requires a local terminal.\n".utf8))
+            exit(2)
+        }
+        terminal = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        super.init()
+    }
+
+    static func valid(_ bytes: [UInt8]) -> Bool {
+        bytes.count == 64 && bytes.allSatisfy {
+            (48...57).contains($0) || (97...102).contains($0)
+        }
+    }
+
+    func listener(_ listener: VZVirtioSocketListener,
+                  shouldAcceptNewConnection connection: VZVirtioSocketConnection,
+                  from socketDevice: VZVirtioSocketDevice) -> Bool {
+        guard !accepted else { return false }
+        accepted = true
+        DispatchQueue.global(qos: .utility).async {
+            defer { DispatchQueue.main.async { connection.close() } }
+            let fd = connection.fileDescriptor
+            var noSignal: Int32 = 1
+            setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
+            var bytes = [UInt8]()
+            let deadline = DispatchTime.now().uptimeNanoseconds + 8_000_000_000
+            while bytes.count <= 64 {
+                guard DispatchTime.now().uptimeNanoseconds < deadline else { return }
+                var poller = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+                guard Darwin.poll(&poller, 1, 1000) > 0 else { return }
+                var buffer = [UInt8](repeating: 0, count: 65 - bytes.count)
+                let count = buffer.withUnsafeMutableBytes {
+                    Darwin.recv(fd, $0.baseAddress, $0.count, 0)
+                }
+                if count == 0 { break }
+                guard count > 0 else { return }
+                bytes.append(contentsOf: buffer.prefix(count))
+            }
+            guard Self.valid(bytes) else { return }
+            var message = Data("\nDemo email: amara.okonkwo@aegisbridge.example\nDemo password: ".utf8)
+            message.append(contentsOf: bytes)
+            message.append(contentsOf: "\nKeep this password private.\n".utf8)
+            do {
+                try self.terminal.write(contentsOf: message)
+                var ack: UInt8 = 1
+                _ = Darwin.send(fd, &ack, 1, 0)
+            } catch {
+                // Never include credential bytes or terminal error details.
+                return
+            }
+        }
+        return true
+    }
+}
+
 let arguments = CommandLine.arguments
 guard [4, 5, 6, 8].contains(arguments.count) else {
-    print("Usage: native-vm KERNEL INITRD DISK [demo|live] [initial-account | reader MEDIA ADDRESS]")
+    print("Usage: native-vm KERNEL INITRD DISK [demo|live] [initial-account | show-demo-credentials | reader MEDIA ADDRESS]")
     exit(2)
 }
 let mode = arguments.count >= 5 ? arguments[4] : "demo"
-let initial = arguments.count == 6
+let initial = arguments.count == 6 && arguments[5] == "initial-account"
+let showDemoCredentials = arguments.count == 6 && arguments[5] == "show-demo-credentials"
 let readerEnabled = arguments.count == 8
 guard ["demo", "live"].contains(mode),
-      !initial || (mode == "live" && arguments[5] == "initial-account"),
+      arguments.count != 6 || (initial && mode == "live") || (showDemoCredentials && mode == "demo"),
       !readerEnabled || (mode == "live" && arguments[5] == "reader") else {
     print("Unsupported native boot mode.")
     exit(2)
@@ -188,7 +254,7 @@ configuration.memorySize = 4 * 1024 * 1024 * 1024
 configuration.platform = VZGenericPlatformConfiguration()
 let loader = VZLinuxBootLoader(kernelURL: URL(fileURLWithPath: CommandLine.arguments[1]))
 loader.initialRamdiskURL = URL(fileURLWithPath: CommandLine.arguments[2])
-loader.commandLine = "root=/dev/vda rw console=hvc0 init=/opt/aegisbridge/deploy/native/guest_init.sh aegis.mode=" + mode + (initial ? " aegis.account=interactive" : "") + (readerEnabled ? " aegis.reader=media" : "")
+loader.commandLine = "root=/dev/vda rw console=hvc0 init=/opt/aegisbridge/deploy/native/guest_init.sh aegis.mode=" + mode + (initial ? " aegis.account=interactive" : "") + (readerEnabled ? " aegis.reader=media" : "") + (showDemoCredentials ? " aegis.demo-credentials=show" : "")
 configuration.bootLoader = loader
 let attachment = try VZDiskImageStorageDeviceAttachment(
     url: URL(fileURLWithPath: CommandLine.arguments[3]), readOnly: false)
@@ -220,6 +286,12 @@ if let remote = readerBridge {
     readerListener.delegate = remote
     socketDevice.setSocketListener(readerListener, forPort: 9200)
 }
+let credentialListener = VZVirtioSocketListener()
+let credentialBridge = showDemoCredentials ? DemoCredentialBridge() : nil
+if let credentials = credentialBridge {
+    credentialListener.delegate = credentials
+    socketDevice.setSocketListener(credentialListener, forPort: 8790)
+}
 vm.start { result in
     if case .failure = result {
         FileHandle.standardError.write(Data("VM start failed.\n".utf8))
@@ -228,4 +300,4 @@ vm.start { result in
     bridge.start()
     print("Native \(mode) UI will be available at http://127.0.0.1:\(port) when guest startup finishes.")
 }
-withExtendedLifetime((readerListener, readerBridge)) { RunLoop.main.run() }
+withExtendedLifetime((readerListener, readerBridge, credentialListener, credentialBridge)) { RunLoop.main.run() }

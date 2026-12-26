@@ -158,6 +158,8 @@ def run(args):
     if sys.platform != "linux" or os.geteuid() == 0 or not args.isolated_test_guest:
         raise ValueError("Use an unprivileged account in a prepared, WAN-disconnected Linux test guest")
     mode = getattr(args, "mode", "demo")
+    if mode != "demo" and getattr(args, "show_demo_credentials", False):
+        raise ValueError("Demo credential display is Demo-only")
     if mode == "live":
         from deploy.native.live import require_isolation, initialize_account, wazuh_environment
         require_isolation(bool(args.wazuh_reader))
@@ -259,6 +261,13 @@ def run(args):
                 print(f"Native {mode} preview ready: http://127.0.0.1:{port}", flush=True)
                 if mode == "demo":
                     print("Demo password is stored in the private native-demo.json state file.", flush=True)
+                    if getattr(args, "show_demo_credentials", False):
+                        from deploy.native.demo_credentials import deliver
+                        try:
+                            deliver(values["admin"])
+                            print("Demo credentials displayed in the local host terminal.", flush=True)
+                        except (OSError, ValueError):
+                            print("Private Demo credential display failed; no credentials logged.", flush=True)
                 supervisor.monitor()
             finally:
                 for sig, handler in previous.items():
@@ -276,7 +285,10 @@ def main():
     account.add_argument("--account-file", type=Path)
     account.add_argument("--interactive-account", action="store_true")
     parser.add_argument("--wazuh-reader", type=Path)
+    parser.add_argument("--show-demo-credentials", action="store_true")
     args = parser.parse_args()
+    if args.mode != "demo" and args.show_demo_credentials:
+        parser.error("Demo credential display is Demo-only")
     if args.mode == "demo" and (args.account_file or args.interactive_account or args.wazuh_reader):
         parser.error("Account and Wazuh options are Live-only")
     try:

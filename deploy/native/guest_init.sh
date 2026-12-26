@@ -12,16 +12,19 @@ test "$(ls /sys/class/net)" = lo
 mode=demo
 account=()
 reader=()
+demo_credentials=()
 for option in $(cat /proc/cmdline); do
     case "$option" in
         aegis.mode=demo) mode=demo ;;
         aegis.mode=live) mode=live ;;
         aegis.account=interactive) account=(--interactive-account) ;;
         aegis.reader=media) reader=(--wazuh-reader /run/aegis-ca/reader.json) ;;
-        aegis.mode=*|aegis.account=*|aegis.reader=*) exit 2 ;;
+        aegis.demo-credentials=show) demo_credentials=(--show-demo-credentials) ;;
+        aegis.mode=*|aegis.account=*|aegis.reader=*|aegis.demo-credentials=*) exit 2 ;;
     esac
 done
 if [ "$mode" = demo ] && { [ "${#account[@]}" -ne 0 ] || [ "${#reader[@]}" -ne 0 ]; }; then exit 2; fi
+if [ "$mode" != demo ] && [ "${#demo_credentials[@]}" -ne 0 ]; then exit 2; fi
 # The Docker export omits Docker's generated hosts file.
 if ! grep -qxF '127.0.0.1 postgres valkey seaweedfs wazuh.indexer' /etc/hosts; then
     printf '\n127.0.0.1 postgres valkey seaweedfs wazuh.indexer\n' >> /etc/hosts
@@ -43,4 +46,4 @@ if [ "${#reader[@]}" -ne 0 ]; then
         sleep 0.2
     done
 fi
-exec /usr/sbin/runuser -u aegis-native -- /bin/bash deploy/native/guest_launch.sh "$mode" "${account[@]}" "${reader[@]}"
+exec /usr/sbin/runuser -u aegis-native -- /bin/bash deploy/native/guest_launch.sh "$mode" "${account[@]}" "${reader[@]}" "${demo_credentials[@]}"

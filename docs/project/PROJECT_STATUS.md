@@ -256,3 +256,20 @@ Implemented dedicated Linux agent-only LAN relay, isolated Windows/macOS Live la
 
 - Exact head `16b0513`: all 44 push/PR jobs passed; local regression 200 run, 199 passed, one skipped. Added isolated native desktop Wazuh reader, independent vendor acquisition/dependency tooling, cloned-VM real-package acceptance and signed production assembly. Synthetic fixtures are not real endpoint acceptance.
 - New increment adds integrated signed/stapled macOS DMG assembly and independent publication verification, guarded architecture-specific public vendor acquisition workflow, and read-only desktop acceptance of fresh linked Wazuh alerts, active agent and successful alert/agent/findings polls. Real-package acceptance now demands exact target central package versions. Local deployment regression: 205 tests run, 203 passed, two platform/environment skips. Exact new-head hosted verification pending at authoring. No production artifacts have been signed or published; no real vendor pins, media, physical telemetry, or cross-version vendor migration supplied or accepted. Existing Docker runtime and Spline unchanged.
+
+### Intel Mac physical preview feedback (2026-12-26)
+
+- Operator verified the SHA-256 downloads and native catalog, Intel architecture,
+  separate Docker-free installation and actual VM Demo boot on macOS 15.8.3.
+  Native UI/API/storage/access checks passed and the browser login page opened.
+  Artwork loaded and animated smoothly; full interactive rotation was deferred.
+  Demo authentication was blocked by missing host access to the generated
+  password (not by a failed authentication attempt).
+- Added a Mac-only, explicit local-terminal Demo credential display over a
+  separate one-shot virtio channel; neither Live nor the original Docker
+  deployment changes. New matching host/VM preview media are required; install
+  into a new test directory to preserve the previous disk. Five new local
+  regressions passed; full local deployment suite: 213 run, 211 passed,
+  two skipped. Hosted exact-head compilation, workflows, physical login and
+  repeated credential retrieval remain pending. No production signing or
+  publication is implied.
